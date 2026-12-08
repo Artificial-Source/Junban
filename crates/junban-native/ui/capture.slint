@@ -29,14 +29,14 @@ export component CaptureWindow inherits Window {
         VerticalLayout {
             padding: Theme.capture-padding; spacing: 6px; alignment: start;
             HorizontalLayout {
-                height: 26px;
+                height: 26px; padding-bottom: 2px;
                 Text { text: "Quick Capture"; color: root.colors.ink; font-size: Theme.body; font-weight: 600; vertical-alignment: center; }
                 Pressable {
                     width: 24px; height: 24px; colors: root.colors; accessible-label: "Close";
                     enabled: !root.busy && !root.locked; activated => { root.dismiss(); }
                     Rectangle { border-radius: Theme.chip-radius; background: parent.hovered ? root.colors.tertiary : transparent; }
                     Path { width: 16px; height: 16px; viewbox-width: 24; viewbox-height: 24;
-                        commands: "M6 6 L18 18 M18 6 L6 18"; stroke: root.colors.subdued; stroke-width: 2px; }
+                        commands: "M6 6 L18 18 M18 6 L6 18"; stroke: root.colors.subdued; stroke-width: 1.33px; stroke-line-cap: round; }
                 }
             }
             HorizontalLayout {

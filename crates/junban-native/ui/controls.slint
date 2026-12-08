@@ -18,7 +18,6 @@ export component Pressable inherits FocusScope {
     @children
     pointer := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: MouseCursor.pointer;
         clicked => { root.focus(); root.activated(); }
     }
     if root.has-focus: Rectangle {
@@ -33,19 +32,21 @@ export component Action inherits Pressable {
     in property <bool> primary;
     in property <bool> outlined;
     in property <bool> leading;
+    in property <length> label-x: root.leading ? 38px : 16px;
+    in property <color> text-color: root.primary ? root.colors.on-action : root.colors.ink;
     accessible-label: text;
     min-width: label.preferred-width + (root.leading ? 54px : 32px); height: 38px; horizontal-stretch: 0;
     Rectangle {
         border-width: root.outlined ? 1px : 0px; border-color: root.colors.border;
         border-radius: Theme.field-radius;
-        background: root.primary ? (root.hovered && root.enabled ? root.colors.action-hover : root.colors.action) :
+        // Fade the fill and the label separately: the software renderer applies opacity per item, not per group.
+        background: root.primary ? (root.hovered && root.enabled ? root.colors.action-hover : root.colors.action).with-alpha(root.enabled ? 1 : 0.5) :
                     root.hovered && root.enabled ? root.colors.tertiary : transparent;
-        opacity: root.enabled ? 1 : 0.5;
         label := Text {
-            x: root.leading ? 38px : 16px; width: parent.width - self.x - 16px; text: root.text;
+            x: root.label-x; width: parent.width - self.x - 16px; text: root.text;
             font-size: Theme.body; font-weight: 500; vertical-alignment: center;
             horizontal-alignment: root.leading ? left : center;
-            color: root.primary ? root.colors.on-action : root.colors.ink;
+            color: root.text-color.with-alpha(root.primary || root.enabled ? 1 : 0.5);
             accessible-role: none;
         }
     }

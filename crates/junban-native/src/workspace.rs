@@ -3,11 +3,11 @@ use std::{collections::HashMap, rc::Rc};
 use junban_cli::{CliError, Session};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use slint::{Model, VecModel, Weak};
+use slint::{Color, Model, ModelRc, VecModel, Weak};
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
-use crate::{CaptureWindow, MainWindow, TaskRow};
+use crate::{CaptureWindow, MainWindow, TagChip, TaskRow};
 
 pub enum Command {
     Refresh,
@@ -23,6 +23,7 @@ pub enum Command {
 struct Named {
     id: String,
     name: String,
+    color: String,
 }
 #[derive(Deserialize)]
 struct Catalog {
@@ -58,53 +59,14 @@ impl Workspace {
         &mut self,
         session: &mut Session,
         more: bool,
-    ) -> Result<(Vec<TaskRow>, String), CliError> {
+    ) -> Result<(Page, Catalog), CliError> {
         let list = session.call_tool("list_tasks", json!({"view":"today", "status":"pending", "cursor": if more {self.cursor.as_deref()} else {None}, "limit":100})).await?;
         let page: Page = serde_json::from_value(list.value).map_err(decode)?;
         let catalog: Catalog =
             serde_json::from_value(session.call_tool("get_catalog", json!({})).await?.value)
                 .map_err(decode)?;
-        self.cursor = page.next_cursor;
-        let names = |items: Vec<Named>| {
-            items
-                .into_iter()
-                .map(|n| (n.id, n.name))
-                .collect::<HashMap<_, _>>()
-        };
-        let projects = names(catalog.projects);
-        let tags = names(catalog.tags);
-        let heading = page.as_of_date.strftime("%b %-d · Today · %A").to_string();
-        let rows = page
-            .tasks
-            .into_iter()
-            .map(|t| TaskRow {
-                id: t.id.into(),
-                revision: t.revision.to_string().into(),
-                title: t.title.into(),
-                overdue: t.due_date.is_some_and(|d| d < page.as_of_date),
-                due: t
-                    .due_date
-                    .map(|d| d.strftime("%-m/%-d/%Y").to_string())
-                    .unwrap_or_default()
-                    .into(),
-                priority: t.priority.unwrap_or(0),
-                project: t
-                    .project_id
-                    .as_ref()
-                    .and_then(|p| projects.get(p))
-                    .map(String::as_str)
-                    .unwrap_or_default()
-                    .into(),
-                tags: t
-                    .tag_ids
-                    .iter()
-                    .filter_map(|id| tags.get(id).map(String::as_str))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-                    .into(),
-            })
-            .collect();
-        Ok((rows, heading))
+        self.cursor.clone_from(&page.next_cursor);
+        Ok((page, catalog))
     }
     async fn change(&mut self, s: &mut Session, command: Command) -> Result<(), CliError> {
         if let Command::Capture(input, today_default) = command {
@@ -161,6 +123,65 @@ fn decode(error: serde_json::Error) -> CliError {
     CliError::runtime("invalid_owner_response", error.to_string())
 }
 
+/// Builds the visible rows on the UI thread: a row's tag model cannot be sent there from the worker.
+fn task_rows(page: Page, catalog: Catalog) -> (Vec<TaskRow>, String) {
+    let named = |items: Vec<Named>| {
+        items
+            .into_iter()
+            .map(|n| (n.id, (n.name, hex_color(&n.color))))
+            .collect::<HashMap<_, _>>()
+    };
+    let projects = named(catalog.projects);
+    let tags = named(catalog.tags);
+    let heading = page.as_of_date.strftime("%b %-d · Today · %A").to_string();
+    let rows = page
+        .tasks
+        .into_iter()
+        .map(|t| {
+            let project = t.project_id.as_ref().and_then(|p| projects.get(p));
+            let mut tag_names = String::new();
+            let mut chips = Vec::new();
+            for (name, tint) in t.tag_ids.iter().filter_map(|id| tags.get(id)) {
+                if !tag_names.is_empty() {
+                    tag_names.push_str(", ");
+                }
+                tag_names.push_str(name);
+                chips.push(TagChip {
+                    name: name.as_str().into(),
+                    color: *tint,
+                });
+            }
+            TaskRow {
+                id: t.id.into(),
+                revision: t.revision.to_string().into(),
+                title: t.title.into(),
+                overdue: t.due_date.is_some_and(|d| d < page.as_of_date),
+                due: t
+                    .due_date
+                    .map(|d| d.strftime("%-m/%-d/%Y").to_string())
+                    .unwrap_or_default()
+                    .into(),
+                priority: t.priority.unwrap_or(0),
+                project: project.map(|p| p.0.as_str()).unwrap_or_default().into(),
+                project_color: project.map(|p| p.1).unwrap_or_default(),
+                tags: tag_names.into(),
+                chips: if chips.is_empty() {
+                    ModelRc::default()
+                } else {
+                    Rc::new(VecModel::from(chips)).into()
+                },
+            }
+        })
+        .collect();
+    (rows, heading)
+}
+
+/// The owner stores every project and tag colour as `#RRGGBB`.
+fn hex_color(hex: &str) -> Color {
+    let rgb = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or_default();
+    Color::from_argb_encoded(0xff00_0000 | rgb)
+}
+
 pub async fn serve(
     mut session: Session,
     mut recv: UnboundedReceiver<Command>,
@@ -182,7 +203,7 @@ pub async fn serve(
             && mutation
                 .as_ref()
                 .is_err_and(|e| matches!(e.code(), "conflict" | "not_found"));
-        let rows = match mutation {
+        let fetched = match mutation {
             Ok(()) => state.page(&mut session, more).await,
             Err(_) if stale => state.page(&mut session, false).await,
             Err(e) => Err(e),
@@ -211,8 +232,9 @@ pub async fn serve(
                     c.set_status("".into());
                     crate::hide_capture(&c);
                 }
-                match rows {
-                    Ok((mut rows, heading)) => {
+                match fetched {
+                    Ok((page, catalog)) => {
+                        let (mut rows, heading) = task_rows(page, catalog);
                         m.set_today_heading(heading.into());
                         if more {
                             let model = m.get_tasks();
@@ -220,6 +242,8 @@ pub async fn serve(
                         }
                         // Keep the owner's list order within each section, also across pages.
                         rows.sort_by_key(|row| !row.overdue);
+                        let overdue = rows.iter().take_while(|row| row.overdue).count();
+                        m.set_overdue_count(overdue as i32);
                         m.set_tasks(Rc::new(VecModel::from(rows)).into());
                         m.set_status(if stale {
                             "This task changed. Your draft is still open; cancel and reopen the current task to edit it."
@@ -262,8 +286,14 @@ mod tests {
             .await
             .unwrap();
         let mut state = Workspace::default();
-        let row = state.page(&mut native, false).await.unwrap().0.remove(0);
-        let id = row.id.to_string();
+        let row = state
+            .page(&mut native, false)
+            .await
+            .unwrap()
+            .0
+            .tasks
+            .remove(0);
+        let id = row.id;
         let edit = Command::Edit(id.clone(), row.revision.to_string(), "Stale title".into());
         cli.call_tool(
             "patch_task",
@@ -271,7 +301,15 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(state.page(&mut native, false).await.unwrap().0.is_empty());
+        assert!(
+            state
+                .page(&mut native, false)
+                .await
+                .unwrap()
+                .0
+                .tasks
+                .is_empty()
+        );
         assert!(state.change(&mut native, edit).await.is_err());
         let saved = cli
             .call_tool("get_task", json!({"task_id":id}))

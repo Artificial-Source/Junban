@@ -1,0 +1,4693 @@
+{
+  "binary_sha256": "fcd7b8d32be1933a44f7ac6f04873643073358e820984b9a2786b36711b6463b",
+  "actions": [
+    {
+      "kind": "AT-SPI Action",
+      "name": "Add task",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Capture geometry",
+      "X": 380,
+      "Y": 430,
+      "WIDTH": 680,
+      "HEIGHT": 140
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Add task",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Capture geometry",
+      "X": 380,
+      "Y": 430,
+      "WIDTH": 680,
+      "HEIGHT": 140
+    },
+    {
+      "kind": "Hidden accessibility",
+      "escape": "no editable or close action",
+      "wm_close": "no editable or close action",
+      "reopen": "Retain this draft"
+    },
+    {
+      "kind": "AT-SPI EditableText",
+      "name": "Task",
+      "value": "Accessible capture today +PilotProof #actions"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Add task",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted capture readback",
+      "title": "Accessible capture",
+      "id": "01a257de-ab5c-7337-8d74-f676083d422f",
+      "project": "PilotProof",
+      "tag": "actions",
+      "due": "2026-12-08"
+    },
+    {
+      "kind": "CLI/hosted equality",
+      "id": "01a257de-ab5c-7337-8d74-f676083d422f",
+      "all_fields_equal": true,
+      "fields": [
+        "created_at",
+        "description",
+        "due_date",
+        "id",
+        "project_id",
+        "revision",
+        "someday",
+        "sort_order",
+        "status",
+        "tag_ids",
+        "title",
+        "updated_at"
+      ]
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Edit title: Verify support coverage · work 000086",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "AT-SPI EditableText",
+      "name": "Task title",
+      "value": "Accessible edit"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Save",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Accessible edit"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Undo",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Verify support coverage · work 000086"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Complete task: Verify support coverage · work 000086",
+      "role": "check box",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "status",
+      "value": "completed"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Undo",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "status",
+      "value": "pending"
+    },
+    {
+      "kind": "IBus/XIM composition",
+      "engine": "table:cangjie5",
+      "preedit_atspi": "",
+      "committed_atspi": "日",
+      "keys": [
+        "a",
+        "Space"
+      ],
+      "still_open": true
+    },
+    {
+      "kind": "Hosted capture readback",
+      "title": "日 field",
+      "id": "01a257de-b0c6-76c6-9220-f41b5d4f3958",
+      "project": "PilotProof",
+      "tag": "keys",
+      "due": "2026-12-08"
+    },
+    {
+      "kind": "CLI/hosted equality",
+      "id": "01a257de-b0c6-76c6-9220-f41b5d4f3958",
+      "all_fields_equal": true,
+      "fields": [
+        "created_at",
+        "description",
+        "due_date",
+        "id",
+        "project_id",
+        "revision",
+        "someday",
+        "sort_order",
+        "status",
+        "tag_ids",
+        "title",
+        "updated_at"
+      ]
+    },
+    {
+      "kind": "Keyboard focus",
+      "to": "Edit title: Verify support coverage · work 000086",
+      "tabs": 4,
+      "first_eight": [
+        "Add task",
+        "Today",
+        "Undo",
+        "Complete task: Verify support coverage · work 000086"
+      ]
+    },
+    {
+      "kind": "Mixed RTL edit",
+      "before": "Proof שלום",
+      "visual_arrow_offsets": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "after": "Proof שלם"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Proof שלם"
+    },
+    {
+      "kind": "Keyboard focus",
+      "to": "Undo",
+      "tabs": 2,
+      "first_eight": [
+        "Add task",
+        "Today"
+      ]
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Verify support coverage · work 000086"
+    },
+    {
+      "kind": "Keyboard focus",
+      "to": "Complete task: Verify support coverage · work 000086",
+      "tabs": 4,
+      "first_eight": [
+        "Junban",
+        "Junban menu",
+        "Add task",
+        "Today"
+      ]
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "status",
+      "value": "completed"
+    },
+    {
+      "kind": "Keyboard focus",
+      "to": "Undo",
+      "tabs": 4,
+      "first_eight": [
+        "",
+        "Junban menu",
+        "Add task",
+        "Today"
+      ]
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "status",
+      "value": "pending"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Edit title: Verify support coverage · work 000086",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "AT-SPI EditableText",
+      "name": "Task title",
+      "value": "Unsaved native title"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Save",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Hosted readback",
+      "task_id": "01a24f4e-ac40-7698-9e60-ce39e1ad301f",
+      "field": "title",
+      "value": "Concurrent title"
+    },
+    {
+      "kind": "Conflict recovery",
+      "draft": "Unsaved native title",
+      "stored": "Concurrent title"
+    },
+    {
+      "kind": "AT-SPI Action",
+      "name": "Cancel",
+      "role": "button",
+      "method": "click"
+    },
+    {
+      "kind": "Row descriptions",
+      "count": 32,
+      "samples": [
+        "Due 12/8/2026, priority 1, project Initiative 001, tags Topic 001",
+        "Due 12/8/2026, priority 1, project Initiative 002, tags Topic 005",
+        "Due 12/8/2026, priority 1, project Initiative 003, tags Topic 003",
+        "Due 12/8/2026, priority 1, project Initiative 006, tags Topic 006",
+        "Due 12/8/2026, priority 1, project Initiative 006, tags Topic 009",
+        "Due 12/8/2026, priority 1, project Initiative 007, tags Topic 013",
+        "Due 12/8/2026, priority 1, tags Topic 003",
+        "Due 12/8/2026, priority 1, tags Topic 011",
+        "Due 12/8/2026, priority 2, project Initiative 000, tags Topic 006",
+        "Due 12/8/2026, priority 2, project Initiative 002, tags Topic 008",
+        "Due 12/8/2026, priority 2, project Initiative 003, tags Topic 006",
+        "Due 12/8/2026, priority 2, project Initiative 005, tags Topic 008",
+        "Due 12/8/2026, priority 3, project Initiative 000, tags Topic 000",
+        "Due 12/8/2026, priority 3, project Initiative 002, tags Topic 014"
+      ]
+    }
+  ],
+  "states": {
+    "dark-Today": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "frame",
+        "name": "Junban",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": true,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Today",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "dark-Capture": [
+      {
+        "role": "button",
+        "name": "Close",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "entry",
+        "name": "Task",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "frame",
+        "name": "Junban",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Today",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "light-Today": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "frame",
+        "name": "Junban",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": true,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Today",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "light-Capture": [
+      {
+        "role": "button",
+        "name": "Close",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "entry",
+        "name": "Task",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "frame",
+        "name": "Junban",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Today",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Schedule design feedback · work 000134",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "light-1200-menu": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "About Junban",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Today",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish meeting agenda · work 000132",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "light-1200-About": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Today",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Visit the Slint website",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Back to Today",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "light-1200-edit": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Today",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "entry",
+        "name": "Task title",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Save",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Cancel",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "light-620-menu": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "About Junban",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "light-620-About": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Visit the Slint website",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Back to Today",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "light-620-edit": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "entry",
+        "name": "Task title",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Save",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Cancel",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify support coverage · work 000086",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify inventory report · work 000081",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile migration guide · work 000082",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review inventory report · work 000088",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review inventory report · work 000088",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft support coverage · work 000114",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish handoff notes · work 000123",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile inventory report · work 000091",
+        "focused": false,
+        "enabled": false,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review support coverage · work 000117",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      }
+    ],
+    "light-scrolled-rows": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "frame",
+        "name": "Junban",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": true,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Today",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Undo",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Schedule handoff notes · work 000036",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Schedule handoff notes · work 000036",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Schedule handoff notes · work 000036",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile design feedback · work 000038",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile design feedback · work 000038",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile design feedback · work 000038",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish support coverage · work 000040",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish support coverage · work 000040",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish support coverage · work 000040",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft inventory report · work 000043",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft inventory report · work 000043",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft inventory report · work 000043",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft budget forecast · work 000046",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft budget forecast · work 000046",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft budget forecast · work 000046",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft inventory report · work 000048",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft inventory report · work 000048",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft inventory report · work 000048",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Schedule inventory report · work 000050",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Schedule inventory report · work 000050",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Schedule inventory report · work 000050",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Schedule handoff notes · work 000051",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Schedule handoff notes · work 000051",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Schedule handoff notes · work 000051",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish release checklist · work 000053",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish release checklist · work 000053",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish release checklist · work 000053",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Verify support coverage · work 000042",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Verify support coverage · work 000042",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Verify support coverage · work 000042",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft inventory report · work 000045",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft inventory report · work 000045",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft inventory report · work 000045",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile support coverage · work 000047",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile support coverage · work 000047",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile support coverage · work 000047",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ],
+    "light-scrolled-end": [
+      {
+        "role": "frame",
+        "name": "Quick Capture",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "frame",
+        "name": "Junban",
+        "focused": true,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": true,
+        "actions": []
+      },
+      {
+        "role": "button",
+        "name": "Junban menu",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Add task",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Today",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Undo",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile handoff notes · work 000064",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "list item",
+        "name": "Publish release checklist · work 000065",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish release checklist · work 000065",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish release checklist · work 000065",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish migration guide · work 000066",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish migration guide · work 000066",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish migration guide · work 000066",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish release checklist · work 000067",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish release checklist · work 000067",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish release checklist · work 000067",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Publish release checklist · work 000068",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Publish release checklist · work 000068",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Publish release checklist · work 000068",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft meeting agenda · work 000069",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft meeting agenda · work 000069",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft meeting agenda · work 000069",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review meeting agenda · work 000056",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review meeting agenda · work 000056",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review meeting agenda · work 000056",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Draft handoff notes · work 000074",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Draft handoff notes · work 000074",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Draft handoff notes · work 000074",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile budget forecast · work 000063",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile budget forecast · work 000063",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile budget forecast · work 000063",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Review support coverage · work 000113",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Review support coverage · work 000113",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Review support coverage · work 000113",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "list item",
+        "name": "Reconcile design feedback · work 000157",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": []
+      },
+      {
+        "role": "check box",
+        "name": "Complete task: Reconcile design feedback · work 000157",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Edit title: Reconcile design feedback · work 000157",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      },
+      {
+        "role": "button",
+        "name": "Load more tasks",
+        "focused": false,
+        "enabled": true,
+        "focusable": true,
+        "showing": true,
+        "visible": true,
+        "active": false,
+        "actions": [
+          "click"
+        ]
+      }
+    ]
+  },
+  "responsive_menu_and_edit": {
+    "1200": {
+      "menu": "click About Junban -> Slint website + Back to Today; back returned focus to Junban menu",
+      "draft": "Keep this draft",
+      "other_edit_enabled": false,
+      "after_cancel": "Add task"
+    },
+    "620": {
+      "menu": "click About Junban -> Slint website + Back to Today; back returned focus to Junban menu",
+      "draft": "Keep this draft",
+      "other_edit_enabled": false,
+      "after_cancel": "Add task"
+    }
+  }
+}

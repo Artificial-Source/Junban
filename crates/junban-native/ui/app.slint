@@ -2,8 +2,8 @@ import { AboutSlint, ListView, Palette } from "std-widgets.slint";
 import { Action, Entry, Pressable } from "controls.slint";
 import { AppMenu } from "app-menu.slint";
 import { Colors, Theme } from "theme.slint";
-import { TaskLine, TaskRow } from "task-row.slint";
-export { TaskRow }
+import { TagChip, TaskLine, TaskRow } from "task-row.slint";
+export { TagChip, TaskRow }
 export { CaptureWindow } from "capture.slint";
 
 export component MainWindow inherits Window {
@@ -16,6 +16,7 @@ export component MainWindow inherits Window {
     in property <bool> busy;
     in property <bool> dark;
     in property <bool> has-more;
+    in property <int> overdue-count;
     callback open-capture(); callback complete(string); callback edit(string, string, string);
     callback undo(); callback load-more();
     private property <Colors> colors: Theme.colors(dark);
@@ -48,17 +49,26 @@ export component MainWindow inherits Window {
                 padding: 16px; spacing: 12px; alignment: start;
                 wide-menu := AppMenu { colors: root.colors; show-about => { root.show-about(); } }
                 add := Action {
-                    colors: root.colors; primary: true; leading: true; text: "Add task";
+                    height: 36px; colors: root.colors; primary: true; leading: true; text: "Add task";
                     enabled: !root.busy; activated => { root.open-capture(); }
                     Path { x: 12px; width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
-                        commands: "M12 4V20 M4 12H20"; stroke: root.colors.on-action; stroke-width: 2px; }
+                        commands: "M5 12h14 M12 5v14"; stroke: root.colors.on-action; stroke-width: 1.5px; stroke-line-cap: round; }
                 }
-                Action {
-                    colors: root.colors; leading: true; text: "Today";
-                    activated => { root.about = false; list.content-y = 0px; }
-                    Rectangle { background: root.colors.action.with-alpha(0.08); border-radius: Theme.chip-radius; }
-                    Path { x: 12px; width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
-                        commands: "M3 6H21V21H3Z M7 3V8 M17 3V8 M3 11H21 M7 15H10"; fill: transparent; stroke: root.colors.focus; stroke-width: 2px; }
+                // React's nav links start 12px from the rail edge, 4px outside the header and button above.
+                Rectangle {
+                    height: 32px;
+                    Action {
+                        x: -4px; width: parent.width + 8px; height: 32px;
+                        colors: root.colors; leading: true; label-x: 42px; text: "Today"; text-color: root.colors.focus;
+                        activated => { root.about = false; list.content-y = 0px; }
+                        Rectangle { background: root.colors.action.with-alpha(0.1); border-radius: Theme.chip-radius; }
+                        Path { x: 12px; width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+                            commands: "M8 2v4 M16 2v4 M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M3 10h18";
+                            stroke: root.colors.focus; stroke-width: 1.7px; stroke-line-cap: round; stroke-line-join: round; }
+                        // The six day dots are filled: the software renderer drops a zero-length stroke.
+                        Path { x: 12px; width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24; fill: root.colors.focus;
+                            commands: "M6.9 14a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0z M10.9 14a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0z M14.9 14a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0z M6.9 18a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0z M10.9 18a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0z M14.9 18a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0z"; }
+                    }
                 }
             }
         }
@@ -69,11 +79,13 @@ export component MainWindow inherits Window {
                 x: 0; y: 0; width: parent.width; height: parent.height;
                 visible: !root.about;
                 padding: root.width < 650px ? 12px : Theme.page-padding; spacing: Theme.gap;
+                // The wide layout has no menu row; take back the gap that row would leave above the title.
+                padding-top: (root.width < 650px ? 12px : Theme.page-padding) - (rail.visible ? Theme.gap : 0px);
                 compact-menu := AppMenu { visible: !rail.visible; colors: root.colors; show-about => { root.show-about(); } }
                 HorizontalLayout {
-                    spacing: Theme.gap; height: 44px;
+                    spacing: Theme.gap; height: 52px; padding-bottom: 16px;
                     Text { text: "Today"; font-size: Theme.page-heading; color: root.colors.ink; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
-                    compact-add := Action { visible: !rail.visible; colors: root.colors; text: "Add task"; primary: true; enabled: !root.busy; activated => { root.open-capture(); } }
+                    compact-add := Action { visible: !rail.visible; height: 36px; colors: root.colors; text: "Add task"; primary: true; enabled: !root.busy; activated => { root.open-capture(); } }
                     Text { text: root.tasks.length + (root.tasks.length == 1 ? " task" : " tasks"); color: root.colors.muted; vertical-alignment: center; }
                 }
                 if root.has-more: Text {
@@ -110,21 +122,52 @@ export component MainWindow inherits Window {
                     accessible-role: AccessibleRole.list; accessible-label: "Tasks"; horizontal-stretch: 1; vertical-stretch: 1;
                     for task[i] in root.tasks: VerticalLayout {
                         if i == 0 || (i > 0 && root.tasks[i - 1].overdue != task.overdue): VerticalLayout {
-                            padding-top: 12px; padding-bottom: 10px; spacing: 4px;
-                            Text { text: task.overdue ? "Overdue" : root.today-heading;
-                                color: task.overdue ? root.colors.error-text : root.colors.ink;
-                                font-size: task.overdue ? Theme.body : Theme.section-heading; font-weight: 700; }
+                            // React: 24px between sections, 8px under "Overdue", 4px and 12px around the Today rule.
+                            padding-top: i == 0 ? 4px : 24px; padding-bottom: task.overdue ? 8px : 12px; spacing: 4px;
+                            HorizontalLayout {
+                                height: 24px; alignment: start; spacing: 4px; padding-left: task.overdue ? 0px : 4px;
+                                if task.overdue: Rectangle {
+                                    width: 14px;
+                                    Path { width: 14px; height: 14px; viewbox-width: 24; viewbox-height: 24;
+                                        commands: "M21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z M12 9v4";
+                                        stroke: root.colors.error-text; stroke-width: 1.17px; stroke-line-cap: round; stroke-line-join: round; }
+                                    Path { width: 14px; height: 14px; viewbox-width: 24; viewbox-height: 24; fill: root.colors.error-text;
+                                        commands: "M11 17a1 1 0 1 0 2 0a1 1 0 1 0-2 0z"; }
+                                }
+                                Text { text: task.overdue ? "Overdue" : root.today-heading;
+                                    color: task.overdue ? root.colors.error-text : root.colors.ink; vertical-alignment: center;
+                                    font-size: task.overdue ? Theme.body : Theme.section-heading; font-weight: task.overdue ? 600 : 700; }
+                                if task.overdue: HorizontalLayout {
+                                    padding-left: 4px;
+                                    Text { text: root.overdue-count; color: root.colors.error-text; vertical-alignment: center;
+                                        font-size: Theme.caption; font-weight: 500; accessible-label: root.overdue-count + " overdue"; }
+                                }
+                            }
                             if !task.overdue: Rectangle { height: 2px; background: root.colors.action; border-radius: 1px; }
                         }
                         TaskLine {
                             task: task; colors: root.colors; busy: root.busy || root.editing-id != "";
+                            divided: !task.overdue || (i + 1 < root.tasks.length && root.tasks[i + 1].overdue);
                             focused => { list.ensure-row-visible(i, instant); }
                             complete => { root.complete(task.id); }
                             edit => { root.begin-edit(task); }
                         }
+                        if root.has-more && i == root.tasks.length - 1: HorizontalLayout {
+                            alignment: start; padding-top: 12px;
+                            more := Pressable {
+                                width: more-label.preferred-width + 26px; height: 32px;
+                                colors: root.colors; enabled: !root.busy; accessible-label: more-label.text;
+                                activated => { root.load-more(); }
+                                changed has-focus => { if self.has-focus { list.ensure-row-visible(i, instant); } }
+                                Rectangle {
+                                    border-width: 1px; border-color: root.colors.border; border-radius: Theme.chip-radius;
+                                    background: more.hovered ? root.colors.secondary : transparent;
+                                }
+                                more-label := Text { text: "Load more tasks"; color: root.colors.subdued.with-alpha(more.enabled ? 1 : 0.6); accessible-role: none; }
+                            }
+                        }
                     }
                 }
-                if root.has-more: Action { colors: root.colors; text: "Load more tasks"; enabled: !root.busy; outlined: true; activated => { root.load-more(); } }
             }
             VerticalLayout {
                 x: 0; y: 0; width: parent.width; height: parent.height;

@@ -4,7 +4,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import type { ProjectDto, SectionDto, TaskDto } from "../api/client";
 import { Board, boardColumnOptions } from "./Board";
 
@@ -135,40 +135,53 @@ describe("Board keyboard move menu (P2-FE-008)", () => {
     expect(onMoveTask).toHaveBeenCalledWith("task-1", "sec-b");
   });
 
-  it("moves to No Section via the menu", async () => {
-    const onMoveTask = vi.fn(async () => true);
+  it.each(["before the receipt", "after the receipt", "after focus has moved on"])(
+    "hands off move-menu focus when the empty destination renders %s",
+    async (order) => {
+      const task = makeTask();
+      let acknowledge!: (success: boolean) => void;
+      const receipt = new Promise<boolean>((resolve) => {
+        acknowledge = resolve;
+      });
+      const onMoveTask = vi.fn(() => receipt);
+      const renderBoard = (sectionId: string | null) => {
+        render(
+          <>
+            <Board
+              project={project}
+              sections={sections}
+              tasks={[{ ...task, section_id: sectionId }]}
+              onMoveTask={onMoveTask}
+              onToggleTask={async () => true}
+              onSelectTask={() => {}}
+              selectedTaskId={null}
+            />
+            <input aria-label="Next task" />
+          </>,
+        );
+      };
+      renderBoard("sec-a");
+      fireEvent.click(screen.getByRole("button", { name: "Move task Card task" }));
+      fireEvent.keyDown(screen.getByRole("menuitem", { name: "No Section" }), { key: "Enter" });
+      expect(onMoveTask).toHaveBeenCalledWith(task.id, null);
 
-    render(
-      createElement(Board, {
-        project,
-        tasks: [makeTask()],
-        sections,
-        onMoveTask,
-        onToggleTask: async () => true,
-        onSelectTask: () => {},
-        selectedTaskId: null,
-      }),
-    );
+      if (order === "before the receipt") renderBoard(null);
+      await act(async () => acknowledge(true));
+      if (order === "after focus has moved on") {
+        const input = screen.getByRole("textbox", { name: "Next task" });
+        input.focus();
+        input.blur();
+      }
+      await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      if (order !== "before the receipt") renderBoard(null);
 
-    const moveBtn = container.querySelector(
-      'button[aria-label="Move task Card task"]',
-    ) as HTMLButtonElement;
-
-    await act(async () => {
-      moveBtn.click();
-    });
-
-    const none = Array.from(container.querySelectorAll('[role="menuitem"]')).find((el) =>
-      el.textContent?.includes("No Section"),
-    ) as HTMLButtonElement;
-
-    await act(async () => {
-      none.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      none.click();
-    });
-
-    expect(onMoveTask).toHaveBeenCalledWith("task-1", null);
-  });
+      const destination = screen.getByRole("region", { name: "No Section board column" });
+      const grip = within(destination).getByRole("button", { name: "Move task Card task" });
+      expect(document.activeElement).toBe(
+        order === "after focus has moved on" ? document.body : grip,
+      );
+    },
+  );
 });
 
 it("does not move a cancelled drag's card when unrelated text is dropped on a column", () => {

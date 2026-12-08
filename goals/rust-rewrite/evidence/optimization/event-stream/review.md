@@ -51,6 +51,8 @@ In the two-tab test both Start controls became enabled, both editors received an
 
 The candidate release web manifest (`dist/.vite/manifest.json`) SHA-256 was `3f3af195cd42cd2f0f04a822977c8af86f22464a2d57c6411869a294d92ac58e`. The client Vitest run passed 56/56. AdvisorPerf signed off on the reproduced HTTP/1 fix and functional evidence; this is not a CPU, wakeup, latency, memory or all-browser claim.
 
+**Slow-link follow-up (`3e95795064`).** A follower now limits the header wait and body inactivity separately. A timeout after a successful 409 resample retries from the new checkpoint; a failed authoritative resample or another 409 before a valid response still stops. AdvisorPerf signed off after tracing cancellation and reviewing three failing baseline regressions and the passing 59-test client file. The tests simulate a 2 MiB page over 20 seconds, an interrupted page retried without partial delivery, and a header timeout after reset; they do not measure real network throughput. A longer total deadline would still starve slow readers, and a header deadline alone would not release a stalled response body. No advisor disagreements.
+
 ## Authority and frozen hosted memory
 
 The corrected `tests::stream_authority::` filter executed **11/11** release tests, including credential revocation with buffered frames, reminder delivery without a workspace commit, scoped plugin control delivery, and contiguous multi-page replay. `authority-tests.log` SHA-256: `100cd669e71b6775a1298b9400139865b233e53467ad2eb0bd139d138e874fc0`. An earlier misnamed filter executed zero tests and is not evidence.

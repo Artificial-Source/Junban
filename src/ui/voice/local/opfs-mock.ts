@@ -133,7 +133,7 @@ class MemoryDirHandle {
   ): Promise<FileSystemDirectoryHandle> {
     let dir = this.dirs.get(name);
     if (!dir) {
-      if (!options?.create) throw new DOMException("NotFoundError");
+      if (!options?.create) throw new DOMException(name, "NotFoundError");
       dir = new MemoryDirHandle(name);
       this.dirs.set(name, dir);
     }
@@ -145,7 +145,7 @@ class MemoryDirHandle {
     options?: FileSystemGetFileOptions,
   ): Promise<FileSystemFileHandle> {
     if (!this.files.has(name)) {
-      if (!options?.create) throw new DOMException("NotFoundError");
+      if (!options?.create) throw new DOMException(name, "NotFoundError");
       this.files.set(name, { data: new Uint8Array() });
     }
     return new MemoryFileHandle(name, this.files) as unknown as FileSystemFileHandle;
@@ -157,13 +157,14 @@ class MemoryDirHandle {
       return;
     }
     if (this.dirs.has(name)) {
-      if (!options?.recursive && this.dirs.get(name)!.files.size > 0) {
-        throw new DOMException("InvalidModificationError");
+      const child = this.dirs.get(name)!;
+      if (!options?.recursive && (child.files.size > 0 || child.dirs.size > 0)) {
+        throw new DOMException(name, "InvalidModificationError");
       }
       this.dirs.delete(name);
       return;
     }
-    throw new DOMException("NotFoundError");
+    throw new DOMException(name, "NotFoundError");
   }
 
   async *values(): AsyncGenerator<FileSystemHandle> {

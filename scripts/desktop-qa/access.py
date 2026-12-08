@@ -27,11 +27,11 @@ def windows(title):
     return out('xdotool', 'search', '--onlyvisible', '--name', '^' + re.escape(title) + '$', check=False).splitlines()
 
 
-def walk():
+def walk(root=None):
     # The private bus contains only our one product plus the display services.
     while GLib.MainContext.default().pending():
         GLib.MainContext.default().iteration(False)
-    todo = [Atspi.get_desktop(0)]
+    todo = [Atspi.get_desktop(0) if root is None else root]
     while todo:
         obj = todo.pop()
         if obj is None:

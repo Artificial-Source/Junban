@@ -724,6 +724,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 
 ## Progress
 
+- Linux installed backup investigation: five CI failures ended before the restore picker; the same package executable passed on retry. Zero failures in eight constrained private-X11 runs or [twelve hosted reruns](https://github.com/Artificial-Source/Junban/actions/runs/47856826092). The underlying intermittent cause remains unknown. Capture scoped AT-SPI errors and authenticated backup request/response progress on the next failure; retain the file and restore gates and their existing deadlines.
 - [x] User scope and repository transition decisions recorded.
 - [x] Legacy repository made private and archived.
 - [x] Fresh repository created privately pending coherent foundation.

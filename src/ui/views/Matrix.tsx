@@ -8,6 +8,7 @@ import { GripVertical } from "lucide-react";
 import type { TaskDto } from "../api/client";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useMenuMoveFocus } from "../hooks/useMenuMoveFocus";
 import { ViewSkeleton } from "../components/Skeleton";
 import { TaskPagination } from "../components/TaskList";
 import {
@@ -23,6 +24,10 @@ interface MatrixProps {
   onToggleTask: (id: string) => Promise<boolean>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
+}
+
+function moveButtonId(taskId: string, quadrant: MatrixQuadrant) {
+  return `matrix-drag-${taskId}-${quadrant}`;
 }
 
 export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixProps) {
@@ -44,7 +49,8 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
       if (movePendingRef.current) return false;
       const task = pendingTasks.find((t) => t.id === taskId);
       if (!task) return false;
-      if (classifyMatrixTask(task, today) === target) return true;
+      const source = classifyMatrixTask(task, today);
+      if (source === target) return true;
 
       const patch = matrixDropPatch(target, today);
       movePendingRef.current = true;
@@ -55,7 +61,7 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
         if (!result) {
           setMoveError("The task could not be moved.");
           setLiveMessage("Matrix move failed.");
-          requestAnimationFrame(() => document.getElementById(`matrix-drag-${taskId}`)?.focus());
+          document.getElementById(moveButtonId(taskId, source))?.focus();
           return false;
         }
         setLiveMessage(
@@ -66,7 +72,7 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
       } catch {
         setMoveError("The task could not be moved.");
         setLiveMessage("Matrix move failed.");
-        requestAnimationFrame(() => document.getElementById(`matrix-drag-${taskId}`)?.focus());
+        document.getElementById(moveButtonId(taskId, source))?.focus();
         return false;
       } finally {
         movePendingRef.current = false;
@@ -75,6 +81,7 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
     },
     [pendingTasks, today, patchTask, reload],
   );
+  const moveFromMenu = useMenuMoveFocus(pendingTasks, applyQuadrantMove, moveButtonId);
 
   const handleDrop = useCallback(
     (target: MatrixQuadrant) => {
@@ -137,7 +144,7 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
               selectedTaskId={selectedTaskId}
               onDragStart={setDraggingId}
               onDrop={() => handleDrop(config.id)}
-              onKeyboardMove={applyQuadrantMove}
+              onKeyboardMove={moveFromMenu}
               movePending={movePending}
               allQuadrants={MATRIX_QUADRANTS}
             />
@@ -283,7 +290,7 @@ function MatrixTaskCard({
 
   const closeMenu = (restoreFocus = true) => {
     setMenuOpen(false);
-    if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
+    if (restoreFocus) triggerRef.current?.focus();
   };
 
   return (
@@ -299,7 +306,7 @@ function MatrixTaskCard({
         <button
           ref={triggerRef}
           type="button"
-          id={`matrix-drag-${task.id}`}
+          id={moveButtonId(task.id, currentQuadrant)}
           aria-label={`Move task ${task.title}`}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
@@ -363,7 +370,7 @@ function MatrixTaskCard({
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => {
                   void onKeyboardMove(task.id, quadrant.id).then((ok) => {
-                    if (ok) closeMenu();
+                    if (ok) setMenuOpen(false);
                   });
                 }}
               >

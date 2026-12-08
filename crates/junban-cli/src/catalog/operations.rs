@@ -17,6 +17,7 @@ pub(crate) const EXCLUDED_OPERATION_IDS: &[&str] = &[
     // Operator-only daily backup controls in Settings; automation must not turn them off.
     "get_automatic_backups",
     "set_automatic_backups",
+    "delete_automatic_backups",
     "restore_automatic_backup",
     // Internal principal discovery for CLI/MCP capability filtering — not an operator tool.
     "get_principal",

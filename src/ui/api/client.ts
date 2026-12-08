@@ -1480,6 +1480,11 @@ export async function setAutomaticBackups(
   });
 }
 
+/** Delete every kept automatic backup. */
+export function deleteAutomaticBackups(): Promise<AutomaticBackupsResponse> {
+  return authenticatedJson("/api/v1/backup/automatic", { method: "DELETE" });
+}
+
 /** Restore the automatic backup kept for `date`. Never replayed automatically. */
 export function restoreAutomaticBackup(date: string): Promise<RestoreResponse> {
   return authenticatedJson("/api/v1/backup/automatic/restore", {

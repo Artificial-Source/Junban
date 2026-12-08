@@ -249,7 +249,9 @@ export async function pinAutomaticBackups(page: Page, day: string): Promise<void
       ? route.fulfill({
           json: {
             enabled: true,
-            backups: [{ date: day, created_at: `${day}T02:00:00Z`, size_bytes: 65_536 }],
+            backups: [
+              { date: day, created_at: `${day}T02:00:00Z`, size_bytes: 65_536, restorable: true },
+            ],
             last_failure_at: null,
           },
         })

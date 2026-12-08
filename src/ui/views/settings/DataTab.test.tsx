@@ -38,6 +38,7 @@ const getHealth = vi.fn();
 const getAutomaticBackups = vi.fn();
 const setAutomaticBackups = vi.fn();
 const restoreAutomaticBackup = vi.fn();
+const deleteAutomaticBackups = vi.fn();
 const isDesktop = vi.fn();
 const finishDownload = vi.fn();
 
@@ -76,6 +77,7 @@ vi.mock("../../api/client", async () => {
     setAutomaticBackups: (enabled: boolean, operationId: string) =>
       setAutomaticBackups(enabled, operationId),
     restoreAutomaticBackup: (date: string) => restoreAutomaticBackup(date),
+    deleteAutomaticBackups: () => deleteAutomaticBackups(),
   };
 });
 
@@ -100,6 +102,7 @@ beforeEach(() => {
   getAutomaticBackups.mockReset().mockReturnValue(new Promise(() => {}));
   setAutomaticBackups.mockReset();
   restoreAutomaticBackup.mockReset();
+  deleteAutomaticBackups.mockReset();
   createBackup.mockReset();
   getHealth.mockReset().mockResolvedValue({ restart_required: false });
   isDesktop.mockReset().mockReturnValue(false);
@@ -532,8 +535,18 @@ describe("DataTab automatic backups", () => {
   const kept: AutomaticBackupsResponse = {
     enabled: true,
     backups: [
-      { date: "2026-08-02", created_at: "2026-08-02T09:12:00Z", size_bytes: 2048 },
-      { date: "2026-08-01", created_at: "2026-08-01T09:10:00Z", size_bytes: 2000 },
+      {
+        date: "2026-08-02",
+        created_at: "2026-08-02T09:12:00Z",
+        size_bytes: 2048,
+        restorable: true,
+      },
+      {
+        date: "2026-08-01",
+        created_at: "2026-08-01T09:10:00Z",
+        size_bytes: 2000,
+        restorable: true,
+      },
     ],
     last_failure_at: null,
   };
@@ -567,7 +580,9 @@ describe("DataTab automatic backups", () => {
     });
     expect(setAutomaticBackups).toHaveBeenCalledExactlyOnceWith(false, expect.any(String));
     expect(toggle().checked).toBe(false);
-    expect(container.textContent).toContain("Off. Turn on to keep the last 7 days");
+    expect(container.textContent).toContain(
+      "Off. The backups already kept stay on the computer running Junban until you delete them.",
+    );
   });
 
   it("restores a kept automatic backup through the same confirmation", async () => {
@@ -579,7 +594,7 @@ describe("DataTab automatic backups", () => {
     );
     act(() => choose!.click());
     expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain(
-      "the automatic backup from Yesterday",
+      "the automatic backup from yesterday? Changes you’ve made since then will be lost",
     );
     await act(async () => {
       button("Replace tasks and settings").click();
@@ -588,6 +603,38 @@ describe("DataTab automatic backups", () => {
     expect(restoreAutomaticBackup).toHaveBeenCalledExactlyOnceWith("2026-08-01");
     expect(restoreBackup).not.toHaveBeenCalled();
     expect(enterRestartRequired).toHaveBeenCalledTimes(1);
+  });
+
+  it("deletes the kept backups only after a confirmation", async () => {
+    deleteAutomaticBackups.mockResolvedValue({ ...kept, backups: [] });
+    await mountLoaded({ ...kept, enabled: false });
+
+    act(() => button("Delete automatic backups…").click());
+    expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain(
+      "Delete the 2 automatic backups",
+    );
+    expect(deleteAutomaticBackups).not.toHaveBeenCalled();
+
+    await act(async () => {
+      button("Delete backups").click();
+      await Promise.resolve();
+    });
+    expect(deleteAutomaticBackups).toHaveBeenCalledTimes(1);
+    expect(container.textContent).not.toContain("Delete automatic backups…");
+  });
+
+  it("does not offer a backup from another database version", async () => {
+    await mountLoaded({
+      ...kept,
+      backups: [{ ...kept.backups[0], restorable: false }, kept.backups[1]],
+    });
+    expect(container.textContent).toContain("Last automatic backup: Yesterday at");
+    expect(
+      container.querySelector('button[aria-label="Restore the automatic backup from Today"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('button[aria-label="Restore the automatic backup from Yesterday"]'),
+    ).not.toBeNull();
   });
 
   it("tells the owner when the last automatic backup failed", async () => {

@@ -141,6 +141,30 @@ pub(crate) fn create_backup(
     Ok(artifact)
 }
 
+/// Whether a backup file was written by this version of Junban for the current database
+/// layout, judged from its small header and manifest alone. Restore refuses any other.
+pub(crate) fn is_restorable_backup(path: &Path) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let Ok(header) = read_backup_header(&mut file) else {
+        return false;
+    };
+    if validate_backup_header(&header).is_err() {
+        return false;
+    }
+    let mut manifest_json = vec![0; header.manifest_len as usize];
+    if file.read_exact(&mut manifest_json).is_err()
+        || sha256_bytes(&manifest_json) != header.manifest_sha256
+    {
+        return false;
+    }
+    serde_json::from_slice::<BackupManifest>(&manifest_json).is_ok_and(|manifest| {
+        manifest.artifact_version == BACKUP_VERSION
+            && manifest.schema_version == CURRENT_SCHEMA_VERSION
+    })
+}
+
 /// Fully validate a staged envelope and return its epoch-rotated SQLite candidate.
 ///
 /// This performs all hostile-input work before the server enters maintenance.

@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { generateOperationId, getAutomaticBackups, setAutomaticBackups } from "../../../api/client";
+import {
+  deleteAutomaticBackups,
+  generateOperationId,
+  getAutomaticBackups,
+  setAutomaticBackups,
+} from "../../../api/client";
 import type { AutomaticBackupsResponse } from "../../../api/types";
 import { formatRelativeDate, formatTimestampTime } from "../../../lib/dates";
 
@@ -10,6 +15,8 @@ export type AutomaticBackups = {
   saving: boolean;
   saveFailed: boolean;
   setEnabled: (enabled: boolean) => void;
+  /** Remove every kept copy. */
+  deleteAll: () => void;
 };
 
 export function useAutomaticBackups(): AutomaticBackups {
@@ -41,11 +48,24 @@ export function useAutomaticBackups(): AutomaticBackups {
       .finally(() => setSaving(false));
   }, []);
 
-  return { status, loadFailed, saving, saveFailed, setEnabled };
+  const deleteAll = useCallback(() => {
+    setSaving(true);
+    setSaveFailed(false);
+    deleteAutomaticBackups()
+      .then(setStatus, () => setSaveFailed(true))
+      .finally(() => setSaving(false));
+  }, []);
+
+  return { status, loadFailed, saving, saveFailed, setEnabled, deleteAll };
 }
 
 export function lastAutomaticBackup(status: AutomaticBackupsResponse): string {
-  const latest = status.backups[0];
-  if (!latest) return "No automatic backup yet.";
+  // A copy left over from before an upgrade can't be restored, so it isn't "the last one".
+  const latest = status.backups.find((backup) => backup.restorable);
+  if (!latest) {
+    return status.backups.length > 0
+      ? "No automatic backup that can be restored yet."
+      : "No automatic backup yet.";
+  }
   return `Last automatic backup: ${formatRelativeDate(latest.date)} at ${formatTimestampTime(latest.created_at)}.`;
 }

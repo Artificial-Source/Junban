@@ -1864,7 +1864,8 @@ fn api_route_table() -> Router<ServerState> {
         .route(
             "/api/v1/backup/automatic",
             get(routes::automatic_backups::get_automatic_backups)
-                .put(routes::automatic_backups::set_automatic_backups),
+                .put(routes::automatic_backups::set_automatic_backups)
+                .delete(routes::automatic_backups::delete_automatic_backups),
         )
         .route(
             "/api/v1/backup/automatic/restore",
@@ -2788,6 +2789,7 @@ impl Modify for SecurityAddon {
         routes::restore_backup,
         routes::automatic_backups::get_automatic_backups,
         routes::automatic_backups::set_automatic_backups,
+        routes::automatic_backups::delete_automatic_backups,
         routes::automatic_backups::restore_automatic_backup,
         routes::motivation_eat_the_frog,
         routes::motivation_task_jar,

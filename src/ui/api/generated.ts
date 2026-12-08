@@ -414,7 +414,7 @@ export interface paths {
     get: operations["get_automatic_backups"];
     put: operations["set_automatic_backups"];
     post?: never;
-    delete?: never;
+    delete: operations["delete_automatic_backups"];
     options?: never;
     head?: never;
     patch?: never;
@@ -2417,6 +2417,8 @@ export interface components {
        * @description Local calendar day the backup belongs to; also how it is chosen for restore.
        */
       date: string;
+      /** @description False when a restore would refuse the file, as after a database upgrade. */
+      restorable: boolean;
       /** Format: int64 */
       size_bytes: number;
     };
@@ -7188,6 +7190,57 @@ export interface operations {
         };
       };
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_automatic_backups: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AutomaticBackupsResponse"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };

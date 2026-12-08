@@ -1,11 +1,14 @@
 //! Daily automatic backups: scheduling, failure reporting, staging exclusion and the
 //! operator-only Settings → Data routes.
 
-use jiff::civil::{Date, date};
+use jiff::{
+    Timestamp, ToSpan,
+    civil::{Date, date},
+};
 use junban_storage::{AUTOMATIC_BACKUPS_DIR, list_automatic_backups};
 
 use super::*;
-use crate::automatic_backups::{Schedule, Step};
+use crate::automatic_backups::{Schedule, Step, Timing};
 
 const STATUS: &str = "/api/v1/backup/automatic";
 const RESTORE: &str = "/api/v1/backup/automatic/restore";
@@ -58,7 +61,7 @@ async fn a_new_day_makes_exactly_one_backup() {
 
     let mut steps = Vec::new();
     for day in [first, first, first, second, second] {
-        steps.push(schedule.step(&context.state, day).await);
+        steps.push(schedule.step(&context.state, day, Timestamp::now()).await);
     }
     assert_eq!(
         steps,
@@ -75,7 +78,12 @@ async fn a_new_day_makes_exactly_one_backup() {
 
     // A later start finds today's backup on disk and does not make another.
     let mut restarted = Schedule::default();
-    assert_eq!(restarted.step(&context.state, second).await, Step::Current);
+    assert_eq!(
+        restarted
+            .step(&context.state, second, Timestamp::now())
+            .await,
+        Step::Current
+    );
     assert_eq!(kept_days(&context), [second, first]);
 }
 
@@ -106,7 +114,9 @@ async fn turning_automatic_backups_off_stops_them_and_is_replay_safe() {
 
     let mut schedule = Schedule::default();
     assert_eq!(
-        schedule.step(&context.state, date(2026, 8, 1)).await,
+        schedule
+            .step(&context.state, date(2026, 8, 1), Timestamp::now())
+            .await,
         Step::Disabled
     );
     assert!(kept_days(&context).is_empty());
@@ -116,37 +126,44 @@ async fn turning_automatic_backups_off_stops_them_and_is_replay_safe() {
         .await;
     assert_eq!(json(on).await["enabled"], true);
     assert_eq!(
-        schedule.step(&context.state, date(2026, 8, 1)).await,
+        schedule
+            .step(&context.state, date(2026, 8, 1), Timestamp::now())
+            .await,
         Step::Created
     );
     let listed = status(&context).await;
     assert_eq!(listed["backups"][0]["date"], "2026-08-01");
     assert!(listed["backups"][0]["size_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(listed["backups"][0]["restorable"], true);
 }
 
 #[tokio::test]
-async fn the_general_settings_update_cannot_turn_automatic_backups_off() {
+async fn the_general_settings_update_cannot_change_automatic_backups() {
     let context = TestContext::new();
-    let response = context
-        .request(
-            operation_header(authenticated(Method::PATCH, "/api/v1/settings"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({ "automatic_backups": false }).to_string(),
-                ))
-                .unwrap(),
-        )
+    let off = context
+        .request(set_enabled(false, &Uuid::new_v4().to_string()))
         .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(
-        context
-            .state
-            .service
-            .get_settings()
-            .await
+    assert_eq!(off.status(), StatusCode::OK);
+
+    let patch = |body: Value| {
+        operation_header(authenticated(Method::PATCH, "/api/v1/settings"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
             .unwrap()
-            .automatic_backups
-    );
+    };
+    // Neither direction gets through, so a write-scope assistant can't flip it.
+    for enabled in [true, false] {
+        let response = context
+            .request(patch(json!({ "automatic_backups": enabled })))
+            .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{enabled}");
+    }
+    // An ordinary change to other settings leaves the operator's choice alone.
+    let changed = context
+        .request(patch(json!({ "frog_morning_only": true })))
+        .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    assert!(!status(&context).await["enabled"].as_bool().unwrap());
 }
 
 #[tokio::test]
@@ -202,7 +219,10 @@ async fn a_failure_is_reported_and_the_next_start_tries_again() {
     fs::create_dir_all(&blocker).unwrap();
 
     let mut schedule = Schedule::default();
-    assert_eq!(schedule.step(&context.state, today).await, Step::Failed);
+    assert_eq!(
+        schedule.step(&context.state, today, Timestamp::now()).await,
+        Step::Failed
+    );
     let reported = status(&context).await;
     assert!(reported["last_failure_at"].is_string());
     assert!(
@@ -218,7 +238,12 @@ async fn a_failure_is_reported_and_the_next_start_tries_again() {
 
     fs::remove_dir(&blocker).unwrap();
     let mut restarted = Schedule::default();
-    assert_eq!(restarted.step(&context.state, today).await, Step::Created);
+    assert_eq!(
+        restarted
+            .step(&context.state, today, Timestamp::now())
+            .await,
+        Step::Created
+    );
     assert_eq!(kept_days(&context), [today]);
     assert_eq!(status(&context).await["last_failure_at"], Value::Null);
 }
@@ -231,14 +256,20 @@ async fn no_backup_while_a_transfer_or_restore_owns_the_staging_area() {
 
     // An upload, download or restore holds the staging permit until it finishes.
     let staging = context.state.try_acquire_staged_artifact().unwrap();
-    assert_eq!(schedule.step(&context.state, today).await, Step::Busy);
+    assert_eq!(
+        schedule.step(&context.state, today, Timestamp::now()).await,
+        Step::Busy
+    );
     assert!(kept_days(&context).is_empty());
     drop(staging);
 
     // Once a restore closes the runtime, the scheduler ends for good.
     let _restore = context.state.try_begin_restore().unwrap();
     assert!(context.state.maintenance().enter_maintenance());
-    assert_eq!(schedule.step(&context.state, today).await, Step::Stopped);
+    assert_eq!(
+        schedule.step(&context.state, today, Timestamp::now()).await,
+        Step::Stopped
+    );
     assert!(kept_days(&context).is_empty());
 }
 
@@ -271,7 +302,9 @@ async fn restoring_an_automatic_backup_uses_the_restore_flow_and_keeps_the_file(
     let kept = create_task_payload(&context, json!({ "title": "In the automatic backup" })).await;
     let day = date(2026, 8, 1);
     assert_eq!(
-        Schedule::default().step(&context.state, day).await,
+        Schedule::default()
+            .step(&context.state, day, Timestamp::now())
+            .await,
         Step::Created
     );
     let later = create_task_payload(&context, json!({ "title": "Added afterwards" })).await;
@@ -317,4 +350,179 @@ async fn restoring_an_automatic_backup_uses_the_restore_flow_and_keeps_the_file(
         StatusCode::NOT_FOUND
     );
     assert_eq!(kept_days(&reopened), [day]);
+}
+
+#[tokio::test]
+async fn a_backup_this_version_cannot_restore_does_not_count_as_todays() {
+    let context = TestContext::new();
+    let today = date(2026, 8, 1);
+    // What a database upgrade leaves behind: today's file is there but unusable.
+    let directory = context.state.profile_dir.join(AUTOMATIC_BACKUPS_DIR);
+    fs::create_dir_all(&directory).unwrap();
+    let stale = directory.join(format!("automatic-{today}.junban-backup"));
+    fs::write(&stale, b"made by an older version").unwrap();
+    assert_eq!(status(&context).await["backups"][0]["restorable"], false);
+
+    let mut schedule = Schedule::default();
+    assert_eq!(
+        schedule.step(&context.state, today, Timestamp::now()).await,
+        Step::Created
+    );
+    assert_eq!(status(&context).await["backups"][0]["restorable"], true);
+    assert_eq!(kept_days(&context), [today]);
+}
+
+#[tokio::test]
+async fn a_backup_kept_from_blocking_for_a_day_is_reported() {
+    let context = TestContext::new();
+    let today = date(2026, 8, 1);
+    let start = Timestamp::now();
+    let mut schedule = Schedule::default();
+    let staging = context.state.try_acquire_staged_artifact().unwrap();
+
+    assert_eq!(
+        schedule.step(&context.state, today, start).await,
+        Step::Busy
+    );
+    let almost = start + 23.hours();
+    assert_eq!(
+        schedule.step(&context.state, today, almost).await,
+        Step::Busy
+    );
+    assert_eq!(status(&context).await["last_failure_at"], Value::Null);
+
+    let a_day = start + 24.hours();
+    assert_eq!(
+        schedule.step(&context.state, today, a_day).await,
+        Step::Failed
+    );
+    assert!(status(&context).await["last_failure_at"].is_string());
+
+    // Once the area is free again the backup is made and the warning goes away.
+    drop(staging);
+    let later = a_day + 1.hour();
+    assert_eq!(
+        schedule.step(&context.state, today, later).await,
+        Step::Created
+    );
+    assert_eq!(status(&context).await["last_failure_at"], Value::Null);
+}
+
+#[tokio::test]
+async fn turning_backups_off_keeps_the_copies_until_the_owner_deletes_them() {
+    let context = TestContext::new();
+    let day = date(2026, 8, 1);
+    Schedule::default()
+        .step(&context.state, day, Timestamp::now())
+        .await;
+    let stranger = context
+        .state
+        .profile_dir
+        .join(AUTOMATIC_BACKUPS_DIR)
+        .join("my-notes.txt");
+    fs::write(&stranger, "mine").unwrap();
+
+    let off = context
+        .request(set_enabled(false, &Uuid::new_v4().to_string()))
+        .await;
+    assert_eq!(json(off).await["backups"][0]["date"], "2026-08-01");
+    assert_eq!(kept_days(&context), [day]);
+
+    let delete = || {
+        authenticated(Method::DELETE, STATUS)
+            .body(Body::empty())
+            .unwrap()
+    };
+    // A running transfer owns the staging area; deleting waits for nothing and is refused.
+    let staging = context.state.try_acquire_staged_artifact().unwrap();
+    assert_eq!(
+        context.request(delete()).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(kept_days(&context), [day]);
+    drop(staging);
+
+    let deleted = context.request(delete()).await;
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert_eq!(json(deleted).await["backups"], json!([]));
+    assert!(kept_days(&context).is_empty());
+    assert!(stranger.exists());
+    assert!(staging_is_empty(&context));
+
+    let (_, token, _) = create_automation_via_api(&context, &["read", "write", "data"]).await;
+    let refused = context
+        .request(
+            bearer(Method::DELETE, STATUS, &token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..250 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[tokio::test]
+async fn the_running_scheduler_starts_again_when_the_setting_is_turned_back_on() {
+    let context = TestContext::new();
+    let off = context
+        .request(set_enabled(false, &Uuid::new_v4().to_string()))
+        .await;
+    assert_eq!(off.status(), StatusCode::OK);
+
+    let scheduler = crate::automatic_backups::start(
+        context.state.clone(),
+        CancellationToken::new(),
+        Timing::QUICK,
+    );
+    // It looks once right away, finds the switch off, and then waits to be told.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(kept_days(&context).is_empty());
+
+    let on = context
+        .request(set_enabled(true, &Uuid::new_v4().to_string()))
+        .await;
+    assert_eq!(on.status(), StatusCode::OK);
+    wait_until("a backup after turning the setting on", || {
+        kept_days(&context).len() == 1
+    })
+    .await;
+    assert!(staging_is_empty(&context));
+    scheduler.stop().await;
+}
+
+#[tokio::test]
+async fn the_running_scheduler_retries_a_failed_backup_without_a_restart() {
+    let context = TestContext::new();
+    let today = jiff::ZonedDateTime::now().date();
+    let blocker = context
+        .state
+        .profile_dir
+        .join(AUTOMATIC_BACKUPS_DIR)
+        .join(format!("automatic-{today}.junban-backup"));
+    fs::create_dir_all(&blocker).unwrap();
+
+    let scheduler = crate::automatic_backups::start(
+        context.state.clone(),
+        CancellationToken::new(),
+        Timing::QUICK,
+    );
+    wait_until("the failure to be reported", || {
+        context.state.automatic_backups.last_failure().is_some()
+    })
+    .await;
+    assert!(kept_days(&context).is_empty());
+
+    fs::remove_dir(&blocker).unwrap();
+    wait_until("the retry to succeed", || kept_days(&context) == [today]).await;
+    assert!(context.state.automatic_backups.last_failure().is_none());
+    scheduler.stop().await;
 }

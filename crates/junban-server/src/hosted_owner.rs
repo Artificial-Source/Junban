@@ -237,6 +237,7 @@ impl HostedOwner {
                 automatic_backups = Some(crate::automatic_backups::start(
                     state.clone(),
                     stop.child_token(),
+                    crate::automatic_backups::Timing::PRODUCTION,
                 ));
             }
             #[cfg(feature = "plugin-sdk")]

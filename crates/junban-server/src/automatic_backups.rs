@@ -7,10 +7,13 @@
 //! staging area, and the scheduler ends once a restore begins, because this runtime
 //! never resumes after one.
 
-use std::{error::Error, sync::Mutex, time::Duration};
+use std::{error::Error, io, sync::Mutex, time::Duration};
 
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
-use junban_storage::{keep_automatic_backup, list_automatic_backups};
+use junban_storage::{
+    ensure_room_for_automatic_backup, keep_automatic_backup, list_automatic_backups,
+    rotate_automatic_backups,
+};
 use tokio::{
     sync::{Mutex as AsyncMutex, MutexGuard, Notify},
     task::JoinHandle,
@@ -19,15 +22,42 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{ServerState, diagnostics::DiagnosticSeverity};
 
-/// Let startup and the first screen load before a backup occupies the database worker.
-const STARTUP_DELAY: Duration = Duration::from_secs(60);
-/// Longest sleep toward the next day. The timer does not count time the computer
-/// sleeps, and the clock or time zone can change, so the date is checked again.
-const NEW_DAY_RECHECK: Duration = Duration::from_secs(10 * 60);
-/// Another transfer is short; try again soon after it.
-const BUSY_RETRY: Duration = Duration::from_secs(60);
-/// A failure is tried again later, and at the next start because today's file is missing.
-const FAILURE_RETRY: Duration = Duration::from_secs(60 * 60);
+/// How long the scheduler waits in each situation.
+#[derive(Clone, Copy)]
+pub(crate) struct Timing {
+    /// Let startup and the first screen load before a backup occupies the database worker.
+    startup: Duration,
+    /// Longest sleep toward the next day. The timer does not count time the computer
+    /// sleeps, and the clock or time zone can change, so the date is checked again.
+    new_day_recheck: Duration,
+    /// Another transfer is short; try again soon after it.
+    busy_retry: Duration,
+    /// Each retry is a full integrity check and copy, so a failure that keeps happening
+    /// waits long between tries. The next start also tries, since today's file is missing.
+    failure_retry: Duration,
+}
+
+impl Timing {
+    pub(crate) const PRODUCTION: Self = Self {
+        startup: Duration::from_secs(60),
+        new_day_recheck: Duration::from_secs(10 * 60),
+        busy_retry: Duration::from_secs(60),
+        failure_retry: Duration::from_secs(6 * 60 * 60),
+    };
+
+    /// Short waits, so a test can watch the loop run.
+    #[cfg(test)]
+    pub(crate) const QUICK: Self = Self {
+        startup: Duration::ZERO,
+        new_day_recheck: Duration::from_millis(20),
+        busy_retry: Duration::from_millis(20),
+        failure_retry: Duration::from_millis(20),
+    };
+}
+
+/// Another transfer that keeps the staging area busy this long is reported, because
+/// backups would otherwise be postponed with nobody told.
+const BLOCKED_REPORT_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// State shared by the scheduler, the Settings control and user transfers.
 #[derive(Default)]
@@ -82,14 +112,14 @@ impl Participant {
     }
 }
 
-pub(crate) fn start(state: ServerState, stop: CancellationToken) -> Participant {
-    let joined = tokio::spawn(run(state, stop.clone()));
+pub(crate) fn start(state: ServerState, stop: CancellationToken, timing: Timing) -> Participant {
+    let joined = tokio::spawn(run(state, stop.clone(), timing));
     Participant { stop, joined }
 }
 
-async fn run(state: ServerState, stop: CancellationToken) {
+async fn run(state: ServerState, stop: CancellationToken, timing: Timing) {
     let mut schedule = Schedule::default();
-    let mut wait = Some(STARTUP_DELAY);
+    let mut wait = Some(timing.startup);
     loop {
         let timer = async {
             match wait {
@@ -107,23 +137,25 @@ async fn run(state: ServerState, stop: CancellationToken) {
         // A started backup is not cancelled: shutdown waits for it, so nothing is
         // written into the profile after its lock is released.
         let now = ZonedDateTime::now();
-        wait = match schedule.step(&state, now.date()).await {
+        wait = match schedule.step(&state, now.date(), now.timestamp()).await {
             Step::Stopped => return,
             Step::Disabled => None,
-            Step::AlreadyKept | Step::Current | Step::Created => Some(until_next_day(&now)),
-            Step::Busy => Some(BUSY_RETRY),
-            Step::Failed => Some(FAILURE_RETRY),
+            Step::AlreadyKept | Step::Current | Step::Created => {
+                Some(until_next_day(&now, timing.new_day_recheck))
+            }
+            Step::Busy => Some(timing.busy_retry),
+            Step::Failed => Some(timing.failure_retry),
         };
     }
 }
 
 /// How long to sleep before looking for a new local day.
-fn until_next_day(now: &ZonedDateTime) -> Duration {
+fn until_next_day(now: &ZonedDateTime, recheck: Duration) -> Duration {
     now.tomorrow()
         .and_then(|tomorrow| tomorrow.start_of_day())
         .ok()
         .and_then(|midnight| Duration::try_from(now.duration_until(&midnight)).ok())
-        .map_or(NEW_DAY_RECHECK, |delay| delay.min(NEW_DAY_RECHECK))
+        .map_or(recheck, |delay| delay.min(recheck))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,15 +177,27 @@ pub(crate) enum Step {
 #[derive(Default)]
 pub(crate) struct Schedule {
     kept_for: Option<Date>,
+    /// Since when each attempt has found the staging area taken.
+    blocked_since: Option<Timestamp>,
 }
 
 impl Schedule {
-    pub(crate) async fn step(&mut self, state: &ServerState, today: Date) -> Step {
+    pub(crate) async fn step(&mut self, state: &ServerState, today: Date, now: Timestamp) -> Step {
         // Most wakes only compare dates, without touching the disk or database.
         if self.kept_for == Some(today) {
             return Step::AlreadyKept;
         }
-        let step = back_up(state, today).await;
+        let mut step = back_up(state, today).await;
+        if step == Step::Busy {
+            let since = *self.blocked_since.get_or_insert(now);
+            if now.duration_since(since).unsigned_abs() >= BLOCKED_REPORT_AFTER {
+                self.blocked_since = None;
+                let error = io::Error::other("another transfer has kept the backup from starting");
+                step = failed(state, &error);
+            }
+        } else {
+            self.blocked_since = None;
+        }
         if matches!(step, Step::Current | Step::Created) {
             self.kept_for = Some(today);
         }
@@ -194,13 +238,32 @@ async fn create_unless_current(
 ) -> Result<Step, Box<dyn Error + Send + Sync>> {
     let profile_dir = state.profile_dir.clone();
     let kept = tokio::task::spawn_blocking(move || list_automatic_backups(&profile_dir)).await??;
-    if kept.iter().any(|backup| backup.date == today) {
+    // A file from before a database upgrade can't be restored, so it doesn't count.
+    if kept
+        .iter()
+        .any(|backup| backup.date == today && backup.restorable)
+    {
         return Ok(Step::Current);
     }
+    let profile_dir = state.profile_dir.clone();
+    tokio::task::spawn_blocking(move || ensure_room_for_automatic_backup(&profile_dir)).await??;
     let backup = state.service.create_backup().await?;
     let profile_dir = state.profile_dir.clone();
-    tokio::task::spawn_blocking(move || keep_automatic_backup(&profile_dir, backup, today))
-        .await??;
+    let rotated = tokio::task::spawn_blocking(move || {
+        keep_automatic_backup(&profile_dir, backup, today)?;
+        // The backup is safe on disk; an old file that can't be removed is only logged.
+        Ok::<_, io::Error>(rotate_automatic_backups(&profile_dir, today))
+    })
+    .await??;
+    if let Err(error) = rotated {
+        tracing::warn!(%error, "old automatic backups could not be removed");
+        state.log_diagnostic(
+            DiagnosticSeverity::Warning,
+            "automatic_backup_cleanup_failed",
+            None,
+            &format!("An old automatic backup could not be removed: {error}"),
+        );
+    }
     Ok(Step::Created)
 }
 
@@ -232,7 +295,11 @@ mod tests {
                 .to_zoned_datetime(TimeZone::UTC)
                 .unwrap()
         };
-        assert_eq!(until_next_day(&at(23, 59, 30)), Duration::from_secs(30));
-        assert_eq!(until_next_day(&at(9, 0, 0)), NEW_DAY_RECHECK);
+        let recheck = Timing::PRODUCTION.new_day_recheck;
+        assert_eq!(
+            until_next_day(&at(23, 59, 30), recheck),
+            Duration::from_secs(30)
+        );
+        assert_eq!(until_next_day(&at(9, 0, 0), recheck), recheck);
     }
 }

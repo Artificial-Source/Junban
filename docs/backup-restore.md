@@ -9,12 +9,15 @@
 
 ## Automatic daily backups
 
-While Junban is running (the desktop app or the hosted server), it makes one complete backup a day and keeps the last 7 days. They use the same format and checks as **Create backup**. Turn this off or on with **Settings → Data → Back up automatically every day**. It is on by default, and the row shows when the last one was made.
+While Junban is running (the desktop app or the hosted server), it makes one complete backup on each day it runs and keeps the last 7 backups. That is the last 7 days only if Junban runs every day. They use the same format and checks as **Create backup**. Turn this off or on with **Settings → Data → Back up automatically every day**. It is on by default, and the row shows when the last one was made.
 
 - **When:** about a minute after Junban starts if today has no backup yet, then once after each local midnight. A computer that was asleep or off catches up the next time Junban runs. Nothing runs during a restore, and a backup you start yourself waits for an automatic one already in progress.
 - **Where:** `automatic-backups/automatic-YYYY-MM-DD.junban-backup` inside your [profile folder](setup.md#find-your-data-upgrade-or-uninstall), private like the database. The location can't be changed. Each file is written completely before it replaces anything, so an interruption never leaves a half-written backup, and the oldest day is removed only after the new one is safe.
-- **If one fails:** Data shows a warning and the diagnostics list records why. Junban tries again within an hour and again the next time it starts.
-- **Limits:** these copies sit on the same disk as your tasks, so they don't protect against losing or stealing the computer. Keep your own backup somewhere else as well. Deleted tasks stay in these copies for up to 7 days, and the folder can use up to 7 times the size of your workspace. Like any backup, they exclude access tokens, provider keys, diagnostics and plugin packages.
+- **Turning it off:** the copies already kept stay where they are, and you can still restore them, until you remove them with **Delete automatic backups…** (it asks first). Nothing else deletes them, so turning it off does not clear old task content.
+- **If one fails:** Data shows a warning and the diagnostics list records why. Junban tries again every few hours and at the next start, and it skips a backup the disk has no room for instead of filling the disk. If another backup, export or restore keeps the slot busy for a whole day, that is reported too. A backup that is saved but whose old copy can't be removed is not a failure; it is logged.
+- **Limits:** these copies sit on the same disk as your tasks, so they don't protect against losing or stealing the computer. Keep your own backup somewhere else as well. Deleted tasks stay in these copies until the backup holding them is rotated out (after 7 newer backups) or deleted, which can take longer than 7 days if Junban isn't run daily. The folder can use up to 7 times the size of your workspace. Like any backup, they exclude access tokens, provider keys, diagnostics and plugin packages.
+
+A backup made before an upgrade of Junban's database can't be restored by the new version; Data doesn't offer it, and the day's backup is made again after the upgrade.
 
 To restore one, open **Restore an automatic backup** under **Settings → Data → Restore**, choose a day and confirm. It follows the same steps as restoring a file below.
 

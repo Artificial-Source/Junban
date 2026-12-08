@@ -9,9 +9,9 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use junban_domain::SettingsPatch;
-use junban_storage::list_automatic_backups;
+use junban_storage::{delete_automatic_backups as delete_kept_backups, list_automatic_backups};
 
-use super::recovery;
+use super::{recovery, staged_artifact_permit};
 use crate::dto::{
     AutomaticBackupsResponse, RestoreAutomaticBackupRequest, RestoreResponse,
     SetAutomaticBackupsRequest,
@@ -78,6 +78,34 @@ pub async fn set_automatic_backups(
 }
 
 #[utoipa::path(
+    delete,
+    path = "/api/v1/backup/automatic",
+    operation_id = "delete_automatic_backups",
+    responses(
+        (status = 200, body = AutomaticBackupsResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn delete_automatic_backups(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Result<Json<AutomaticBackupsResponse>, ApiError> {
+    // Never while a backup is being made or kept: the staging slot is how they exclude each other.
+    let _staging = staged_artifact_permit(&state, &request_id).await?;
+    let profile_dir = state.profile_dir.clone();
+    tokio::task::spawn_blocking(move || delete_kept_backups(&profile_dir))
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(|deleted| deleted)
+        .map_err(|_| storage_error(&request_id, "could not delete the automatic backups"))?;
+    status(&state, &request_id).await.map(Json)
+}
+
+#[utoipa::path(
     post,
     path = "/api/v1/backup/automatic/restore",
     operation_id = "restore_automatic_backup",
@@ -119,18 +147,20 @@ async fn status(
         .await
         .map_err(std::io::Error::other)
         .and_then(|listed| listed)
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "storage_error",
-                "could not list automatic backups",
-                true,
-                request_id,
-            )
-        })?;
+        .map_err(|_| storage_error(request_id, "could not list automatic backups"))?;
     Ok(AutomaticBackupsResponse {
         enabled: settings.automatic_backups,
         backups: backups.into_iter().map(Into::into).collect(),
         last_failure_at: state.automatic_backups.last_failure(),
     })
+}
+
+fn storage_error(request_id: &RequestId, message: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "storage_error",
+        message,
+        true,
+        request_id,
+    )
 }

@@ -16,7 +16,8 @@ use jiff::{Timestamp, civil::Date};
 use junban_app::StagedFile;
 
 use crate::{
-    backup_ops::{BACKUPS_DIR, temp_backup_path},
+    DATABASE_FILE,
+    backup_ops::{BACKUPS_DIR, is_restorable_backup, temp_backup_path},
     create_owner_private_file, ensure_private_dir, publish_private_artifact,
 };
 
@@ -32,6 +33,9 @@ pub struct AutomaticBackup {
     pub date: Date,
     pub created_at: Timestamp,
     pub size_bytes: u64,
+    /// False for a file this version of Junban cannot restore, such as one made before
+    /// a database upgrade.
+    pub restorable: bool,
 }
 
 fn file_name(date: Date) -> String {
@@ -70,22 +74,29 @@ pub fn list_automatic_backups(profile_dir: &Path) -> io::Result<Vec<AutomaticBac
             date,
             created_at: Timestamp::try_from(metadata.modified()?).map_err(io::Error::other)?,
             size_bytes: metadata.len(),
+            restorable: is_restorable_backup(&entry.path()),
         });
     }
     backups.sort_unstable_by_key(|backup| Reverse(backup.date));
     Ok(backups)
 }
 
-/// Keep a finished backup as the automatic backup for `date`, then drop the oldest
-/// ones beyond [`AUTOMATIC_BACKUPS_KEPT`].
+/// Keep a finished backup as the automatic backup for `date`.
 ///
 /// The backup appears under its final name in one rename, so a crash leaves either
 /// the previous set or the complete new file, never a partial one.
 pub fn keep_automatic_backup(profile_dir: &Path, backup: StagedFile, date: Date) -> io::Result<()> {
     let directory = profile_dir.join(AUTOMATIC_BACKUPS_DIR);
     ensure_private_dir(&directory)?;
-    publish_private_artifact(backup.path(), &directory.join(file_name(date)), true)?;
+    publish_private_artifact(backup.path(), &directory.join(file_name(date)), true)
+}
 
+/// Drop the oldest backups beyond [`AUTOMATIC_BACKUPS_KEPT`], after `date` was kept.
+///
+/// Kept apart from [`keep_automatic_backup`]: a backup that is safely on disk is a
+/// success even when an old file cannot be removed, and the next day tries again.
+pub fn rotate_automatic_backups(profile_dir: &Path, date: Date) -> io::Result<()> {
+    let directory = profile_dir.join(AUTOMATIC_BACKUPS_DIR);
     let mut backups = list_automatic_backups(profile_dir)?;
     // A backup dated after this one was made while the clock was wrong. Those go
     // first, so a clock that was briefly ahead cannot crowd out real history.
@@ -94,6 +105,44 @@ pub fn keep_automatic_backup(profile_dir: &Path, backup: StagedFile, date: Date)
         fs::remove_file(directory.join(file_name(old.date)))?;
     }
     Ok(())
+}
+
+/// Delete every automatic backup Junban made, returning how many files were removed.
+/// Other files in the folder are left alone.
+pub fn delete_automatic_backups(profile_dir: &Path) -> io::Result<usize> {
+    let directory = profile_dir.join(AUTOMATIC_BACKUPS_DIR);
+    let backups = list_automatic_backups(profile_dir)?;
+    for backup in &backups {
+        fs::remove_file(directory.join(file_name(backup.date)))?;
+    }
+    Ok(backups.len())
+}
+
+/// Spare room kept beyond the copies themselves, so a nearly full disk is not filled
+/// to the last byte by a backup nobody asked for.
+const FREE_SPACE_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Refuse to start an automatic backup the disk has no room for.
+///
+/// While one is made, a snapshot and the finished backup exist side by side, so about
+/// twice the database is needed. Retrying a backup that cannot fit would only fill the
+/// disk again and make ordinary saves fail.
+pub fn ensure_room_for_automatic_backup(profile_dir: &Path) -> io::Result<()> {
+    let database = fs::metadata(profile_dir.join(DATABASE_FILE))?.len();
+    check_room(database, fs4::available_space(profile_dir)?)
+}
+
+fn check_room(database_bytes: u64, available_bytes: u64) -> io::Result<()> {
+    let needed = database_bytes
+        .saturating_mul(2)
+        .saturating_add(FREE_SPACE_MARGIN_BYTES);
+    if available_bytes >= needed {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::StorageFull,
+        "not enough free disk space for an automatic backup",
+    ))
 }
 
 /// A private staged copy of the automatic backup for `date`, or `None` if there is none.
@@ -136,8 +185,13 @@ mod tests {
     use std::path::PathBuf;
 
     use jiff::civil::date;
+    use junban_domain::{
+        BACKUP_MAGIC, BACKUP_VERSION, BackupHeader, BackupManifest, sha256_bytes,
+        write_backup_header,
+    };
 
     use super::*;
+    use crate::migration::CURRENT_SCHEMA_VERSION;
 
     struct Profile(PathBuf);
 
@@ -147,15 +201,17 @@ mod tests {
         }
 
         /// A finished staged backup, as the backup path leaves it.
-        fn staged(&self, contents: &str) -> StagedFile {
+        fn staged(&self, contents: impl AsRef<[u8]>) -> StagedFile {
+            let contents = contents.as_ref();
             ensure_private_dir(&self.0.join(BACKUPS_DIR)).unwrap();
             let path = temp_backup_path(&self.0, "download", "junban-backup");
             fs::write(&path, contents).unwrap();
             StagedFile::new(path, contents.len() as u64)
         }
 
-        fn keep(&self, contents: &str, date: Date) {
+        fn keep(&self, contents: impl AsRef<[u8]>, date: Date) {
             keep_automatic_backup(&self.0, self.staged(contents), date).unwrap();
+            rotate_automatic_backups(&self.0, date).unwrap();
         }
 
         fn dates(&self) -> Vec<Date> {
@@ -195,7 +251,7 @@ mod tests {
         let profile = Profile::new();
         let directory = profile.0.join(AUTOMATIC_BACKUPS_DIR);
         for day in 1..=10 {
-            profile.keep(&format!("day {day}"), date(2026, 8, day));
+            profile.keep(format!("day {day}"), date(2026, 8, day));
             assert_eq!(
                 profile.dates().len(),
                 usize::from(day.unsigned_abs()).min(7)
@@ -242,7 +298,7 @@ mod tests {
             profile.keep("clock was ahead", date(2027, 8, day));
         }
         for day in 1..=7 {
-            profile.keep(&format!("day {day}"), date(2026, 8, day));
+            profile.keep(format!("day {day}"), date(2026, 8, day));
         }
         let real: Vec<Date> = (1..=7).rev().map(|day| date(2026, 8, day)).collect();
         assert_eq!(profile.dates(), real);
@@ -288,5 +344,105 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    /// A framed backup file as far as its header and manifest go, for a database layout.
+    fn framed(schema_version: i64) -> Vec<u8> {
+        let manifest = serde_json::to_vec(&BackupManifest {
+            artifact_version: BACKUP_VERSION,
+            schema_version,
+            created_at: "2026-08-01T00:00:00Z".into(),
+            payload_sha256: "0".repeat(64),
+            task_count: 0,
+            project_count: 0,
+            tag_count: 0,
+            event_count: 0,
+            revision: 0,
+        })
+        .unwrap();
+        let mut bytes = Vec::new();
+        write_backup_header(
+            &BackupHeader {
+                magic: *BACKUP_MAGIC,
+                version: BACKUP_VERSION,
+                manifest_len: manifest.len() as u32,
+                manifest_sha256: sha256_bytes(&manifest),
+                payload_len: 1,
+            },
+            &mut bytes,
+        )
+        .unwrap();
+        bytes.extend_from_slice(&manifest);
+        bytes.push(0);
+        bytes
+    }
+
+    #[test]
+    fn a_backup_from_another_database_version_is_listed_as_not_restorable() {
+        let profile = Profile::new();
+        profile.keep(framed(CURRENT_SCHEMA_VERSION), date(2026, 8, 3));
+        profile.keep(framed(CURRENT_SCHEMA_VERSION - 1), date(2026, 8, 2));
+        profile.keep("not a backup at all", date(2026, 8, 1));
+
+        let restorable: Vec<(Date, bool)> = list_automatic_backups(&profile.0)
+            .unwrap()
+            .into_iter()
+            .map(|backup| (backup.date, backup.restorable))
+            .collect();
+        assert_eq!(
+            restorable,
+            [
+                (date(2026, 8, 3), true),
+                (date(2026, 8, 2), false),
+                (date(2026, 8, 1), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn deleting_removes_the_backups_and_nothing_else() {
+        let profile = Profile::new();
+        let directory = profile.0.join(AUTOMATIC_BACKUPS_DIR);
+        profile.keep("one", date(2026, 8, 1));
+        profile.keep("two", date(2026, 8, 2));
+        fs::write(directory.join("my-notes.txt"), "mine").unwrap();
+
+        assert_eq!(delete_automatic_backups(&profile.0).unwrap(), 2);
+        assert!(profile.dates().is_empty());
+        assert_eq!(
+            fs::read_to_string(directory.join("my-notes.txt")).unwrap(),
+            "mine"
+        );
+        // Nothing to delete is not an error, with or without the folder.
+        assert_eq!(delete_automatic_backups(&profile.0).unwrap(), 0);
+        assert_eq!(delete_automatic_backups(&Profile::new().0).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_backup_is_refused_when_the_disk_cannot_hold_two_copies() {
+        let mib = 1024 * 1024;
+        let refused = check_room(200 * mib, 400 * mib).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull);
+        assert!(check_room(200 * mib, 400 * mib + FREE_SPACE_MARGIN_BYTES).is_ok());
+        assert!(check_room(0, FREE_SPACE_MARGIN_BYTES).is_ok());
+    }
+
+    #[test]
+    fn a_profile_with_a_database_and_room_may_back_up() {
+        let profile = Profile::new();
+        fs::write(profile.0.join(DATABASE_FILE), "small database").unwrap();
+        ensure_room_for_automatic_backup(&profile.0).unwrap();
+    }
+
+    #[test]
+    fn a_failed_cleanup_does_not_undo_a_kept_backup() {
+        let profile = Profile::new();
+        for day in 1..=8 {
+            keep_automatic_backup(&profile.0, profile.staged("x"), date(2026, 8, day)).unwrap();
+        }
+        // Without rotation every day is still there: keeping never removes anything.
+        assert_eq!(profile.dates().len(), 8);
+        rotate_automatic_backups(&profile.0, date(2026, 8, 8)).unwrap();
+        assert_eq!(profile.dates().len(), AUTOMATIC_BACKUPS_KEPT);
     }
 }

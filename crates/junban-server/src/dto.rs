@@ -4388,6 +4388,8 @@ pub struct AutomaticBackupDto {
     #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
     pub size_bytes: u64,
+    /// False when a restore would refuse the file, as after a database upgrade.
+    pub restorable: bool,
 }
 
 impl From<junban_storage::AutomaticBackup> for AutomaticBackupDto {
@@ -4396,6 +4398,7 @@ impl From<junban_storage::AutomaticBackup> for AutomaticBackupDto {
             date: value.date,
             created_at: value.created_at,
             size_bytes: value.size_bytes,
+            restorable: value.restorable,
         }
     }
 }

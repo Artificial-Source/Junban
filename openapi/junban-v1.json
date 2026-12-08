@@ -3402,6 +3402,62 @@
             "bearer_auth": []
           }
         ]
+      },
+      "delete": {
+        "tags": ["routes::automatic_backups"],
+        "operationId": "delete_automatic_backups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomaticBackupsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
       }
     },
     "/api/v1/backup/automatic/restore": {
@@ -15290,7 +15346,7 @@
       "AutomaticBackupDto": {
         "type": "object",
         "description": "One kept automatic backup.",
-        "required": ["date", "created_at", "size_bytes"],
+        "required": ["date", "created_at", "size_bytes", "restorable"],
         "properties": {
           "created_at": {
             "type": "string",
@@ -15300,6 +15356,10 @@
             "type": "string",
             "format": "date",
             "description": "Local calendar day the backup belongs to; also how it is chosen for restore."
+          },
+          "restorable": {
+            "type": "boolean",
+            "description": "False when a restore would refuse the file, as after a database upgrade."
           },
           "size_bytes": {
             "type": "integer",

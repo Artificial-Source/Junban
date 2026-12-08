@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { ApiError, createBackup, validateBackup } from "../../../api/client";
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { isDesktop } from "../../../desktop/bridge";
 import { downloadDesktopArtifact } from "../../../desktop/download";
 import { SettingRow, SettingsStatusBanner, SettingsToggle } from "../settingsComponents";
@@ -19,14 +20,19 @@ function AutomaticBackupRow({
   native: boolean;
 }) {
   const { status } = automatic;
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const where = native ? "on this computer" : "on the computer running Junban";
+  const keeps = `Keeps the last 7 backups, one for each day Junban runs, ${where}.`;
+  const kept = status?.backups.length ?? 0;
   const description = automatic.loadFailed
     ? "Couldn’t check automatic backups."
     : !status
-      ? `Keeps the last 7 days ${where}.`
+      ? keeps
       : status.enabled
-        ? `Keeps the last 7 days ${where}. ${lastAutomaticBackup(status)}`
-        : `Off. Turn on to keep the last 7 days ${where}.`;
+        ? `${keeps} ${lastAutomaticBackup(status)}`
+        : kept > 0
+          ? `Off. The backups already kept stay ${where} until you delete them.`
+          : `Off. Turn on to keep the last 7 backups, one for each day Junban runs, ${where}.`;
   return (
     <div className="max-w-lg space-y-2">
       <SettingRow label={AUTOMATIC_LABEL} description={description}>
@@ -37,6 +43,16 @@ function AutomaticBackupRow({
           label={AUTOMATIC_LABEL}
         />
       </SettingRow>
+      {kept > 0 && (
+        <button
+          type="button"
+          disabled={disabled || automatic.saving}
+          onClick={() => setConfirmingDelete(true)}
+          className={`min-h-11 max-sm:w-full ${secondaryButtonClass(disabled || automatic.saving)}`}
+        >
+          Delete automatic backups…
+        </button>
+      )}
       {automatic.saveFailed && (
         <SettingsStatusBanner kind="error">
           Couldn’t change automatic backups. Try again.
@@ -47,6 +63,19 @@ function AutomaticBackupRow({
           The last automatic backup didn’t finish. Junban will try again later.
         </SettingsStatusBanner>
       )}
+      <ConfirmDialog
+        open={confirmingDelete}
+        title="Delete automatic backups?"
+        message={`Delete the ${kept} automatic ${kept === 1 ? "backup" : "backups"} kept ${where}? Your tasks aren’t affected, and backups you downloaded stay where you saved them.`}
+        confirmLabel="Delete backups"
+        cancelLabel="Cancel"
+        danger
+        onConfirm={() => {
+          setConfirmingDelete(false);
+          automatic.deleteAll();
+        }}
+        onCancel={() => setConfirmingDelete(false)}
+      />
     </div>
   );
 }

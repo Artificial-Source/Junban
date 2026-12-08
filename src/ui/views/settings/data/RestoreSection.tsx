@@ -12,11 +12,16 @@ import type { AutomaticBackups } from "./useAutomaticBackups";
 /** A chosen file, or the day of a kept automatic backup. */
 type RestoreChoice = { file: File } | { date: string };
 
+/** "Yesterday" reads as "yesterday" inside a sentence; dates like "Aug 1" stay as they are. */
+function inSentence(day: string): string {
+  return /^(Today|Yesterday)$/.test(day) ? day.toLowerCase() : day;
+}
+
 function describeChoice(choice: RestoreChoice | null): string {
   if (!choice) return "";
   return "file" in choice
     ? `the ones in “${choice.file.name}”`
-    : `the automatic backup from ${formatRelativeDate(choice.date)}`;
+    : `the automatic backup from ${inSentence(formatRelativeDate(choice.date))}`;
 }
 
 export function RestoreSection({
@@ -31,7 +36,8 @@ export function RestoreSection({
   const [choice, setChoice] = useState<RestoreChoice | null>(null);
   const [restoreMessage, setRestoreMessage] = useState<BackupMessage | null>(null);
   const restoreBusy = busy === "restore";
-  const automaticBackups = automatic.status?.backups ?? [];
+  // A copy made before an upgrade can't be restored, so it isn't offered.
+  const automaticBackups = automatic.status?.backups.filter((backup) => backup.restorable) ?? [];
 
   const stageRestoreFile = useCallback((file: File | null) => {
     if (!file) return;
@@ -145,7 +151,7 @@ export function RestoreSection({
         <ConfirmDialog
           open={choice !== null && !restartReason}
           title="Restore a backup?"
-          message={`Replace your tasks and settings with ${describeChoice(choice)}? Junban will need to restart.`}
+          message={`Replace your tasks and settings with ${describeChoice(choice)}? Changes you’ve made since then will be lost, and Junban will need to restart.`}
           confirmLabel={restoreBusy ? "Restoring…" : "Replace tasks and settings"}
           cancelLabel="Cancel"
           danger

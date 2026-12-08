@@ -194,6 +194,11 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
             access: RouteAccess::OperatorOnly,
         },
         ClassifiedRoute {
+            method: "DELETE",
+            path: "/api/v1/backup/automatic",
+            access: RouteAccess::OperatorOnly,
+        },
+        ClassifiedRoute {
             method: "POST",
             path: "/api/v1/backup/automatic/restore",
             access: RouteAccess::OperatorOnly,

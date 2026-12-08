@@ -656,6 +656,90 @@ async fn restart_preserves_tasks_receipts_events_and_deleted_replays() {
 }
 
 #[tokio::test]
+async fn a_burst_larger_than_the_worker_queue_waits_instead_of_failing() {
+    use std::task::{Context, Poll, Waker};
+
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let mut context = Context::from_waker(Waker::noop());
+    // Hold the single SQLite worker so the whole burst lines up behind it.
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let mut blocker = repository.block_worker(entered, released);
+    assert!(blocker.as_mut().poll(&mut context).is_pending());
+    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let mut burst = (0..WORKER_QUEUE_CAPACITY * 2)
+        .map(|i| {
+            repository.create_task(
+                operation(),
+                TaskId::new(),
+                draft(&format!("Burst {i}")),
+                now(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for call in &mut burst {
+        assert!(matches!(call.as_mut().poll(&mut context), Poll::Pending));
+    }
+    release.send(()).unwrap();
+    blocker.await.unwrap();
+    for call in burst {
+        call.await.unwrap();
+    }
+    let page = repository
+        .list_tasks(
+            TaskQuery::new().with_limit(100).unwrap(),
+            list_as_of_str("2026-07-28"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.tasks.len(), WORKER_QUEUE_CAPACITY * 2);
+}
+
+#[tokio::test]
+async fn a_wedged_worker_ends_the_wait_with_a_retryable_error() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let mut blocker = repository.block_worker(entered, released);
+    assert!(blocker.as_mut().poll(&mut context).is_pending());
+    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Fill every queue slot behind the blocked worker.
+    let mut queued = (0..WORKER_QUEUE_CAPACITY)
+        .map(|i| {
+            repository.create_task(
+                operation(),
+                TaskId::new(),
+                draft(&format!("Held {i}")),
+                now(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for call in &mut queued {
+        assert!(call.as_mut().poll(&mut context).is_pending());
+    }
+
+    let refused = repository
+        .create_task(operation(), TaskId::new(), draft("Refused"), now())
+        .await;
+    assert!(matches!(
+        refused,
+        Err(RepositoryError::Storage(message)) if message == "database worker queue is full"
+    ));
+
+    release.send(()).unwrap();
+    blocker.await.unwrap();
+    for call in queued {
+        call.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn p2_api_002_create_constraints_are_stable_conflicts() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

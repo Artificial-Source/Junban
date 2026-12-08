@@ -90,6 +90,12 @@ const RECOVERY_CUTOVER_VERSION: u8 = 1;
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2_500);
 /// Bounds pending commands retained ahead of the single SQLite owner.
 const WORKER_QUEUE_CAPACITY: usize = 8;
+/// How long a caller waits for a queue slot before giving up. A burst slows
+/// down instead of failing; a wedged worker still ends in a retryable error.
+#[cfg(not(test))]
+const QUEUE_WAIT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const QUEUE_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1086,7 +1092,7 @@ pub struct SqliteRepository {
 struct Worker {
     _lock: ProfileLock,
     commit_subscribers: Arc<tx::CommitSubscribers>,
-    sender: Mutex<Option<mpsc::SyncSender<Command>>>,
+    sender: Mutex<Option<tokio::sync::mpsc::Sender<Command>>>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
@@ -1096,6 +1102,23 @@ impl Drop for Worker {
         if let Some(join) = self.join.lock().expect("worker join poisoned").take() {
             let _ = join.join();
         }
+    }
+}
+
+enum QueueError {
+    Full,
+    Stopped,
+}
+
+/// Waits up to `QUEUE_WAIT` for a free worker queue slot. Dropping the caller
+/// abandons the wait, and slots are granted first come, first served.
+async fn reserve_slot(
+    sender: &tokio::sync::mpsc::Sender<Command>,
+) -> Result<tokio::sync::mpsc::Permit<'_, Command>, QueueError> {
+    match tokio::time::timeout(QUEUE_WAIT, sender.reserve()).await {
+        Ok(Ok(slot)) => Ok(slot),
+        Ok(Err(_)) => Err(QueueError::Stopped),
+        Err(_) => Err(QueueError::Full),
     }
 }
 
@@ -1115,7 +1138,7 @@ impl SqliteRepository {
                 ))
             })?
             .to_path_buf();
-        let (sender, receiver) = mpsc::sync_channel(WORKER_QUEUE_CAPACITY);
+        let (sender, receiver) = tokio::sync::mpsc::channel(WORKER_QUEUE_CAPACITY);
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
         let commit_subscribers = Arc::new(tx::CommitSubscribers::default());
         let live_subscribers = Arc::clone(&commit_subscribers);
@@ -1199,19 +1222,18 @@ impl SqliteRepository {
                 RepositoryError::Storage("database worker has stopped".to_owned())
             })?;
             let (reply_sender, reply_receiver) = oneshot::channel();
-            match sender.try_send(command(reply_sender)) {
-                Ok(()) => {}
-                Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                    return Err(RepositoryError::Storage(
-                        "database worker queue is full".to_owned(),
-                    ));
+            let slot = reserve_slot(&sender).await.map_err(|error| match error {
+                QueueError::Full => {
+                    RepositoryError::Storage("database worker queue is full".to_owned())
                 }
-                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                    return Err(RepositoryError::Storage(
-                        "database worker has stopped".to_owned(),
-                    ));
+                QueueError::Stopped => {
+                    RepositoryError::Storage("database worker has stopped".to_owned())
                 }
-            }
+            })?;
+            slot.send(command(reply_sender));
+            // Release the sender now so a caller waiting only for its reply
+            // cannot keep the worker from stopping.
+            drop(sender);
             reply_receiver
                 .await
                 .map_err(|_| RepositoryError::Storage("database worker did not reply".to_owned()))?
@@ -1241,22 +1263,18 @@ impl SqliteRepository {
         Box::pin(async move {
             let sender = sender.ok_or(PluginQueryError::Unavailable)?;
             let (reply_sender, reply_receiver) = oneshot::channel();
-            match sender.try_send(Command::PluginQuery {
+            let slot = reserve_slot(&sender)
+                .await
+                .map_err(|_| PluginQueryError::Unavailable)?;
+            slot.send(Command::PluginQuery {
                 job: Box::new(move |connection, profile_dir, keys| {
                     let _ = reply_sender.send(
                         keys.ok_or(PluginQueryError::Unavailable)
                             .and_then(|keys| operation(connection, profile_dir, keys)),
                     );
                 }),
-            }) {
-                Ok(()) => {}
-                Err(
-                    std::sync::mpsc::TrySendError::Full(_)
-                    | std::sync::mpsc::TrySendError::Disconnected(_),
-                ) => {
-                    return Err(PluginQueryError::Unavailable);
-                }
-            }
+            });
+            drop(sender);
             reply_receiver
                 .await
                 .map_err(|_| PluginQueryError::Unavailable)?
@@ -4058,12 +4076,12 @@ fn run_worker(
     connection: &mut Connection,
     profile_dir: PathBuf,
     package_store: Option<PluginPackageStore>,
-    receiver: mpsc::Receiver<Command>,
+    mut receiver: tokio::sync::mpsc::Receiver<Command>,
 ) {
     let mut plugin_query_keys = package_store
         .as_ref()
         .map(|_| plugin_query_ops::PluginQueryKeyring::default());
-    for command in receiver {
+    while let Some(command) = receiver.blocking_recv() {
         match command {
             Command::Plugin { job } => job(connection, package_store.as_ref()),
             Command::PluginQuery { job } => {

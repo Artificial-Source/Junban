@@ -4145,8 +4145,6 @@ mod tests {
 
     #[test]
     fn terminalization_and_exact_retry_race_cannot_reinsert_an_invocation() {
-        use std::sync::{Arc, Barrier};
-
         let profile = TestProfile::new();
         let mut connection = profile.connection();
         let store = PluginPackageStore::open(&profile.path).unwrap();
@@ -4154,9 +4152,8 @@ mod tests {
         let installed = install_fixture(&mut connection, &store, now);
         let granted = grant_capabilities(&mut connection, &installed, &[Capability::Commands], now);
         let plugin = activate_plugin(&mut connection, &store, &granted, now);
-        let database = profile.path.join("junban.sqlite3");
 
-        for iteration in 0..24 {
+        for terminalization_first in [true, false] {
             let operation_id = OperationId::new();
             let request = ReservePluginInvocationRequest {
                 operation_id,
@@ -4167,43 +4164,40 @@ mod tests {
                 entry: PluginManifestEntry::Command {
                     command_id: PluginId::parse("run").unwrap(),
                 },
-                request_sha256: Sha256Digest::of(format!("terminal-race-{iteration}").as_bytes()),
+                request_sha256: Sha256Digest::of(b"terminal-race"),
                 delivery_operation_id: OperationId::new(),
                 resync_session: None,
             };
             reserve_invocation_for_test(&mut connection, request.clone(), now).unwrap();
 
-            let complete_connection = crate::open_connection(&database).unwrap();
-            let retry_connection = crate::open_connection(&database).unwrap();
-            let barrier = Arc::new(Barrier::new(3));
-            let complete_barrier = Arc::clone(&barrier);
-            let complete_plugin = plugin.clone();
-            let complete = std::thread::spawn(move || {
-                let mut connection = complete_connection;
-                complete_barrier.wait();
+            let complete = |connection: &mut Connection| {
                 terminalize_invocation_for_test(
-                    &mut connection,
+                    connection,
                     operation_id,
-                    complete_plugin.plugin_id,
-                    complete_plugin.package_generation,
-                    complete_plugin.activation_epoch,
+                    plugin.plugin_id.clone(),
+                    plugin.package_generation,
+                    plugin.activation_epoch,
                     now,
                 )
-            });
-            let retry_barrier = Arc::clone(&barrier);
-            let retry_request = request.clone();
-            let retry = std::thread::spawn(move || {
-                let mut connection = retry_connection;
-                retry_barrier.wait();
-                reserve_invocation_for_test(&mut connection, retry_request, now)
-            });
-            barrier.wait();
-            complete.join().unwrap().unwrap();
-            assert!(matches!(
-                retry.join().unwrap().unwrap(),
-                ReservedPluginInvocation::InFlightReplay(_)
-                    | ReservedPluginInvocation::TerminalReplay(_)
-            ));
+            };
+            let retry = |connection: &mut Connection| {
+                reserve_invocation_for_test(connection, request.clone(), now)
+            };
+            if terminalization_first {
+                let (completed, replay) = profile.contend_at_commit(complete, retry);
+                completed.unwrap();
+                assert!(matches!(
+                    replay.unwrap(),
+                    ReservedPluginInvocation::TerminalReplay(_)
+                ));
+            } else {
+                let (replay, completed) = profile.contend_at_commit(retry, complete);
+                assert!(matches!(
+                    replay.unwrap(),
+                    ReservedPluginInvocation::InFlightReplay(_)
+                ));
+                completed.unwrap();
+            }
 
             let terminal = reserve_invocation_for_test(&mut connection, request, now).unwrap();
             assert!(matches!(

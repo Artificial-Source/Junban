@@ -1,0 +1,4 @@
+PRIVATE_X pid=440080 display=:99
+FRAME_CONTEXT pid=440080 vendor=NVIDIA Corporation renderer=NVIDIA GeForce RTX 3070/PCIe/SSE2 version=OpenGL ES 3.2 NVIDIA 595.99.02
+PRIVATE_X pid=440888 display=:99
+FRAME_CONTEXT pid=440888 vendor=Mesa renderer=llvmpipe (LLVM 21.1.8, 256 bits) version=OpenGL ES 3.2 Mesa 26.0.8-1ubuntu0.3

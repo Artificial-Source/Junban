@@ -1,0 +1,69 @@
+{
+  "reference": {
+    "deb_sha256": "beaf5145b3a3c288e0840bace8b238e6ac99cfcaa6f84b4ff70c20cf001e23bb",
+    "binary_sha256": "7ad20c3cd0d5737ebdc9f785616f512f42602aebb4e5dc9bfb73142b7706f7e6",
+    "binary": "/home/xn3/.cache/junban-overnight/TrayMemory/installed/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 77,
+    "revision": "184e57d40509bb5a85507be59aacf91a703d542a"
+  },
+  "elf": "b15bb6d423a7fdbf3f714b7e4d77ba1b52a767c3dc7be71624f73ffef2ad0e51",
+  "seed": "397dd7ec7d970a213d7716d89215e96082484c22e385cbdddea0a5cc31e1b006",
+  "display": ":180",
+  "xrandr": "Screen 0: minimum 16 x 16, current 3840 x 2160, maximum 32767 x 32767\nXWAYLAND0 connected 3840x2160+0+0 1016mm x 571mm\n   5120x2880     59.99 +\n   4096x2304     59.99  \n   3840x2160     59.98* \n   3200x1800     59.96  \n   2880x1620     59.96  \n   2560x1600     59.99  \n   2560x1440     59.96  \n   2048x1536     59.95  \n   2048x1152     59.90  \n   1920x1440     59.97  \n   1920x1200     59.88  \n   1920x1080     59.96  \n   1680x1050     59.95  \n   1600x1200     59.87  \n   1600x900      59.95  \n   1440x1080     59.99  \n   1440x900      59.89  \n   1400x1050     59.98  \n   1368x768      59.88  \n   1280x1024     59.89  \n   1280x960      59.94  \n   1280x800      59.81  \n   1280x720      59.86  \n   1152x864      59.96  \n   1152x720      59.97  \n   1024x768      59.92  \n   1024x576      59.90  \n   960x600       59.63  \n   928x580       59.88  \n   864x486       59.92  \n   800x600       59.86  \n   800x500       59.50  \n   768x480       59.90  \n   720x480       59.71  \n   720x400       59.27  \n   640x480       59.38  \n   640x400       59.95  \n   640x350       59.28  \n   320x240       59.29  \n   320x200       58.14  \nHEADLESS-1 disconnected (normal left inverted right x axis y axis)",
+  "arms": [
+    "desktop",
+    "software",
+    "femtovg",
+    "skia-opengl"
+  ],
+  "mode": "launch",
+  "samples": [],
+  "calibration": {
+    "desktop": {
+      "title": "Verify support coverage \u00b7 work 000086",
+      "glyph": "Verify support coverage work 000086",
+      "relative": [
+        328,
+        257,
+        264,
+        29
+      ]
+    },
+    "software": {
+      "title": "Verify support coverage \u00b7 work 000086",
+      "glyph": "Verify support coverage work 000086",
+      "relative": [
+        328,
+        172,
+        260,
+        14
+      ]
+    },
+    "femtovg": {
+      "title": "Verify support coverage \u00b7 work 000086",
+      "glyph": "Verify support coverage work 000086",
+      "relative": [
+        328,
+        172,
+        260,
+        14
+      ]
+    }
+  },
+  "private_display_clients": {
+    "478914": {
+      "comm": "sway",
+      "ticks": 1777
+    },
+    "478932": {
+      "comm": "Xwayland",
+      "ticks": 10241
+    },
+    "478966": {
+      "comm": "openbox",
+      "ticks": 20
+    }
+  }
+}

@@ -1,0 +1,3 @@
+00:00:00.005 [INFO] [wlr] [backend/headless/backend.c:60] Creating headless backend
+00:00:00.005 [INFO] [wlr] [render/wlr_renderer.c:157] Opening DRM render node '/dev/dri/renderD128' from WLR_RENDER_DRM_DEVICE
+00:00:00.122 [INFO] [wlr] [render/gles2/renderer.c:541] GL renderer: NVIDIA GeForce RTX 3070/PCIe/SSE2

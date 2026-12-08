@@ -1147,25 +1147,73 @@ async fn p2_api_003_task_view_presets_match_the_complete_truth_table() {
     assert!(titles.contains(&"Recent completed".to_owned()));
 }
 
+/// A completed task whose stored completion instant is `completed_at`.
+async fn completed(repo: &SqliteRepository, title: &str, completed_at: &str) -> TaskId {
+    let id = create_draft(repo, draft(title)).await;
+    repo.complete_task(operation(), id, now(), temporal())
+        .await
+        .unwrap();
+    repo.execute_batch(format!(
+        "UPDATE tasks SET completed_at='{completed_at}' WHERE id='{id}'"
+    ))
+    .await
+    .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn today_counts_tasks_completed_on_the_owners_local_day() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let as_of_date = "2026-07-29".parse().unwrap();
+
+    // UTC-06 local 2026-07-29 is [2026-07-29T06:00:00Z, 2026-07-30T06:00:00Z).
+    completed(&repository, "UTC morning", "2026-07-29T00:30:00Z").await;
+    completed(
+        &repository,
+        "Last second of yesterday",
+        "2026-07-29T05:59:59.9Z",
+    )
+    .await;
+    completed(&repository, "Local midnight", "2026-07-29T06:00:00Z").await;
+    completed(&repository, "Local evening", "2026-07-30T05:59:59.9Z").await;
+    completed(&repository, "Next local midnight", "2026-07-30T06:00:00Z").await;
+    let mut still_due = draft("Still due");
+    still_due.due_date = Some(as_of_date);
+    create_draft(&repository, still_due).await;
+
+    let mut today = TaskQuery::new().with_limit(100).unwrap();
+    today.view = Some(TaskViewPreset::Today);
+    let west =
+        TaskListAsOf::for_local_date(as_of_date, &TimeZone::fixed(jiff::tz::offset(-6))).unwrap();
+    let page = repository.list_tasks(today.clone(), west).await.unwrap();
+    // Completed tasks stay out of the pending list; only the count reports them.
+    assert_eq!(page.tasks.len(), 1);
+    assert_eq!(page.completed_today, Some(2));
+
+    // The same instants belong to a different day for an owner on UTC.
+    let page = repository
+        .list_tasks(today, list_as_of(as_of_date))
+        .await
+        .unwrap();
+    assert_eq!(page.completed_today, Some(3));
+
+    let mut inbox = TaskQuery::new().with_limit(100).unwrap();
+    inbox.view = Some(TaskViewPreset::Inbox);
+    let page = repository
+        .list_tasks(inbox, list_as_of(as_of_date))
+        .await
+        .unwrap();
+    assert_eq!(page.completed_today, None);
+}
+
 #[tokio::test]
 async fn inbox_recent_completed_uses_exact_local_day_utc_bounds() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let repository = owner.repository();
     let as_of_date = "2026-07-29".parse().unwrap();
-
-    async fn completed(repo: &SqliteRepository, title: &str, completed_at: &str) -> TaskId {
-        let id = create_draft(repo, draft(title)).await;
-        repo.complete_task(operation(), id, now(), temporal())
-            .await
-            .unwrap();
-        repo.execute_batch(format!(
-            "UPDATE tasks SET completed_at='{completed_at}' WHERE id='{id}'"
-        ))
-        .await
-        .unwrap();
-        id
-    }
 
     async fn inbox_completed_titles(repo: &SqliteRepository, as_of: TaskListAsOf) -> Vec<String> {
         let mut query = TaskQuery::new().with_limit(100).unwrap();

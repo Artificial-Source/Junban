@@ -2982,6 +2982,7 @@ mod tests {
                     tasks: Vec::new(),
                     revision: 0,
                     as_of_date: "2026-07-28".parse().unwrap(),
+                    completed_today: None,
                     next_cursor: None,
                 }))
             })
@@ -3009,6 +3010,7 @@ mod tests {
                     tasks: Vec::new(),
                     revision: 0,
                     as_of_date: "2026-07-28".parse().unwrap(),
+                    completed_today: None,
                     next_cursor: None,
                 }))
             })
@@ -4312,6 +4314,7 @@ mod tests {
             tasks,
             revision,
             as_of_date: "2026-07-28".parse().unwrap(),
+            completed_today: None,
             next_cursor,
         }
     }

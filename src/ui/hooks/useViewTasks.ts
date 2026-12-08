@@ -23,7 +23,28 @@ export function useViewTasks(params?: Parameters<typeof useTaskQuery>[0]) {
     [requestResync, registerTaskResyncHandler],
   );
 
-  const { tasks, revision, asOfDate, nextCursor, loading, loadingMore, error, reload, loadMore } =
-    query;
-  return { tasks, revision, asOfDate, nextCursor, loading, loadingMore, error, reload, loadMore };
+  const {
+    tasks,
+    revision,
+    asOfDate,
+    completedToday,
+    nextCursor,
+    loading,
+    loadingMore,
+    error,
+    reload,
+    loadMore,
+  } = query;
+  return {
+    tasks,
+    revision,
+    asOfDate,
+    completedToday,
+    nextCursor,
+    loading,
+    loadingMore,
+    error,
+    reload,
+    loadMore,
+  };
 }

@@ -4221,6 +4221,12 @@ export interface components {
        * @description Current civil date sampled by the owner for this list.
        */
       as_of_date: string;
+      /**
+       * Format: int64
+       * @description Tasks completed on `as_of_date` in the owner's time zone, whatever their due
+       *     date. Present only for `view=today`; other filters and paging do not narrow it.
+       */
+      completed_today?: number | null;
       /** @description Continue with the same filters and sort. Absent when no pages remain. */
       next_cursor?: string | null;
       /** Format: int64 */

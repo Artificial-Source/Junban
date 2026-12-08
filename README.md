@@ -83,7 +83,12 @@ cargo build --locked --release -p junban-cli
 ./target/release/junban --data-dir ./data task list
 ```
 
-**With an AI assistant.** Build `junban-mcp`, create a read-only key with `junban auth create --scope read`, and point your assistant at it. See [Connect an assistant](docs/mcp.md).
+**With an AI assistant.** Build `junban-mcp` and create a read-only key, then point your assistant (Claude Desktop, Codex or another MCP client) at `junban-mcp` with that key file. See [Connect an assistant](docs/mcp.md).
+
+```sh
+cargo build --locked --release -p junban-cli -p junban-mcp
+./target/release/junban --data-dir ./data auth create --name assistant --scope read --write-token /absolute/private/assistant.token
+```
 
 ## Privacy and security
 

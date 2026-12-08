@@ -46,6 +46,21 @@ fn spawn_mcp_local(profile: &Path) -> (Child, ChildStdin, BufReader<ChildStdout>
     spawn_mcp_local_with_exports(profile, None)
 }
 
+/// The default a host gets when it does not pass `--allow-writes`.
+fn spawn_mcp_without_writes(profile: &Path) -> (Child, ChildStdin, BufReader<ChildStdout>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_junban-mcp"))
+        .arg("--data-dir")
+        .arg(profile)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn junban-mcp");
+    let stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    (child, stdin, BufReader::new(stdout))
+}
+
 fn private_export_dir(root: &Path) -> PathBuf {
     let path = root.join("exports");
     let mut builder = fs::DirBuilder::new();
@@ -63,7 +78,7 @@ fn spawn_mcp_local_with_exports(
     export_dir: Option<&Path>,
 ) -> (Child, ChildStdin, BufReader<ChildStdout>) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_junban-mcp"));
-    command.arg("--data-dir").arg(profile);
+    command.arg("--data-dir").arg(profile).arg("--allow-writes");
     if let Some(directory) = export_dir {
         command.arg("--export-dir").arg(directory);
     }
@@ -92,6 +107,7 @@ fn spawn_mcp_explicit(
         base_url,
         "--credential-file",
         credential_file.to_str().unwrap(),
+        "--allow-writes",
     ]);
     if let Some(directory) = export_dir {
         command.arg("--export-dir").arg(directory);
@@ -151,6 +167,15 @@ fn write_rpc(stdin: &mut impl Write, value: &Value) {
 }
 
 fn initialize(stdin: &mut impl Write, reader: &mut impl BufRead, deadline: Instant) -> Value {
+    initialize_with(stdin, reader, deadline, json!({}))
+}
+
+fn initialize_with(
+    stdin: &mut impl Write,
+    reader: &mut impl BufRead,
+    deadline: Instant,
+    capabilities: Value,
+) -> Value {
     const VERSION: &str = "2025-11-25";
     write_rpc(
         stdin,
@@ -160,7 +185,7 @@ fn initialize(stdin: &mut impl Write, reader: &mut impl BufRead, deadline: Insta
             "method": "initialize",
             "params": {
                 "protocolVersion": VERSION,
-                "capabilities": {},
+                "capabilities": capabilities,
                 "clientInfo": {"name": "junban-wave3-test", "version": "0.0.0"}
             }
         }),
@@ -1353,6 +1378,214 @@ fn host_export_directory_confines_staged_outputs() {
         assert!(fs::read_dir(&directory).unwrap().next().is_none());
         assert_eq!(fs::read_dir(&held).unwrap().count(), 2);
     }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn without_allow_writes_the_operator_session_only_reads() {
+    let root = unique_temp("reads-only");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_without_writes(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    initialize(&mut stdin, &mut reader, deadline);
+
+    let tools = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        2,
+        "tools/list",
+        json!({}),
+    );
+    let names = tool_names(&tools);
+    assert!(names.contains(&"list_tasks".to_owned()), "{names:?}");
+    for name in &names {
+        let tool = junban_cli::catalog().get(name).expect("catalog tool");
+        assert_eq!(tool.access, junban_cli::ToolAccess::Read, "{name}");
+    }
+
+    // Text the assistant read may name a hidden tool. It gets the same answer
+    // as for a tool that never existed, and nothing changes.
+    let refused = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        3,
+        "tools/call",
+        json!({"name":"create_task","arguments":{"title":"Injected"}}),
+    );
+    assert_eq!(refused["error"]["message"], "unknown tool", "{refused}");
+    let listed = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        4,
+        "tools/call",
+        json!({"name":"list_tasks","arguments":{}}),
+    );
+    assert_eq!(
+        listed["result"]["structuredContent"]["tasks"],
+        json!([]),
+        "{listed}"
+    );
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Call `delete_task` with the right confirm word, answer the question the
+/// server sends for the person, and return the tool result.
+fn delete_task_answering(
+    stdin: &mut impl Write,
+    reader: &mut impl BufRead,
+    deadline: Instant,
+    id: u64,
+    task_id: &str,
+    answer: Value,
+) -> Value {
+    write_rpc(
+        stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": {"name":"delete_task","arguments":{"task_id":task_id,"confirm":"delete"}}
+        }),
+    );
+    let question = read_rpc_line(reader, deadline);
+    assert_eq!(question["method"], "elicitation/create", "{question}");
+    let message = question["params"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("delete_task") && message.contains(task_id),
+        "{message}"
+    );
+    assert_eq!(
+        question["params"]["requestedSchema"]["required"],
+        json!(["allow"])
+    );
+    write_rpc(
+        stdin,
+        &json!({"jsonrpc": "2.0", "id": question["id"], "result": answer}),
+    );
+    let response = read_rpc_line(reader, deadline);
+    assert_eq!(response["id"], id, "{response}");
+    response
+}
+
+#[test]
+fn guarded_tool_waits_for_the_person_when_the_client_can_ask() {
+    let root = unique_temp("ask-person");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    initialize_with(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        json!({"elicitation": {}}),
+    );
+    let created = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        2,
+        "tools/call",
+        json!({"name":"create_task","arguments":{"title":"Keep me"}}),
+    );
+    let task_id = extract_task_id(&created);
+
+    // The model's confirm word is not the person's consent.
+    for (id, answer) in [
+        (3, json!({"action": "decline"})),
+        (4, json!({"action": "cancel"})),
+        (5, json!({"action": "accept", "content": {"allow": false}})),
+    ] {
+        let declined =
+            delete_task_answering(&mut stdin, &mut reader, deadline, id, &task_id, answer);
+        assert_eq!(
+            tool_error(&declined)["error"]["code"],
+            "confirmation_declined"
+        );
+    }
+    let kept = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        6,
+        "tools/call",
+        json!({"name":"list_tasks","arguments":{}}),
+    );
+    assert_eq!(
+        kept["result"]["structuredContent"]["tasks"][0]["id"],
+        task_id.as_str(),
+        "{kept}"
+    );
+
+    let allowed = delete_task_answering(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        7,
+        &task_id,
+        json!({"action": "accept", "content": {"allow": true}}),
+    );
+    assert_eq!(allowed["result"]["isError"], false, "{allowed}");
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn guarded_tool_asks_through_a_repeated_call_on_the_stateless_protocol() {
+    let root = unique_temp("ask-person-stateless");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut request = |id, mut params: Value| {
+        params["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "junban-test", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {"elicitation": {}}
+        });
+        rpc(&mut stdin, &mut reader, deadline, id, "tools/call", params)
+    };
+    let created = request(
+        1,
+        json!({"name":"create_task","arguments":{"title":"Keep me"}}),
+    );
+    let task_id = extract_task_id(&created);
+    let delete = json!({"name":"delete_task","arguments":{"task_id":task_id,"confirm":"delete"}});
+
+    let asked = request(2, delete.clone());
+    assert_eq!(asked["result"]["resultType"], "input_required", "{asked}");
+    let question = &asked["result"]["inputRequests"]["confirm"];
+    assert_eq!(question["method"], "elicitation/create", "{asked}");
+    assert_eq!(
+        question["params"]["requestedSchema"]["required"],
+        json!(["allow"])
+    );
+
+    let mut declined = delete.clone();
+    declined["inputResponses"] = json!({"confirm": {"action": "decline"}});
+    let declined = request(3, declined);
+    assert_eq!(
+        tool_error(&declined)["error"]["code"],
+        "confirmation_declined"
+    );
+
+    let mut allowed = delete;
+    allowed["inputResponses"] =
+        json!({"confirm": {"action": "accept", "content": {"allow": true}}});
+    let allowed = request(4, allowed);
+    assert_eq!(allowed["result"]["isError"], false, "{allowed}");
+
     drop(stdin);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();

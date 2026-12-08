@@ -1630,6 +1630,10 @@ class McpSession:
         return assert_single_named_process(unit, self.binary_name)
 
 
+# These checks exercise the whole catalog, so every session opts in to writes.
+ALLOW_WRITES = "--allow-writes"
+
+
 def start_mcp(
     unit_name: str,
     mcp: Path,
@@ -1651,10 +1655,11 @@ def start_mcp(
             "--",
             str(mcp),
             *args,
+            ALLOW_WRITES,
         ]
         unit: str | None = unit_name
     else:
-        cmd = [str(mcp), *args]
+        cmd = [str(mcp), *args, ALLOW_WRITES]
         unit = None
     proc = subprocess.Popen(
         cmd,
@@ -1676,7 +1681,7 @@ def start_mcp_unscoped(
 ) -> McpSession:
     """Lifecycle cases that need direct signals use an unscoped child."""
     proc = subprocess.Popen(
-        [str(mcp), *args],
+        [str(mcp), *args, ALLOW_WRITES],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

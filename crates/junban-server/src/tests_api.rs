@@ -424,6 +424,25 @@ async fn bearer_authentication_and_bounded_limiter_fail_closed() {
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(json(limited).await["error"]["retryable"], true);
 
+    // A flood of bad bearers is still answered, but no longer recorded one by one.
+    for _ in 0..50 {
+        let again = context
+            .request(
+                request(Method::GET, "/api/v1/tasks")
+                    .header(header::AUTHORIZATION, "Bearer wrong-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+    let recorded = |code: &str| {
+        let entries = context.state.diagnostics.snapshot();
+        entries.iter().filter(|entry| entry.code == code).count()
+    };
+    assert_eq!(recorded("authentication_required"), AUTH_ATTEMPTS);
+    assert_eq!(recorded("auth_rate_limited"), 1);
+
     let valid = context
         .request(
             authenticated(Method::GET, "/api/v1/tasks")
@@ -5330,6 +5349,26 @@ async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
             .all(|entry| entry["code"] == "diagnostics_cleared"),
         "{after_body}"
     );
+}
+
+#[tokio::test]
+async fn refused_requests_cannot_flush_what_the_server_recorded() {
+    let context = TestContext::new();
+    for _ in 0..=DIAGNOSTIC_RING_CAPACITY {
+        let refused = context
+            .request(
+                axum::http::Request::builder()
+                    .uri("/api/v1/tasks")
+                    .header(header::HOST, "attacker.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(refused.status(), StatusCode::MISDIRECTED_REQUEST);
+    }
+    let entries = context.state.diagnostics.snapshot();
+    assert_eq!(entries[0].code, "server_state_created");
+    assert_eq!(entries.last().unwrap().code, "host_not_allowed");
 }
 
 // Automation credentials and route authorization

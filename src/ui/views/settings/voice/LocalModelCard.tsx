@@ -162,7 +162,7 @@ export function LocalModelCard({
             <button
               type="button"
               onClick={() => void handleRemove()}
-              className="rounded bg-error px-2 py-0.5 text-xs text-white hover:bg-error/90"
+              className="rounded bg-error px-2 py-0.5 text-xs text-on-error hover:bg-error-hover"
             >
               Remove
             </button>

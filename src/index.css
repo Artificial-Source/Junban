@@ -135,7 +135,7 @@
     color: inherit;
   }
 
-  button:is(.text-surface, .text-on-accent, .text-on-accent-action) {
+  button:is(.text-surface, .text-on-accent, .text-on-accent-action, .text-on-error) {
     color: ButtonText;
     background-color: ButtonFace;
     border: 1px solid currentColor;

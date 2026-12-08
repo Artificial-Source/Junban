@@ -378,7 +378,7 @@ function TagRow({
       <button
         onClick={onDelete}
         aria-label={`Delete tag ${tag.name}`}
-        className="text-on-surface-muted hover:text-error transition-colors"
+        className="flex size-6 shrink-0 items-center justify-center rounded text-on-surface-muted hover:text-error transition-colors"
       >
         <Trash2 size={14} />
       </button>

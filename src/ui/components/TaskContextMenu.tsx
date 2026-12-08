@@ -206,6 +206,12 @@ export function TaskContextMenu({
         { label: "Labels", page: "Labels" },
         { label: "Add subtask", run: () => edit("subtask") },
         { label: "Move to project", page: "Move to project" },
+        ...(target.move
+          ? [
+              { label: "Move up", run: () => target.move!("up") },
+              { label: "Move down", run: () => target.move!("down") },
+            ]
+          : []),
         ...(task.project_id
           ? [{ label: "Go to project", run: () => onProject(task.project_id!) }]
           : []),

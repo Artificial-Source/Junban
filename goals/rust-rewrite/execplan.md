@@ -835,6 +835,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
   - [x] Reduced the retained inventory to [summaries, digests and 371 non-co-change dispositions](evidence/codebase-audit/ledger/README.md). Public commands regenerate the scanner tables. A [matched desktop RAM comparison](evidence/codebase-audit/desktop-ram/README.md) found the RC and audit both above target (255.5 and 255.6 MB); the old RC package gained about 11 MB of predominantly file-backed PSS without changing its bytes.
   - [x] The new Windows storage suite exposed [a real named-time-zone defect](evidence/audit-closeout.md#windows-time-zones-a-defect-the-new-storage-job-found) as well as Windows-only fixture cleanup failures. The [audit verification addendum](https://github.com/Artificial-Source/Junban/pull/39#issuecomment-7393112877) ties the local evidence and workflow runs to their exact source revisions.
   - [ ] Release approval is separate. The [audit PR](https://github.com/Artificial-Source/Junban/pull/39) records exact-head checks and outstanding release decisions.
+- [ ] Accessibility visual fixes for audit findings 1, 3, 5, 6, 7, 8 and 10 (priority label contrast, visible scheduling buttons, switches, selected rows, 24px targets, drag alternatives, error fills and month contrast) await owner approval of the visible changes; see the [before and after screenshots](evidence/proposals/a11y-visual/README.md). A seeded axe scene now scans light, dark and Nord with the WCAG 2.2 AA rules; its Label in Name findings remain open.
 
 ## Plan review ledger
 

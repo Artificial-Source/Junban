@@ -331,7 +331,7 @@ function MatrixTaskCard({
               closeMenu();
             }
           }}
-          className="flex h-6 w-6 cursor-grab items-center justify-center rounded text-on-surface-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="flex h-6 w-6 cursor-grab items-center justify-center rounded text-on-surface-muted transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:focus:opacity-100"
         >
           <GripVertical size={14} aria-hidden="true" />
         </button>

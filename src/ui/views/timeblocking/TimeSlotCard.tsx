@@ -69,15 +69,12 @@ export function TimeSlotCard({
   const visibleTasks = expanded ? slotTasks : slotTasks.slice(0, COLLAPSED_TASK_COUNT);
 
   return (
+    // The slot's own button is its header: a button may not contain the task buttons below it.
     <div
-      role="button"
-      tabIndex={0}
       data-testid={`time-slot-${slot.occurrence_key}`}
       data-occurrence-key={slot.occurrence_key}
       data-slot-id={slot.id}
-      aria-label={`${slot.title} slot, ${normalizeCivilTime(slot.start)} to ${normalizeCivilTime(slot.end)}${virtual ? ", recurring series" : ""}`}
-      aria-pressed={selected || undefined}
-      className={`absolute left-1 right-1 z-10 overflow-hidden rounded-md border-2 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+      className={`absolute left-1 right-1 z-10 overflow-hidden rounded-md border-2 select-none has-[[data-slot-select]:focus-visible]:ring-2 has-[[data-slot-select]:focus-visible]:ring-focus ${
         selected ? "ring-2 ring-accent-action" : ""
       }`}
       style={{
@@ -88,12 +85,9 @@ export function TimeSlotCard({
         borderLeftWidth: 4,
         borderLeftColor: color,
       }}
-      onFocus={(event) => {
-        if (event.currentTarget === event.target) onSelect(slot.occurrence_key);
-      }}
       onContextMenu={(event) => {
         event.preventDefault();
-        event.currentTarget.focus();
+        event.currentTarget.querySelector<HTMLElement>("[data-slot-select]")?.focus();
         onSelect(slot.occurrence_key);
       }}
       onClick={(event) => {
@@ -103,13 +97,6 @@ export function TimeSlotCard({
       onDoubleClick={(event) => {
         event.stopPropagation();
         onOpenEditor(slot.occurrence_key);
-      }}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpenEditor(slot.occurrence_key);
-        }
       }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("application/x-junban-task-id")) {
@@ -136,7 +123,21 @@ export function TimeSlotCard({
       />
 
       <div className="px-2 py-1 h-full flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between gap-2 min-w-0">
+        <div
+          role="button"
+          tabIndex={0}
+          data-slot-select
+          aria-label={`${slot.title} slot, ${normalizeCivilTime(slot.start)} to ${normalizeCivilTime(slot.end)}${virtual ? ", recurring series" : ""}`}
+          aria-pressed={selected || undefined}
+          className="flex items-center justify-between gap-2 min-w-0 focus-visible:outline-none"
+          onFocus={() => onSelect(slot.occurrence_key)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onOpenEditor(slot.occurrence_key);
+            }
+          }}
+        >
           <div className="min-w-0 flex-1">
             <div className="text-sm font-medium text-on-surface truncate">
               {slot.title}
@@ -163,23 +164,28 @@ export function TimeSlotCard({
             return (
               <div
                 key={task.id}
-                className="flex items-center gap-1 rounded px-0.5 py-0.5 text-xs hover:bg-surface/40"
+                className="flex items-center gap-1 rounded px-0.5 text-xs hover:bg-surface/40"
                 data-testid={`slot-task-${slot.occurrence_key}-${task.id}`}
               >
                 <button
                   type="button"
-                  className={`w-3 h-3 rounded-full border flex-shrink-0 flex items-center justify-center ${
-                    isCompleted
-                      ? "bg-success border-success"
-                      : "border-on-surface-muted hover:border-accent-action"
-                  }`}
+                  className="group/complete flex size-6 flex-shrink-0 items-center justify-center rounded-full"
                   aria-label={isCompleted ? `Uncomplete ${task.title}` : `Complete ${task.title}`}
                   disabled={mutationPending}
                   onClick={(event) => {
                     event.stopPropagation();
                     onToggleTask(task.id);
                   }}
-                />
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`size-3 rounded-full border ${
+                      isCompleted
+                        ? "bg-success border-success"
+                        : "border-on-surface-muted group-hover/complete:border-accent-action"
+                    }`}
+                  />
+                </button>
                 <span
                   className={`truncate flex-1 ${
                     isCompleted ? "line-through text-on-surface-muted" : "text-on-surface"
@@ -191,7 +197,7 @@ export function TimeSlotCard({
                   <>
                     <button
                       type="button"
-                      className="p-0.5 rounded text-on-surface-muted hover:text-on-surface disabled:opacity-40"
+                      className="flex size-6 shrink-0 items-center justify-center rounded text-on-surface-muted hover:text-on-surface disabled:opacity-40"
                       aria-label={`Move ${task.title} earlier in slot`}
                       disabled={mutationPending || absoluteIndex <= 0}
                       onClick={(event) => {
@@ -203,7 +209,7 @@ export function TimeSlotCard({
                     </button>
                     <button
                       type="button"
-                      className="p-0.5 rounded text-on-surface-muted hover:text-on-surface disabled:opacity-40"
+                      className="flex size-6 shrink-0 items-center justify-center rounded text-on-surface-muted hover:text-on-surface disabled:opacity-40"
                       aria-label={`Move ${task.title} later in slot`}
                       disabled={mutationPending || absoluteIndex >= taskIds.length - 1}
                       onClick={(event) => {
@@ -215,7 +221,7 @@ export function TimeSlotCard({
                     </button>
                     <button
                       type="button"
-                      className="p-0.5 rounded text-on-surface-muted hover:text-error disabled:opacity-40"
+                      className="flex size-6 shrink-0 items-center justify-center rounded text-on-surface-muted hover:text-error disabled:opacity-40"
                       aria-label={`Remove ${task.title} from slot`}
                       disabled={mutationPending}
                       onClick={(event) => {

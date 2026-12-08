@@ -29,8 +29,8 @@ const PRIORITY_LABELS: Record<number, string> = {
 };
 
 const PRIORITY_TAG_COLORS: Record<number, string> = {
-  1: "bg-red-500/10 text-red-500",
-  2: "bg-amber-500/10 text-amber-500",
+  1: "bg-priority-1/10 text-priority-1",
+  2: "bg-priority-2/10 text-priority-2",
   3: "bg-blue-500/10 text-accent-foreground",
   4: "bg-surface-tertiary text-on-surface-muted",
 };

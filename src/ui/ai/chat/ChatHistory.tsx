@@ -126,7 +126,7 @@ function SessionEntry({
         <button
           type="button"
           onClick={handleConfirmRename}
-          className="p-0.5 text-success hover:text-success/80"
+          className="flex size-6 shrink-0 items-center justify-center rounded text-success hover:text-success/80"
           aria-label="Confirm rename"
         >
           <Check size={10} aria-hidden="true" />
@@ -134,7 +134,7 @@ function SessionEntry({
         <button
           type="button"
           onClick={() => setEditing(false)}
-          className="p-0.5 text-on-surface-muted hover:text-on-surface"
+          className="flex size-6 shrink-0 items-center justify-center rounded text-on-surface-muted hover:text-on-surface"
           aria-label="Cancel rename"
         >
           <X size={10} aria-hidden="true" />
@@ -189,7 +189,7 @@ function SessionEntry({
           onClick={() => handleStartRename()}
           title="Rename"
           aria-label="Rename session"
-          className="p-0.5 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-secondary"
+          className="flex size-6 items-center justify-center rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-secondary"
         >
           <Pencil size={10} aria-hidden="true" />
         </button>
@@ -198,7 +198,7 @@ function SessionEntry({
           onClick={() => onDelete(session.id)}
           title="Delete"
           aria-label="Delete session"
-          className="p-0.5 rounded text-on-surface-muted hover:text-error hover:bg-error/10"
+          className="flex size-6 items-center justify-center rounded text-on-surface-muted hover:text-error hover:bg-error/10"
         >
           <Trash2 size={10} aria-hidden="true" />
         </button>

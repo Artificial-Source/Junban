@@ -21,6 +21,8 @@
   --color-warning: #ebcb8b;
   --color-on-warning: #2e3440;
   --color-error: #bf616a;
+  --color-error-hover: #c46e76;
+  --color-on-error: #0e1116;
   --text-color-success: #d5edbd;
   --text-color-warning: #ffe5a3;
   --text-color-error: #ffd2d3;
@@ -28,6 +30,10 @@
   --color-priority-2: #ebcb8b;
   --color-priority-3: #b48ead;
   --color-priority-4: #b1bdd0;
+  --text-color-priority-1: #ffa5ac;
+  --text-color-priority-2: #ebcb8b;
+  --text-color-priority-3: #deb6d7;
+  --text-color-priority-4: #bfcbdf;
   --color-glass: rgba(46, 52, 64, 0.7);
   --color-glass-border: rgba(216, 222, 233, 0.06);
 }

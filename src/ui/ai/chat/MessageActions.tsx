@@ -127,7 +127,7 @@ function ActionButton({
       onClick={onClick}
       title={title}
       aria-label={title}
-      className="p-1 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary transition-colors"
+      className="flex size-6 items-center justify-center rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-tertiary transition-colors"
     >
       {icon}
     </button>

@@ -1,4 +1,5 @@
 {
+  "name": "junban-native",
   "productName": "Junban Native",
   "identifier": "org.artificialsource.junban.native",
   "description": "Local-first task manager (native preview)",

@@ -716,8 +716,9 @@ test("task reminder and recurrence editing", async ({ page }) => {
     recurrence_rule: "daily",
   });
   const taskId = mutationId(created.body, "task");
+  // A month ahead of the real clock, so the live server never delivers it mid-run.
   await apiJson(page, "POST", `/api/v1/tasks/${taskId}/reminders/reschedule`, {
-    remind_at: "2026-12-15T15:00:00.000Z",
+    remind_at: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(),
   });
 
   await page.goto(appUrlWithToken(server.baseUrl, server.token, "/today"));

@@ -10,7 +10,6 @@ use junban_domain::{LocalDueTime, RecurrenceRule, TaskId, TaskStatus, Validation
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::server_as_of_date;
 use crate::{
     RequestId, ServerState,
     dto::LocalDueTimeDto,
@@ -87,7 +86,7 @@ pub(crate) async fn preview_task_recurrence(
     if task.revision != payload.base_revision || task.status != TaskStatus::Pending {
         return Err(ApiError::from_app(AppError::Conflict, &request_id));
     }
-    let as_of_date = server_as_of_date();
+    let as_of_date = state.temporal().sampled_completion_date;
     let due_time = payload
         .due_time
         .map(|value| LocalDueTime::parse(&value.time, &value.time_zone))

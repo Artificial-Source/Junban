@@ -613,6 +613,8 @@ struct ServerTestHooks {
     ai_response_setup: AiResponseSetupTestGate,
     allocator_reclaim_calls: AtomicUsize,
     pager_release_calls: AtomicUsize,
+    /// A pinned server-local day and zone, so a test that crosses midnight keeps one "today".
+    temporal: std::sync::Mutex<Option<junban_app::TemporalContext>>,
     #[cfg(feature = "plugin-sdk")]
     plugin_event_worker_starts: AtomicUsize,
     #[cfg(feature = "plugin-sdk")]
@@ -861,6 +863,20 @@ impl ServerState {
     /// request or runtime transition is active.
     pub fn reclaim_allocator_at_runtime_quiescence(&self) {
         reclaim_allocator_after_runtime_drop();
+    }
+
+    /// The server-local civil day and zone that date-relative reads evaluate against.
+    pub(crate) fn temporal(&self) -> junban_app::TemporalContext {
+        #[cfg(test)]
+        if let Some(pinned) = self.test_hooks.temporal.lock().unwrap().clone() {
+            return pinned;
+        }
+        junban_app::TemporalContext::sample_now()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pin_temporal(&self, temporal: junban_app::TemporalContext) {
+        *self.test_hooks.temporal.lock().unwrap() = Some(temporal);
     }
 
     /// Test-only observation of successful post-drop allocator reclaim hooks.
@@ -2862,6 +2878,7 @@ impl Modify for SecurityAddon {
         dto::AffectedIdsDto,
         dto::ResyncScopeDto,
         dto::CommittedEventDto,
+        dto::CommittedEventTypeDto,
         dto::MutationResponse,
         dto::ParseQuickEntryRequest,
         dto::QuickEntryDto,

@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { MutationResponse, TaskDto, TaskListResponse } from "../../src/ui/api/types";
+import type {
+  MutationResponse,
+  ReminderListResponse,
+  TaskDto,
+  TaskListResponse,
+} from "../../src/ui/api/types";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
 let server: ServerContext;
@@ -108,6 +113,37 @@ test("the short-month successor keeps its anchor through edit, completion and Un
     (await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ id }) => id),
   ).toEqual([february.id]);
   await expect(page.getByText(/Every month on the 31st/)).toBeVisible();
+});
+
+test("a reminder that falls due shows a toast and is settled as delivered", async ({ page }) => {
+  const task = await createTask({ title: "Call the venue back" });
+  await open(page, "/inbox");
+  await expect(page.getByRole("button", { name: `Edit task: ${task.title}` })).toBeVisible();
+
+  // Schedule from the server's own clock, a few seconds ahead, while the page is open.
+  const date = (await fetch(`${server.baseUrl}/api/v1/health`)).headers.get("date");
+  const remindAt = new Date(Date.parse(date!) + 5_000).toISOString();
+  await owner<MutationResponse>(`/tasks/${task.id}/reminders/reschedule`, "POST", {
+    remind_at: remindAt,
+  });
+
+  const toastLink = page.getByRole("link", { name: "Open", exact: true });
+  await expect(toastLink).toHaveAttribute("href", new RegExp(`/tasks/${task.id}(?:[?#]|$)`), {
+    timeout: 15_000,
+  });
+  await expect(toastLink.locator("..")).toContainText(task.title);
+  await expect
+    .poll(async () => {
+      const { reminders } = await owner<ReminderListResponse>(`/tasks/${task.id}/reminders`);
+      return reminders.map(({ remind_at, state, terminal_channel }) => ({
+        remind_at: Date.parse(remind_at),
+        state,
+        terminal_channel,
+      }));
+    })
+    .toEqual([{ remind_at: Date.parse(remindAt), state: "delivered", terminal_channel: "in_app" }]);
+  const [delivered] = (await owner<ReminderListResponse>(`/tasks/${task.id}/reminders`)).reminders;
+  expect(Date.parse(delivered!.updated_at)).toBeGreaterThanOrEqual(Date.parse(remindAt));
 });
 
 test.describe("local reminder", () => {

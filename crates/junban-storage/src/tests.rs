@@ -7367,63 +7367,50 @@ fn bounded_catalog_sql_is_indexed_and_limited() {
         .unwrap();
     crate::migration::migrate(&mut connection, &directory.0).unwrap();
 
-    let plan = |sql: &str| -> String {
+    let plan = |sql: &str| -> Vec<String> {
         let mut statement = connection
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
             .unwrap();
-        let rows = statement
+        statement
             .query_map([], |row| row.get::<_, String>(3))
             .unwrap()
             .map(|row| row.unwrap())
-            .collect::<Vec<_>>();
-        rows.join(" | ")
+            .collect()
     };
 
-    let projects_plan = plan("SELECT id FROM projects ORDER BY sort_order, id LIMIT 10");
-    assert!(
-        projects_plan.contains("idx_projects_sort") || projects_plan.contains("USING INDEX"),
-        "projects bounded list should use sort index: {projects_plan}"
-    );
-    assert!(
-        !projects_plan.to_ascii_lowercase().contains("scan projects")
-            || projects_plan.contains("INDEX"),
-        "projects bounded list should not plain-scan: {projects_plan}"
-    );
+    // A bounded list must walk an index in its sort order so LIMIT stops early: no full
+    // table scan and no sort of the whole table.
+    for sql in [
+        "SELECT id FROM projects ORDER BY sort_order, id LIMIT 10",
+        "SELECT id FROM tags ORDER BY name_normalized LIMIT 10",
+    ] {
+        let rows = plan(sql);
+        assert!(
+            rows.iter().all(|row| {
+                row.starts_with("SEARCH ")
+                    || (row.starts_with("SCAN ") && row.contains(" USING ") && row.contains("INDEX "))
+            }),
+            "{sql} must read through an index: {rows:?}"
+        );
+        assert!(
+            !rows.iter().any(|row| row.contains("TEMP B-TREE")),
+            "{sql} must not sort the whole table: {rows:?}"
+        );
+    }
 
-    let tags_plan = plan("SELECT id FROM tags ORDER BY name_normalized LIMIT 10");
-    // name_normalized has a UNIQUE index; ORDER BY that column should prefer it.
-    assert!(
-        tags_plan.contains("name_normalized")
-            || tags_plan.contains("USING INDEX")
-            || tags_plan.contains("INDEX"),
-        "tags bounded list should use name index: {tags_plan}"
-    );
-
-    let project_id_plan =
-        plan("SELECT id FROM projects WHERE id = '00112233-4455-6677-8899-aabbccddeeff'");
-    assert!(
-        project_id_plan.contains("PRIMARY") || project_id_plan.contains("SEARCH"),
-        "project id lookup must be indexed: {project_id_plan}"
-    );
-
-    let multi_plan = plan(
+    // A lookup by key must search an index for its rows, never scan.
+    for sql in [
+        "SELECT id FROM projects WHERE id = '00112233-4455-6677-8899-aabbccddeeff'",
         "SELECT id FROM projects WHERE id IN ('00112233-4455-6677-8899-aabbccddeeff','aabbccdd-eeff-0011-2233-445566778899') ORDER BY sort_order, id",
-    );
-    assert!(
-        multi_plan.contains("PRIMARY")
-            || multi_plan.contains("SEARCH")
-            || multi_plan.contains("idx_projects_sort")
-            || multi_plan.contains("USING INDEX"),
-        "multi project id lookup must be indexed: {multi_plan}"
-    );
-
-    let tag_name_plan = plan("SELECT id FROM tags WHERE name_normalized = 'focus'");
-    assert!(
-        tag_name_plan.contains("name_normalized")
-            || tag_name_plan.contains("SEARCH")
-            || tag_name_plan.contains("INDEX"),
-        "tag name resolve must be indexed: {tag_name_plan}"
-    );
+        "SELECT id FROM tags WHERE name_normalized = 'focus'",
+    ] {
+        let rows = plan(sql);
+        assert!(
+            rows.iter()
+                .all(|row| row.starts_with("SEARCH ") || row == "USE TEMP B-TREE FOR ORDER BY"),
+            "{sql} must search an index: {rows:?}"
+        );
+    }
 }
 
 #[tokio::test]

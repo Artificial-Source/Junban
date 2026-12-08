@@ -2066,13 +2066,31 @@ impl From<ResyncScope> for ResyncScopeDto {
     }
 }
 
+/// Every event type this server emits in `CommittedEventDto.event_type`.
+pub struct CommittedEventTypeDto;
+
+impl utoipa::PartialSchema for CommittedEventTypeDto {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .enum_values(Some(junban_app::EventType::ALL.iter().copied()))
+            .description(Some(
+                "Every event type this server emits in `CommittedEventDto.event_type`.",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for CommittedEventTypeDto {}
+
 /// Full committed event envelope used by mutations and SSE.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CommittedEventDto {
     pub revision: u64,
     #[schema(value_type = String, format = Uuid)]
     pub operation_id: String,
-    /// Forward-compatible event type string.
+    /// Open string; `CommittedEventTypeDto` lists the types this server emits. A client
+    /// that meets a type it does not know resyncs instead of failing.
     pub event_type: String,
     #[schema(value_type = String, format = DateTime)]
     pub occurred_at: Timestamp,

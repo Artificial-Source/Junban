@@ -104,6 +104,8 @@ impl TestContext {
             profile_dir,
         )
         .unwrap();
+        // One server "today" for the whole test, even if the run crosses midnight.
+        state.pin_temporal(junban_app::TemporalContext::sample_now());
         let app = router(state.clone(), directory.join("web"));
         Self {
             app,
@@ -127,6 +129,11 @@ impl TestContext {
 
     async fn request(&self, request: axum::http::Request<Body>) -> Response {
         self.app.clone().oneshot(request).await.unwrap()
+    }
+
+    /// The server-local civil date this context's routes evaluate against.
+    fn today(&self) -> jiff::civil::Date {
+        self.state.temporal().sampled_completion_date
     }
 
     async fn event_uri(&self, since: u64) -> String {
@@ -787,20 +794,26 @@ async fn p3_final_002_uncomplete_outcomes_are_serialized_and_replayed_exactly() 
 }
 
 #[tokio::test]
-async fn task_list_response_exposes_the_server_civil_date_used_for_views() {
+async fn date_relative_reads_use_the_server_civil_date() {
     let context = TestContext::new();
-    let expected = crate::routes::server_as_of_date().to_string();
+    let pinned = jiff::civil::date(2030, 1, 15);
+    context.state.pin_temporal(junban_app::TemporalContext::new(
+        pinned,
+        jiff::tz::TimeZone::UTC,
+    ));
 
-    let (status, response) = get_json(&context, "/api/v1/tasks?view=today").await;
-
+    let (status, tasks) = get_json(&context, "/api/v1/tasks?view=today").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(response["as_of_date"], expected);
+    assert_eq!(tasks["as_of_date"], "2030-01-15");
+    let (status, plan) = get_json(&context, "/api/v1/planning/daily").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(plan["as_of_date"], "2030-01-15");
 }
 
 #[tokio::test]
 async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
     let context = TestContext::new();
-    let today = crate::routes::server_as_of_date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
     let tomorrow = today.checked_add(1.day()).unwrap();
 
@@ -3136,7 +3149,7 @@ async fn timeblocking_routes_require_auth() {
 #[tokio::test]
 async fn time_block_list_defaults_and_rejects_invalid_windows() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date().to_string();
+    let today = context.today().to_string();
     let _ = create_block(
         &context,
         block_payload("Focus", &today, "09:00:00", "10:00:00"),
@@ -3390,7 +3403,7 @@ async fn time_block_replan_is_idempotent_and_supports_actions() {
     let context = TestContext::new();
 
     // Seed unlocked past blocks relative to server-local today.
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
     let two_days_ago = today.checked_sub(2.days()).unwrap();
 
@@ -3604,7 +3617,7 @@ async fn time_block_replan_is_idempotent_and_supports_actions() {
 #[tokio::test]
 async fn time_block_replan_rejects_a_stale_server_preview() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
 
     create_block(
@@ -4530,7 +4543,7 @@ async fn planning_daily_and_end_of_day_use_injected_dates() {
     assert_eq!(completed.status(), StatusCode::OK);
 
     // End-of-day win bucketing uses server-zone completed_at; use server-local today for wins.
-    let today = jiff::ZonedDateTime::now().date().to_string();
+    let today = context.today().to_string();
     let today_focus = seed_task_with(
         &context,
         "Today focus",
@@ -4660,7 +4673,7 @@ async fn planning_weekly_sunday_and_monday_windows() {
 #[tokio::test]
 async fn stats_formula_streak_and_range_bounds() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let today_s = today.to_string();
 
     let with_est = seed_task_with(
@@ -4705,7 +4718,7 @@ async fn stats_formula_streak_and_range_bounds() {
 #[tokio::test]
 async fn nudges_stable_order_and_truncation_flags() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let today_s = today.to_string();
     // Overdue pending.
     let overdue_day = today.checked_sub(2.days()).unwrap().to_string();
@@ -4787,7 +4800,7 @@ async fn today_frog_ignores_future_and_undated_tasks_without_changing_quick_wins
 #[tokio::test]
 async fn motivation_ordering_and_temporal_defaults() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date().to_string();
+    let today = context.today().to_string();
 
     let frog = seed_task_with(
         &context,
@@ -5336,6 +5349,8 @@ async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
 
 #[path = "tests_api/stream_authority.rs"]
 mod stream_authority;
+#[path = "tests_api/route_scopes.rs"]
+mod route_scopes;
 
 fn bearer(method: Method, uri: &str, token: &str) -> axum::http::request::Builder {
     request(method, uri).header(header::AUTHORIZATION, format!("Bearer {token}"))

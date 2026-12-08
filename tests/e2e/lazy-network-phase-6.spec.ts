@@ -85,13 +85,32 @@ async function readSameOriginScriptTexts(
 
 function collectRequests(page: Page) {
   const requests: Array<{ url: string; resourceType: string }> = [];
+  const open = new Set<Request>();
   const onRequest = (req: Request) => {
     requests.push({ url: req.url(), resourceType: req.resourceType() });
+    // Live event streams stay open for the whole session.
+    if (!assetName(req.url()).endsWith("/events")) open.add(req);
   };
+  const onDone = (req: Request) => open.delete(req);
   page.on("request", onRequest);
+  page.on("requestfinished", onDone);
+  page.on("requestfailed", onDone);
   return {
     requests,
-    stop: () => page.off("request", onRequest),
+    /** Wait until the page is idle and every request it started, except the streams, ended. */
+    settled: async () => {
+      await expect
+        .poll(async () => {
+          await page.evaluate(() => new Promise((resolve) => requestIdleCallback(resolve)));
+          return open.size;
+        })
+        .toBe(0);
+    },
+    stop: () => {
+      page.off("request", onRequest);
+      page.off("requestfinished", onDone);
+      page.off("requestfailed", onDone);
+    },
     urls: () => requests.map((r) => r.url),
   };
 }
@@ -129,8 +148,7 @@ test.describe("Production artifact", () => {
 
     await page.goto(appUrlWithToken(origin, server.token, "/today"), { waitUntil: "load" });
     await page.waitForSelector("h1", { timeout: 30_000 });
-    // SSE stays open — do not wait for networkidle.
-    await page.waitForTimeout(1_000);
+    await probe.settled();
     probe.stop();
 
     const modelHits = probe.urls().filter((url) => isModelOrigin(url));
@@ -169,7 +187,7 @@ test.describe("Production artifact", () => {
     const boot = collectRequests(page);
     await page.goto(appUrlWithToken(origin, server.token, "/today"), { waitUntil: "load" });
     await page.waitForSelector("h1", { timeout: 30_000 });
-    await page.waitForTimeout(1_000);
+    await boot.settled();
     boot.stop();
     const bootSet = new Set(boot.urls());
 
@@ -177,7 +195,7 @@ test.describe("Production artifact", () => {
     const ai = collectRequests(page);
     await page.goto(appUrlWithToken(origin, server.token, "/settings/ai"), { waitUntil: "load" });
     await expect(page.getByTestId("ai-settings-tab")).toBeVisible({ timeout: 30_000 });
-    await page.waitForTimeout(1_000);
+    await ai.settled();
     ai.stop();
 
     expect(ai.urls().filter((u) => isModelOrigin(u))).toEqual([]);
@@ -200,7 +218,7 @@ test.describe("Production artifact", () => {
       waitUntil: "load",
     });
     await expect(page.getByTestId("voice-settings-tab")).toBeVisible({ timeout: 30_000 });
-    await page.waitForTimeout(1_000);
+    await voice.settled();
     voice.stop();
 
     expect(voice.urls().filter((u) => isModelOrigin(u))).toEqual([]);
@@ -251,7 +269,7 @@ test.describe("Production artifact", () => {
       waitUntil: "load",
     });
     await page.waitForSelector("h1", { timeout: 30_000 });
-    await page.waitForTimeout(500);
+    await probe.settled();
     probe.stop();
 
     expect(await page.getByTestId("local-voice-acceptance-root").count()).toBe(0);
@@ -374,7 +392,7 @@ test.describe("QA artifact", () => {
       waitUntil: "load",
     });
     await expect(page.getByTestId("local-voice-acceptance-root")).toBeVisible({ timeout: 30_000 });
-    await page.waitForTimeout(500);
+    await probe.settled();
     probe.stop();
 
     // Seam chunk is allowed; models and engine packages are not until Run.

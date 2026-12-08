@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Response } from "@playwright/test";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
@@ -520,33 +520,50 @@ async function waitForAppShell(page: Page) {
     .toBe(true);
 }
 
+const nudgeReads = new WeakMap<Page, Response[]>();
+
 async function openView(page: Page, path: string, theme: Theme, viewport = DESKTOP) {
   await page.setViewportSize(viewport);
   const url = appUrlWithToken(server.baseUrl, server.token, path);
   await page.goto(url);
   await waitForAppShell(page);
   await applyTheme(page, theme);
+  const reads: Response[] = [];
+  nudgeReads.set(page, reads);
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/api/v1/nudges" && response.ok()) {
+      reads.push(response);
+    }
+  });
   await page.reload();
   await waitForAppShell(page);
 }
 
+/** Wait until fonts are ready and no view is still loading or saving. */
 async function settle(page: Page) {
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(500);
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 }
 
 /** Dismiss Smart Nudge toasts so they only appear in the dedicated authority scene. */
 async function dismissNudges(page: Page) {
-  if (page.clock?.fastForward) {
-    await page.clock.fastForward(1500).catch(() => {});
+  // The shell shows one toast per nudge rule the owner returned, one after another.
+  const reads = nudgeReads.get(page) ?? [];
+  await expect.poll(() => reads.length).toBeGreaterThan(0);
+  const { rules } = (await reads[reads.length - 1]!.json()) as { rules: unknown[] };
+  const dismiss = page.getByRole("button", { name: "Dismiss", exact: true });
+  for (let shown = 0; shown < rules.length; shown++) {
+    await dismiss.last().click();
   }
-  for (let i = 0; i < 10; i++) {
-    await page.waitForTimeout(150);
-    const dismiss = page.getByRole("button", { name: "Dismiss", exact: true }).last();
-    if (!(await dismiss.isVisible().catch(() => false))) continue;
-    await dismiss.click();
-  }
+  await expect(dismiss).toHaveCount(0);
 }
+
+// The page clock is frozen on Thursday 23 July 2026 and the fixture weeks start on Monday.
+const FROZEN_PERIOD = {
+  Day: "Thursday, Jul 23, 2026",
+  Week: "July 20–26, 2026",
+  Month: "July 2026",
+} as const;
 
 async function selectCalendarMode(page: Page, mode: "Day" | "Week" | "Month") {
   // Controlled sr-only radios need a label click so React onChange runs.
@@ -561,16 +578,12 @@ async function selectCalendarMode(page: Page, mode: "Day" | "Week" | "Month") {
     await responsePromise;
   }
   await expect(radio).toBeChecked();
-  // Click Today so the civil anchor and range read settle on the frozen day.
-  const todayBtn = page.getByRole("button", { name: "Today", exact: true });
-  if (await todayBtn.isVisible().catch(() => false)) {
-    const refresh = page.waitForResponse(
-      (res) => res.url().includes("/api/v1/calendar/tasks") && res.ok(),
-      { timeout: 15_000 },
-    );
-    await todayBtn.click();
-    await refresh.catch(() => {});
-  }
+  // The calendar opens on the frozen day, so Today changes nothing and reads nothing;
+  // the heading proves the shown period.
+  await page.getByRole("button", { name: "Today", exact: true }).click();
+  await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveText(
+    FROZEN_PERIOD[mode],
+  );
   await settle(page);
 }
 
@@ -696,7 +709,7 @@ test("visual phase-3: focus-mobile-light", async ({ page }) => {
     timeout: 15_000,
   });
   await expect(page.getByText("Focus Mode", { exact: true })).toBeVisible();
-  await dismissNudges(page);
+  // Focus mode turns Smart Nudges off, so there is nothing to dismiss.
   await settle(page);
   await expect(page).toHaveScreenshot("focus-mobile-light.png", SCREENSHOT_OPTS);
 });
@@ -736,14 +749,6 @@ test("visual phase-3: stats-smart-nudge-desktop-light", async ({ page }) => {
   });
   await expect(page.getByText("Last 7 Days")).toBeVisible();
 
-  for (let attempt = 0; attempt < 8; attempt++) {
-    if (page.clock?.fastForward) {
-      await page.clock.fastForward(1000).catch(() => {});
-    }
-    const toast = page.getByRole("alert").filter({ hasText: /overdue/i });
-    if (await toast.isVisible().catch(() => false)) break;
-    await page.waitForTimeout(400);
-  }
   await expect(page.getByRole("alert").filter({ hasText: /overdue/i })).toBeVisible({
     timeout: 10_000,
   });

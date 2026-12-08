@@ -28,6 +28,19 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+/** Type into a task search and let exactly its 200 ms debounce elapse. */
+async function typeSearch(el: HTMLInputElement, value: string) {
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      setInputValue(el, value);
+      await vi.advanceTimersByTimeAsync(200);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 const patchTask =
   vi.fn<
     (taskId: string, body: unknown, operationId: string, epoch: string) => Promise<MutationResponse>
@@ -1039,10 +1052,7 @@ describe("TaskDetailPanel", () => {
     });
 
     const search = container.querySelector("#parent-search") as HTMLInputElement;
-    await act(async () => {
-      setInputValue(search, "Chosen");
-      await new Promise((r) => setTimeout(r, 250));
-    });
+    await typeSearch(search, "Chosen");
 
     const option = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
       el.textContent?.includes("Chosen parent"),
@@ -1131,10 +1141,7 @@ describe("TaskDetailPanel", () => {
     });
 
     const search = container.querySelector("#relation-search") as HTMLInputElement;
-    await act(async () => {
-      setInputValue(search, "New");
-      await new Promise((r) => setTimeout(r, 250));
-    });
+    await typeSearch(search, "New");
 
     const option = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
       el.textContent?.includes("New blocker"),

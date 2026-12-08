@@ -323,8 +323,21 @@ jobs:
       - name: Build isolated QA frontend assets
         run: pnpm build:qa
 
-      - name: Build optimized server and adjacent plugin host
-        run: cargo build --locked --release -p junban-server -p junban-plugin-host
+      - name: Build optimized server, adjacent plugin host, CLI and MCP
+        run: cargo build --locked --release -p junban-server -p junban-plugin-host -p junban-cli -p junban-mcp
+
+      # Runs while the checkout is still clean, which the authoritative mode requires.
+      - name: Check that HTTP, both CLIs and MCP give the same results
+        run: pnpm conformance
+
+      - name: Check owner crash, reclaim, transfer and restore with the release binaries
+        run: |
+          python3 -B tests/acceptance/owner-recovery/run.py \
+            --server target/release/junban-server \
+            --cli target/release/junban \
+            --mcp target/release/junban-mcp \
+            --web-dir dist \
+            --scratch "$RUNNER_TEMP/owner-recovery"
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps

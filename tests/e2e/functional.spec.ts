@@ -732,18 +732,22 @@ test("task reminder and recurrence editing", async ({ page }) => {
   const recurrencePicker = page.getByRole("dialog", { name: "Recurrence", exact: true });
   await expect(recurrencePicker).toBeVisible();
   await recurrencePicker.getByRole("button", { name: "Weekly", exact: true }).click();
-  const save = dialog.getByRole("button", { name: "Save" });
-  if (await save.isVisible().catch(() => false)) {
-    await save.click();
-  }
+  await expect(recurrencePicker).toBeHidden();
+  await expect(dialog.getByRole("button", { name: "Recurrence", exact: true })).toHaveText(
+    "Weekly",
+  );
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect
+    .poll(async () => (await apiJson(page, "GET", `/api/v1/tasks/${taskId}`)).body.recurrence_rule)
+    .toBe("weekly");
 
-  // Clear reminder through the dedicated control when present.
   const clearReminder = dialog.getByRole("button", { name: "Clear reminder" });
-  if (await clearReminder.isVisible().catch(() => false)) {
-    await clearReminder.click();
-    await expect(clearReminder).toBeHidden({ timeout: 10_000 });
-    await expect(dialog.getByLabel(/Set reminder|Edit reminder/)).toBeVisible();
-  }
+  await clearReminder.click();
+  await expect(clearReminder).toBeHidden({ timeout: 10_000 });
+  await expect(dialog.getByRole("button", { name: "Set reminder" })).toBeVisible();
+  const saved = await apiJson(page, "GET", `/api/v1/tasks/${taskId}`);
+  expect(saved.body.remind_at).toBeNull();
+  expect(saved.body.recurrence_rule).toBe("weekly");
 });
 
 test("Smart Nudge session dismissal", async ({ page }) => {
@@ -759,15 +763,6 @@ test("Smart Nudge session dismissal", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /Productivity/i })).toBeVisible({
     timeout: 10_000,
   });
-
-  for (let attempt = 0; attempt < 10; attempt++) {
-    if (page.clock?.fastForward) {
-      await page.clock.fastForward(1000).catch(() => {});
-    }
-    const toast = page.getByRole("alert").filter({ hasText: /overdue/i });
-    if (await toast.isVisible().catch(() => false)) break;
-    await page.waitForTimeout(300);
-  }
 
   const toast = page.getByRole("alert").filter({ hasText: /overdue/i });
   await expect(toast).toBeVisible({ timeout: 10_000 });
@@ -785,8 +780,21 @@ test("Smart Nudge session dismissal", async ({ page }) => {
     .getByRole("link", { name: "Stats" })
     .click();
   await expect(page.getByRole("heading", { name: /Productivity/i })).toBeVisible();
-  await page.waitForTimeout(1500);
-  await expect(page.getByRole("alert").filter({ hasText: /overdue/i })).toHaveCount(0);
+
+  // A new revision makes the shell read the nudges again; the dismissed one must stay hidden.
+  const reread = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/v1/nudges" && response.ok(),
+  );
+  await apiJson(page, "POST", "/api/v1/tasks", {
+    title: "Second overdue nudge fixture",
+    due_date: "2026-07-21",
+    priority: 1,
+  });
+  await reread;
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  await expect(toast).toHaveCount(0);
 });
 
 test("timeblocking Day/Week CRUD move resize replan and slot membership without civil drift", async ({
@@ -829,7 +837,7 @@ test("timeblocking Day/Week CRUD move resize replan and slot membership without 
     start: "10:00",
     end: "11:00",
   });
-  expect(moved.status).toBeLessThan(300);
+  expect(moved.status).toBe(200);
   const movedBlock = (
     moved.body as {
       event?: { snapshot?: { time_block?: { date?: string; start?: string; end?: string } } };
@@ -844,7 +852,7 @@ test("timeblocking Day/Week CRUD move resize replan and slot membership without 
     start: "10:00",
     end: "11:30",
   });
-  expect(resized.status).toBeLessThan(300);
+  expect(resized.status).toBe(200);
   const resizedBlock = (
     resized.body as { event?: { snapshot?: { time_block?: { date?: string; end?: string } } } }
   ).event?.snapshot?.time_block;
@@ -869,33 +877,52 @@ test("timeblocking Day/Week CRUD move resize replan and slot membership without 
   await selectTbMode("Week");
   await expect(page.getByText("Timeblock fixture task").first()).toBeVisible({ timeout: 10_000 });
 
-  // Keyboard move affordance on selection.
+  // Keyboard move affordance on selection: one step of the default 15-minute grid.
   await selectTbMode("Day");
   const card = page
     .locator('[data-testid^="time-block-"]')
     .filter({ hasText: "Timeblock fixture task" })
     .first();
   await card.click();
-  const earlier = page.getByRole("button", { name: "Move earlier" });
-  if (await earlier.isVisible().catch(() => false)) {
-    await earlier.click();
-    await expect(page.getByTestId("timeblocking-view")).toBeVisible();
-  }
+  await page.getByRole("button", { name: "Move earlier", exact: true }).click();
+  const blockOn = async (date: string) => {
+    const list = await apiJson(page, "GET", `/api/v1/time-blocks?from=${date}&to=${date}`);
+    const blocks = list.body.time_blocks as Array<{
+      id: string;
+      date: string;
+      start: string;
+      end: string;
+    }>;
+    return blocks.find((candidate) => candidate.id === blockId);
+  };
+  await expect
+    .poll(async () => {
+      const block = await blockOn("2026-07-23");
+      return block && [block.start.slice(0, 5), block.end.slice(0, 5)];
+    })
+    .toEqual(["09:45", "11:15"]);
 
   // Replan commits exactly the authoritative preview that the user reviewed.
   const preview = await apiJson(page, "GET", "/api/v1/time-blocks/replan/preview");
-  expect(preview.status).toBeLessThan(300);
+  expect(preview.status).toBe(200);
+  const asOfDate = preview.body.as_of_date as string;
+  expect(preview.body.candidate_ids).toContain(blockId);
   const replan = await apiJson(page, "POST", "/api/v1/time-blocks/replan", {
     action: "move_to_today",
-    expected_as_of_date: preview.body.as_of_date,
+    expected_as_of_date: asOfDate,
     expected_candidate_ids: preview.body.candidate_ids,
   });
-  expect(replan.status).toBeLessThan(300);
+  expect(replan.status).toBe(200);
+  expect(await blockOn("2026-07-23")).toBeUndefined();
+  expect((await blockOn(asOfDate))?.date).toBe(asOfDate);
 
-  // Slot membership unique append is idempotent / conflict-safe on second add.
+  // A second append of the same task is a no-op: the slot keeps one membership.
   const secondAppend = await apiJson(page, "POST", `/api/v1/time-slots/${slotId}/tasks`, {
     task_id: taskId,
   });
-  // Either success replay or a structured conflict/validation — never a 5xx.
-  expect(secondAppend.status).toBeLessThan(500);
+  expect(secondAppend.status).toBe(200);
+  const appendedSlot = (
+    secondAppend.body as { event?: { snapshot?: { time_slot?: { task_ids?: string[] } } } }
+  ).event?.snapshot?.time_slot;
+  expect(appendedSlot?.task_ids).toEqual([taskId]);
 });

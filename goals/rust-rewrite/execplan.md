@@ -888,6 +888,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 
 ## Decision log
 
+- 2026-12-07: preserve [move-menu focus](../../docs/accessibility.md#requirements) regardless of whether the owner acknowledges the move before or after the refreshed Board or Matrix appears. Keep the [phone Board scenario](../../tests/e2e/product-planning.spec.ts) and its existing focus assertion.
 - 2026-12-03 (audit distribution decision): keep the [Piper and Kokoro speech assets and the embedded Mozilla engine in the signed import guest](evidence/audit-closeout.md#open-before-release-bundled-speech-assets) as a material open-before-release item. Package-level license declarations don't establish the corresponding source of all embedded components. Continue the unsigned build rehearsal; do not publish an installer or choose a new engine or network dependency on the owner's behalf.
 - 2026-12-03 (RC ownership): keep bounded rediscovery when a desktop, server or persistent MCP session holds the lock but has not yet published its listener. A losing fallback never retries opening SQLite or attaches to a one-shot CLI owner during shutdown; it returns `profile_busy` instead.
 - 2026-12-03 (RC visual review under the owner's 2026-11-25 approval): keep three new, versioned `release-candidate/` references from `d40e07b`: the week toolbar adds **Add block** without changing the seven-day grid, Features starts with workspace setup collapsed, and Diagnostics adds **Copy report**, system totals, server events and credits. Keep the historical references and comparison thresholds unchanged. This decision covers these three differences only, not the keyboard, forced-colors or installed checks.
@@ -970,12 +971,14 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 
 ## Discoveries and risks
 
+- The browser can finish loading `/today` before React mounts the connection screen. Both a [main push](https://github.com/Artificial-Source/Junban/actions/runs/47889450658/job/146875390002) and a [pull request](https://github.com/Artificial-Source/Junban/actions/runs/47845190673/job/146719002957) sent the first Tab without waiting for the disclosure. The [keyboard regression](../../tests/e2e/product-shell.spec.ts) starts at navigation commit, waits for the visible disclosure, then tests native Tab order without setting focus.
 - The legacy Tailnet memory reading is reproducible: the launcher plus TypeScript/Node server measured 179.25 MiB warm on this host.
 - The legacy UI is fetch-first in active behavior, so removing dormant direct/sql.js branches is feasible without redesigning components.
 - The UI still imports many legacy domain helpers and types. Copying `src/ui` wholesale would import the old architecture; migration must be vertical and contract-led.
 - Real TypeScript plugins through `componentize-js` carry a JavaScript-engine memory cost. They must load lazily and be measured separately.
 - Arbitrary React plugin rendering conflicts with a capability-limited portable package model. Declarative host-rendered plugin UI is the safe replacement.
 - One database authority is easy for web and desktop but needs deliberate CLI/MCP ownership behavior.
+- [Windows storage CI](https://github.com/Artificial-Source/Junban/actions/runs/47903032655/job/146920653447) reported a locked database during an exact plugin retry. Supported clients share one storage worker; the test deliberately used two writers. Holding terminalization at commit reproduced `SQLITE_BUSY` at the retry's `BEGIN IMMEDIATE` after 2.503 s, not a deferred lock upgrade. The four competing-writer tests now synchronize at actual SQLite lock contention rather than assume a scheduler deadline. Production locking and its 2.5 s busy timeout are unchanged.
 - AI provider APIs and local voice tooling change quickly; implementation must verify current official contracts rather than port old adapters blindly.
 - The most likely way to lose the memory benefit is eager initialization or dependency aggregation. Per-phase release-memory evidence is therefore part of correctness, not optional optimization.
 - Phase 0: the official Vite React-TS template already prefers Oxlint over ESLint, which keeps the frontend toolchain smaller without a custom lint stack.

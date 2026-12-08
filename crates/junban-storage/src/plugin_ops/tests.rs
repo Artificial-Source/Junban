@@ -142,6 +142,52 @@ impl TestProfile {
     pub(super) fn connection(&self) -> Connection {
         crate::open_connection(&self.path.join("junban.sqlite3")).unwrap()
     }
+
+    /// Park the first writer at COMMIT until SQLite sees the second contend for
+    /// its lock. Resume that same statement once, after the writer has finished.
+    pub(super) fn contend_at_commit<A: Send, B>(
+        &self,
+        first: impl FnOnce(&mut Connection) -> A + Send,
+        second: impl FnOnce(&mut Connection) -> B,
+    ) -> (A, B) {
+        use std::sync::mpsc::channel;
+
+        // Opening reconciles the profile; only race the operations themselves.
+        let mut writer = self.connection();
+        let contender = self.connection();
+        let (at_commit, start) = channel();
+        let (release, contended) = channel();
+        let (finished, committed) = channel();
+        let mut at_commit = Some(at_commit);
+        writer
+            .commit_hook(Some(move || {
+                // Abort rather than commit if the contender never hit the lock.
+                at_commit
+                    .take()
+                    .is_some_and(|start| start.send(()).is_err() || contended.recv().is_err())
+            }))
+            .unwrap();
+
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(move || {
+                let result = first(&mut writer);
+                drop(writer);
+                let _ = finished.send(());
+                result
+            });
+            let second = {
+                let mut contender = contender;
+                contender
+                    .busy_handler(Some(move |previous| {
+                        previous == 0 && release.send(()).is_ok() && committed.recv().is_ok()
+                    }))
+                    .unwrap();
+                start.recv().expect("first writer did not reach commit");
+                second(&mut contender)
+            };
+            (writer.join().unwrap(), second)
+        })
+    }
 }
 
 impl Drop for TestProfile {
@@ -2843,38 +2889,30 @@ fn concurrent_installs_allocate_distinct_global_generations() {
     .unwrap();
     set_community_plugin_policy(&mut connection, OperationId::new(), true, now).unwrap();
     drop(connection);
-    // Opening performs startup reconciliation, which is single-owner work. Open
-    // sequentially, then race only the allocator transactions under test.
-    let left_connection = crate::open_connection(&profile.path.join("junban.sqlite3")).unwrap();
-    let right_connection = crate::open_connection(&profile.path.join("junban.sqlite3")).unwrap();
-
-    let install =
-        |mut connection: Connection, store: PluginPackageStore, package: PluginPackageAuthority| {
-            std::thread::spawn(move || {
-                let plugin_id = package.plugin_id().clone();
-                install_plugin(
-                    &mut connection,
-                    &store,
-                    OperationId::new(),
-                    InstallPluginRequest {
-                        package,
-                        source: PluginInstallSource::CommunityRegistry,
-                        replace_existing: false,
-                        allow_downgrade: false,
-                    },
-                    now,
-                )
-                .unwrap();
-                get_installed_plugin(&connection, plugin_id)
-                    .unwrap()
-                    .package_generation
-            })
-        };
-    let left = install(left_connection, store.clone(), left);
-    let right = install(right_connection, store, right);
-    let mut generations = vec![left.join().unwrap(), right.join().unwrap()];
-    generations.sort_unstable();
-    assert_eq!(generations, vec![1, 2]);
+    let install = |connection: &mut Connection, package: PluginPackageAuthority| {
+        let plugin_id = package.plugin_id().clone();
+        install_plugin(
+            connection,
+            &store,
+            OperationId::new(),
+            InstallPluginRequest {
+                package,
+                source: PluginInstallSource::CommunityRegistry,
+                replace_existing: false,
+                allow_downgrade: false,
+            },
+            now,
+        )
+        .unwrap();
+        get_installed_plugin(connection, plugin_id)
+            .unwrap()
+            .package_generation
+    };
+    let generations = profile.contend_at_commit(
+        |writer| install(writer, left),
+        |contender| install(contender, right),
+    );
+    assert_eq!(generations, (1, 2));
     let connection = profile.connection();
     assert_eq!(
         connection
@@ -4152,8 +4190,6 @@ async fn plugin_outer_reconciliation_notifies_after_a_dropped_worker_reply() {
 
 #[test]
 fn concurrent_reservation_and_ambiguous_retry_share_one_active_gate() {
-    use std::sync::{Arc, Barrier};
-
     let profile = TestProfile::new();
     let mut connection = profile.connection();
     let store = PluginPackageStore::open(&profile.path).unwrap();
@@ -4181,37 +4217,17 @@ fn concurrent_reservation_and_ambiguous_retry_share_one_active_gate() {
         delivery_operation_id: OperationId::new(),
         resync_session: None,
     };
-    let first = request(OperationId::new());
+    let winner = request(OperationId::new());
     let second = request(OperationId::new());
-    let database = profile.path.join("junban.sqlite3");
-    let connections = [
-        crate::open_connection(&database).unwrap(),
-        crate::open_connection(&database).unwrap(),
-    ];
-    let barrier = Arc::new(Barrier::new(3));
-    let mut handles = Vec::new();
-    for (mut connection, candidate) in connections.into_iter().zip([first.clone(), second.clone()])
-    {
-        let barrier = Arc::clone(&barrier);
-        handles.push(std::thread::spawn(move || {
-            barrier.wait();
-            reserve_invocation_for_test(&mut connection, candidate, now)
-        }));
-    }
-    barrier.wait();
-    let results: Vec<_> = handles
-        .into_iter()
-        .map(|handle| handle.join().unwrap())
-        .collect();
-    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
-    assert_eq!(
-        results
-            .iter()
-            .filter(|result| matches!(result, Err(RepositoryError::Conflict)))
-            .count(),
-        1
+    let (reserved, rejected) = profile.contend_at_commit(
+        |writer| reserve_invocation_for_test(writer, winner.clone(), now),
+        |contender| reserve_invocation_for_test(contender, second, now),
     );
-    let winner = if results[0].is_ok() { first } else { second };
+    assert!(matches!(
+        reserved.unwrap(),
+        junban_app::ReservedPluginInvocation::Reserved(_)
+    ));
+    assert_eq!(rejected.unwrap_err(), RepositoryError::Conflict);
     let mut connection = profile.connection();
     transition_invocation_for_test(
         &mut connection,

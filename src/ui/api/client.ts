@@ -115,6 +115,14 @@ const TOKEN_STORAGE_KEY = "junban-access-token";
 const TOKEN_INVALIDATED = "junban:token-invalidated";
 let tokenGeneration = 0;
 let desktopToken: string | null = null;
+let credentialLifetime = new AbortController();
+
+function credentialChanged(): void {
+  tokenGeneration += 1;
+  const previous = credentialLifetime;
+  credentialLifetime = new AbortController();
+  previous.abort();
+}
 
 export function getCredentialGeneration(): number {
   return tokenGeneration;
@@ -124,7 +132,7 @@ export function getCredentialGeneration(): number {
 export function setDesktopToken(token: string): void {
   if (!isDesktop() || !token) throw new Error("Could not connect to the Junban desktop session.");
   desktopToken = token;
-  tokenGeneration += 1;
+  credentialChanged();
 }
 const MAX_TASK_PAGE_LIMIT = 100;
 const DEFAULT_SSE_BACKOFF_MS = 1000;
@@ -190,14 +198,14 @@ export function getStoredToken(): string | null {
 export function storeToken(token: string): void {
   if (isDesktop()) return;
   sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-  tokenGeneration += 1;
+  credentialChanged();
 }
 
 /** Remove the bearer token from sessionStorage. */
 export function clearStoredToken(): void {
   if (isDesktop()) desktopToken = null;
   else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-  tokenGeneration += 1;
+  credentialChanged();
 }
 
 /** Check whether a token is present (without exposing it). */
@@ -1529,21 +1537,43 @@ export type SseSubscribeHandlers = {
 function reconnectDelay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const timeout = window.setTimeout(done, ms);
-    const onAbort = () => {
-      window.clearTimeout(timeout);
-      done();
-    };
+    function resume() {
+      if (document.visibilityState === "visible") done();
+    }
     function done() {
-      signal.removeEventListener("abort", onAbort);
+      window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
+      signal.removeEventListener("abort", done);
       resolve();
     }
-    if (signal.aborted) onAbort();
-    else signal.addEventListener("abort", onAbort, { once: true });
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
+    if (signal.aborted) done();
+    else signal.addEventListener("abort", done, { once: true });
   });
 }
 
 function nextBackoff(current: number): number {
   return Math.min(current * 2, MAX_SSE_BACKOFF_MS);
+}
+
+// One indefinite workspace response for this origin, not one per tab or bearer.
+// No lock (including insecure contexts) means a finite authenticated read.
+function tryLiveReader(): Promise<(() => void) | null> {
+  return new Promise((resolve) => {
+    try {
+      if (!navigator.locks) return resolve(null);
+      void navigator.locks
+        .request("junban:live-reader", { ifAvailable: true }, (lock) => {
+          if (!lock) return resolve(null);
+          return new Promise<void>((release) => resolve(release));
+        })
+        .catch(() => resolve(null));
+    } catch {
+      resolve(null); // Storage access can be denied by browser policy.
+    }
+  });
 }
 
 /**
@@ -1572,6 +1602,9 @@ export function subscribeToEvents(
   let checkpoint: { epoch: string; revision: number } | null = null;
   let resetAttempted = false;
   let backoff = DEFAULT_SSE_BACKOFF_MS;
+  let connected = false;
+  let generation = getCredentialGeneration();
+  const controlCursors = new Map<string, string>();
 
   const stop = (kind: SseTerminalError["kind"], message: string) => {
     if (signal.aborted) return;
@@ -1582,17 +1615,17 @@ export function subscribeToEvents(
     if (onResync) await onResync(scope, reason);
     else onReconnect();
   };
-  const sample = async (reason?: string) => {
-    const sync = await getSyncState(signal);
+  const sample = async (requestSignal: AbortSignal, reason?: string) => {
+    const sync = await getSyncState(requestSignal);
     if (!sync.event_epoch || !Number.isSafeInteger(sync.revision) || sync.revision < 0) {
       stop("protocol", "Event synchronization state is unavailable.");
       return null;
     }
-    if (signal.aborted) return null;
+    if (requestSignal.aborted) return null;
     // Fence obsolete forms before awaiting any list or settings refresh.
     options?.onEpoch?.(sync.event_epoch);
     if (reason) await resync(all, reason);
-    if (signal.aborted) return null;
+    if (requestSignal.aborted) return null;
     const revision = reason ? sync.revision : initialSince;
     options?.onCheckpoint?.(sync.event_epoch, revision);
     return { epoch: sync.event_epoch, revision };
@@ -1600,23 +1633,45 @@ export function subscribeToEvents(
 
   void (async () => {
     while (!signal.aborted) {
+      let release: (() => void) | null = null;
+      const credential = getCredentialGeneration();
+      const lifetime = credentialLifetime.signal;
+      const session = AbortSignal.any([signal, lifetime]);
       try {
-        checkpoint ??= await sample(options?.resyncOnStart ? "stream_restarted" : undefined);
+        if (!hasStoredToken()) {
+          stop("authentication", "Event stream authentication failed.");
+          return;
+        }
+        const changed = generation !== credential;
+        if (changed) {
+          checkpoint = null;
+          connected = false;
+          resetAttempted = false;
+          generation = credential;
+        }
+        checkpoint ??= await sample(
+          session,
+          changed || options?.resyncOnStart ? "stream_restarted" : undefined,
+        );
+        if (lifetime.aborted) continue;
         if (!checkpoint || signal.aborted) return;
         const { epoch, revision } = checkpoint;
-        const credential = getCredentialGeneration();
-        const query = new URLSearchParams({ event_epoch: epoch, since: String(revision) });
+        release = await tryLiveReader();
+        if (session.aborted) continue;
+        const browser = release ? "live" : "snapshot";
+        const query = new URLSearchParams({ event_epoch: epoch, since: String(revision), browser });
         const response = await rawFetch(
           `/api/v1/events?${query}`,
           {
             headers: { ...authHeaders(), "Last-Event-ID": String(revision) },
-            signal,
+            signal: session,
           },
-          { timeoutMs: null },
+          // With no consume callback, rawFetch clears the deadline at headers.
+          { timeoutMs: release ? null : DEFAULT_REQUEST_TIMEOUT_MS },
         );
-        if (signal.aborted) {
+        if (session.aborted) {
           void response.body?.cancel().catch(() => undefined);
-          return;
+          continue;
         }
         if (!response.ok || !isEventStream(response)) {
           void response.body?.cancel().catch(() => undefined);
@@ -1630,7 +1685,9 @@ export function subscribeToEvents(
               return;
             }
             resetAttempted = true;
-            checkpoint = await sample("event_reset_required");
+            // Only a failed authoritative resample or a second 409 is terminal.
+            checkpoint = null;
+            checkpoint = await sample(session, "event_reset_required");
             continue;
           }
           if (response.status !== 408 && response.status !== 429 && response.status < 500) {
@@ -1639,14 +1696,36 @@ export function subscribeToEvents(
           }
         } else {
           resetAttempted = false;
-          options?.onConnected?.();
+          const page = response.headers.get("x-junban-page");
+          if (!release && page !== "end" && page !== "more") {
+            await response.body.cancel();
+            stop("protocol", "Event stream did not return a finite page.");
+            return;
+          }
+          const instance = response.headers.get("x-junban-instance");
+          if (!connected) options?.onConnected?.();
+          connected = true;
           const openedAt = performance.now();
-          await readEventFrames(response.body, signal, async (frame) => {
+          const applyFrame = async (frame: EventFrame) => {
             let data: unknown;
             try {
               data = JSON.parse(frame.data);
             } catch {
               stop("protocol", "Event stream contained invalid JSON.");
+              return;
+            }
+            const control =
+              frame.event === "reminders_due"
+                ? reminderControl
+                : frame.event === "plugin_contributions_changed"
+                  ? pluginControl
+                  : undefined;
+            if (control) {
+              const cursor = `${credential}:${instance}:${frame.id}`;
+              if (release || controlCursors.get(control) !== cursor) {
+                publishControl(control, data, credential);
+                controlCursors.set(control, cursor);
+              }
               return;
             }
             if (!isCommittedEvent(data) || (frame.id && frame.id !== String(data.revision))) {
@@ -1661,7 +1740,7 @@ export function subscribeToEvents(
             } else {
               // Leave the checkpoint untouched and reopen for retained-log catch-up.
               if (data.revision !== applied + 1) throw new Error("Noncontiguous event stream");
-              if (credential === getCredentialGeneration()) options?.onCommit?.(data, epoch);
+              options?.onCommit?.(data, epoch);
               if (isKnownEventType(data.event_type)) {
                 await onEvent({ id: String(data.revision), event: frame.event, data });
               } else {
@@ -1674,28 +1753,57 @@ export function subscribeToEvents(
                 );
               }
             }
-            if (!signal.aborted) {
+            if (!session.aborted) {
               checkpoint = { epoch, revision: data.revision };
               options?.onCheckpoint?.(epoch, data.revision);
               backoff = DEFAULT_SSE_BACKOFF_MS;
             }
-          });
+          };
+          // Applying a revision may await a REST read. Drain the bounded snapshot
+          // first, so it cannot occupy the very slot that read is queued for.
+          const batch: EventFrame[] | null = release ? null : [];
+          await readEventFrames(
+            response.body,
+            session,
+            batch
+              ? (frame) => {
+                  batch.push(frame);
+                }
+              : applyFrame,
+            batch ? DEFAULT_REQUEST_TIMEOUT_MS : undefined,
+          );
+          session.throwIfAborted();
+          if (batch) {
+            for (const frame of batch) {
+              if (session.aborted) break;
+              await applyFrame(frame);
+            }
+          }
+          if (!release) {
+            backoff = DEFAULT_SSE_BACKOFF_MS;
+            if (page === "end") await reconnectDelay(backoff, session);
+            continue;
+          }
           if (performance.now() - openedAt > MAX_SSE_BACKOFF_MS) backoff = DEFAULT_SSE_BACKOFF_MS;
         }
       } catch (error) {
+        if (lifetime.aborted) continue;
         if (signal.aborted) return;
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           stop("authentication", "Event stream authentication failed.");
           return;
         }
-        if (resetAttempted) {
+        if (resetAttempted && !checkpoint) {
           stop("protocol", "Event stream reset could not converge.");
           return;
         }
+      } finally {
+        release?.();
       }
       if (signal.aborted) return;
+      connected = false;
       onReconnect();
-      await reconnectDelay(backoff, signal);
+      await reconnectDelay(backoff, session);
       backoff = nextBackoff(backoff);
     }
   })();
@@ -1723,19 +1831,35 @@ async function readEventFrames(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   onFrame: (frame: EventFrame) => void | Promise<void>,
+  idleTimeoutMs?: number,
 ) {
   const reader = body.getReader();
   const cancel = () => {
     void reader.cancel().catch(() => undefined);
   };
   signal.addEventListener("abort", cancel, { once: true });
+  let idleTimer: number | undefined;
+  let stalled = false;
+  const armIdleTimer =
+    idleTimeoutMs === undefined
+      ? undefined
+      : () => {
+          clearTimeout(idleTimer);
+          idleTimer = window.setTimeout(() => {
+            stalled = true;
+            cancel();
+          }, idleTimeoutMs);
+        };
   const decoder = new TextDecoder();
   let pending = "";
   let frame: EventFrame = { id: "", event: "", data: "" };
   try {
+    armIdleTimer?.();
     while (!signal.aborted) {
       const { done, value } = await reader.read();
+      if (stalled) throw new NetworkError("Event page stalled");
       if (done || signal.aborted) return;
+      if (value.byteLength > 0) armIdleTimer?.();
       const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
       pending = lines.pop() ?? "";
       for (const raw of lines) {
@@ -1755,56 +1879,43 @@ async function readEventFrames(
       }
     }
   } finally {
+    clearTimeout(idleTimer);
     signal.removeEventListener("abort", cancel);
     cancel();
     reader.releaseLock();
   }
 }
 
-/** Content-free signals have no cursor; the server sends an initial wake when needed. */
-export function subscribeControlEvents(path: string, onData: (value: unknown) => void): () => void {
-  const controller = new AbortController();
-  const { signal } = controller;
-  let backoff = DEFAULT_SSE_BACKOFF_MS;
-  void (async () => {
-    while (!signal.aborted) {
-      try {
-        const response = await rawFetch(
-          path,
-          { headers: authHeaders(), signal },
-          { timeoutMs: null },
-        );
-        if (signal.aborted) {
-          void response.body?.cancel().catch(() => undefined);
-          return;
-        }
-        if (response.ok && isEventStream(response)) {
-          await readEventFrames(response.body, signal, ({ data }) => {
-            let value: unknown;
-            try {
-              value = JSON.parse(data);
-            } catch {
-              return;
-            }
-            backoff = DEFAULT_SSE_BACKOFF_MS;
-            onData(value);
-          });
-        } else {
-          void response.body?.cancel().catch(() => undefined);
-          if (response.status !== 408 && response.status !== 429 && response.status < 500) return;
-        }
-      } catch {
-        if (signal.aborted) return;
-      }
-      await reconnectDelay(backoff, signal);
-      backoff = nextBackoff(backoff);
-    }
-  })();
-  return () => controller.abort();
+const reminderControl = "/api/v1/reminders/events";
+const pluginControl = "/api/v1/plugins/contributions/events";
+type ControlPath = typeof reminderControl | typeof pluginControl;
+type ControlListener = (value: unknown) => void;
+const controls = new Map<ControlPath, Set<ControlListener>>();
+const lastControls = new Map<ControlPath, { value: unknown; generation: number }>();
+
+function publishControl(path: ControlPath, value: unknown, generation: number) {
+  // A late plugin subscriber needs a full refresh, not just the most recent ID.
+  lastControls.set(path, {
+    value: path === pluginControl ? { plugin_id: null } : value,
+    generation,
+  });
+  for (const listener of controls.get(path) ?? []) listener(value);
+}
+
+/** Control signals arrive on this tab's own authenticated workspace response. */
+export function subscribeControlEvents(path: ControlPath, onData: ControlListener): () => void {
+  let listeners = controls.get(path);
+  if (!listeners) controls.set(path, (listeners = new Set()));
+  listeners.add(onData);
+  const last = lastControls.get(path);
+  if (last?.generation === getCredentialGeneration()) onData(last.value);
+  return () => {
+    listeners.delete(onData);
+  };
 }
 
 export function subscribeReminderWakes(onWake: ReminderWakeHandler): () => void {
-  return subscribeControlEvents("/api/v1/reminders/events", (payload) => {
+  return subscribeControlEvents(reminderControl, (payload) => {
     if (
       payload &&
       typeof payload === "object" &&

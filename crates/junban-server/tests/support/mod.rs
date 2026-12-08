@@ -1,3 +1,6 @@
+//! Test the discovered owner over its pinned connection rather than treating
+//! a public health response as permission to send an operator credential.
+
 use std::{
     fs,
     io::{BufRead, BufReader, Write},

@@ -1,3 +1,6 @@
+//! Preview a schedule for the requested day using workspace data; a preview
+//! is not a committed replan.
+
 use axum::{
     Extension, Json,
     extract::{Query, State, rejection::QueryRejection},

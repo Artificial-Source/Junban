@@ -8,6 +8,7 @@ import { Calendar, GripVertical } from "lucide-react";
 import type { TaskDto, ProjectDto, SectionDto, TagDto } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
 import { EmptyState } from "../components/EmptyState";
+import { useMenuMoveFocus } from "../hooks/useMenuMoveFocus";
 
 interface BoardProps {
   project: ProjectDto;
@@ -39,6 +40,10 @@ export function boardColumnOptions(sections: SectionDto[]): BoardColumnOption[] 
   return [{ id: null, label: "No Section" }, ...sections.map((s) => ({ id: s.id, label: s.name }))];
 }
 
+function moveButtonId(taskId: string, sectionId: string | null) {
+  return `board-move-${taskId}-${sectionId ?? "none"}`;
+}
+
 export function Board({
   project: _project,
   tasks,
@@ -52,24 +57,22 @@ export function Board({
   selectedTaskId,
   tagMap,
 }: BoardProps) {
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const dragOverColumnRef = useRef<string | null>(null);
+  const draggingId = useRef<string | null>(null);
+  const moveFromMenu = useMenuMoveFocus(tasks, onMoveTask, moveButtonId);
   const today = calendarDayKey(new Date().toISOString())!;
   const columns = boardColumnOptions(sections);
 
   const handleDragStart = useCallback((id: string) => {
-    setDraggingId(id);
+    draggingId.current = id;
   }, []);
 
   const handleDrop = useCallback(
     (columnId: string | null) => {
-      const draggingIdCopy = draggingId;
-      setDraggingId(null);
-      dragOverColumnRef.current = null;
-      if (!draggingIdCopy) return;
-      void onMoveTask(draggingIdCopy, columnId);
+      const id = draggingId.current;
+      draggingId.current = null;
+      if (id) void onMoveTask(id, columnId);
     },
-    [draggingId, onMoveTask],
+    [onMoveTask],
   );
 
   const unsectioned = showSections ? tasks.filter((t) => !t.section_id) : tasks;
@@ -80,6 +83,9 @@ export function Board({
     <div
       className={`flex min-w-0 gap-4 overflow-x-auto overscroll-x-contain pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${hasMoreColumns ? "snap-x snap-mandatory md:snap-none" : ""}`}
       onDragOver={(e) => e.preventDefault()}
+      onDragEnd={() => {
+        draggingId.current = null;
+      }}
       role="region"
       aria-label={`${_project.name} board`}
       aria-describedby={hasMoreColumns ? hintId : undefined}
@@ -101,7 +107,7 @@ export function Board({
         selectedTaskId={selectedTaskId}
         onDragStart={handleDragStart}
         onDrop={() => handleDrop(null)}
-        onMoveTask={onMoveTask}
+        onMoveTask={moveFromMenu}
         tagMap={tagMap}
         todayKey={today}
       />
@@ -120,7 +126,7 @@ export function Board({
           selectedTaskId={selectedTaskId}
           onDragStart={handleDragStart}
           onDrop={() => handleDrop(section.id)}
-          onMoveTask={onMoveTask}
+          onMoveTask={moveFromMenu}
           tagMap={tagMap}
           todayKey={today}
         />
@@ -282,9 +288,7 @@ function BoardCard({
 
   const closeMenu = (restoreFocus = true) => {
     setMenuOpen(false);
-    if (restoreFocus) {
-      requestAnimationFrame(() => document.getElementById(`board-move-${task.id}`)?.focus());
-    }
+    if (restoreFocus) triggerRef.current?.focus();
   };
 
   const commitMove = async (sectionId: string | null) => {
@@ -297,7 +301,7 @@ function BoardCard({
         setMoveError("Could not move task.");
         return;
       }
-      closeMenu();
+      setMenuOpen(false);
     } catch {
       setMoveError("Could not move task.");
     } finally {
@@ -323,7 +327,7 @@ function BoardCard({
         <div className="relative flex-shrink-0">
           {columns.length > 1 && (
             <button
-              id={`board-move-${task.id}`}
+              id={moveButtonId(task.id, currentSectionId)}
               ref={triggerRef}
               type="button"
               aria-label={`Move task ${task.title}`}

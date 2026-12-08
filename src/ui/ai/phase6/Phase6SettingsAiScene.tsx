@@ -1,5 +1,5 @@
 /**
- * Phase 6 AI Settings visual fixture — legacy presentation shape.
+ * AI Settings visual fixture — legacy presentation shape.
  * Uses the same labels/hierarchy as the immutable capture; no network.
  */
 

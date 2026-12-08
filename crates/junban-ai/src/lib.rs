@@ -1,12 +1,5 @@
-//! Optional provider-contract foundation for Junban AI.
-//!
-//! Wave 0 established provider-neutral identifiers, bounded SSE decoding,
-//! retry classification, generation cancellation, and a lazy HTTP client
-//! factory. Wave 2 adds the typed provider registry, four wire adapters,
-//! model discovery, fixture-driven runtime tests, and provider-neutral
-//! speech data contracts (no HTTP speech adapters or routes yet). Wave 3e
-//! adds incremental normalized event delivery via async sinks so a server
-//! POST-SSE orchestrator can forward deltas before the provider response ends.
+//! Optional chat and speech providers. Adapters translate vendor responses into
+//! bounded, provider-neutral events so server routes need not expose wire formats.
 //!
 //! This crate performs no global runtime initialization. Constructing the
 //! default [`ProviderHttpFactory`] or [`ProviderRuntime`] must not create a

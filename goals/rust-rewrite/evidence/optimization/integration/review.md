@@ -1,0 +1,14 @@
+# Workload review
+
+AdvisorPerf signed off on the **fixtures** at `b819e3d3c5` after inspecting all three stopped profiles. This is not sign-off on an optimization, on the final comparison, or on a frozen gate.
+
+| Finding                                                                  | Disposition                                                                                                                                                                                          |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Two fixed cards did not exercise a large project.                        | Split 20, 250 and 800 pending cards evenly across two occupied sections; validate each section through paginated HTTP. Keep the product's first-page policy.                                         |
+| A bulk update could succeed without changing anything.                   | Schedule 25 distinct tasks to a different date, require the exact affected set and an advancing revision, then read back every task.                                                                 |
+| Today can change at midnight despite identical database bytes.           | Set both browser and owner to UTC; reject comparisons with different owner civil dates or different pre-mutation result identities.                                                                  |
+| Seeded completion timestamps do not represent years of daily use.        | Limit the claim to accumulated record volume. Do not describe this as real-user telemetry or a longitudinal Stats test.                                                                              |
+| Moving into an occupied section can put the card beyond the loaded page. | Time drag through the finished committed response, then verify the specific task and destination by authenticated read outside the timer. No synthetic drag events or forced rerender.               |
+| Matching exports does not prove all backup contents survive restore.     | Check the exported representation plus separate witnesses for recurrence, reminder, comments, completion, and the disabled plugin reverification fence. Do not claim byte-identical restored SQLite. |
+
+[Paired differences](https://www.itl.nist.gov/div898/handbook/prc/section3/prc311.htm) preserve the launch pairing; repeated calls within one owner do not increase the independent sample count. [Playwright actionability checks](https://playwright.dev/docs/actionability) are included in driver-observed wall time. The frozen scale seeder remains useful for the historical database gates but cannot replace exercising import receipts, grants, actual UI controls and a running plugin.

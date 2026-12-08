@@ -1,17 +1,19 @@
 //! Task list queries with typed filters and keyset pagination.
 
+use std::fmt::Write;
+
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use junban_app::{AnalysisTaskScope, RepositoryError, TaskListAsOf, TaskListPage};
 use junban_domain::{
     MAX_ANALYSIS_TASK_READ, MAX_QUERY_PAGE_LIMIT, MAX_TASK_TITLE_CHARS, Priority, ProjectId, TagId,
-    Task, TaskCursor, TaskId, TaskQuery, TaskSort, TaskViewPreset, ValidationError,
+    Task, TaskCursor, TaskQuery, TaskSort, TaskViewPreset, ValidationError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::helpers::validation;
 use crate::ops_types::status_name;
 use crate::rows::{
-    invalid_sql, load_task, parse_sql, resolve_tag_names, storage_error, task_from_row,
+    TASK_COLUMNS, invalid_sql, parse_sql, resolve_tag_names, storage_error, task_from_row,
 };
 use crate::tx::global_revision;
 
@@ -84,16 +86,7 @@ fn analysis_task_sql(scope: &AnalysisTaskScope) -> String {
         AnalysisTaskScope::EndOfDay { .. } => "",
         _ => "ORDER BY sort_order ASC, id ASC LIMIT ?1",
     };
-    format!(
-        "SELECT id, title, description, due_date, due_time, due_timezone, deadline,
-                status, priority, dread, estimated_minutes, actual_minutes,
-                project_id, section_id, parent_id, sort_order, recurrence_rule, someday,
-                completed_at, cancelled_at, created_at, updated_at, revision,
-                remind_at, recurrence_anchor_day, recurrence_source_id, completion_operation_id
-         FROM tasks
-         WHERE {predicate}
-         {tail}"
-    )
+    format!("SELECT {TASK_COLUMNS} FROM tasks t WHERE {predicate} {tail}")
 }
 
 pub(crate) fn list_analysis_tasks(
@@ -157,10 +150,21 @@ pub(crate) fn list_analysis_tasks(
         tasks.push(task_from_row(row).map_err(storage_error)?);
     }
 
+    load_page_tags(&tx, &mut tasks)?;
+
+    Ok(TaskListPage {
+        tasks,
+        revision,
+        as_of_date: as_of.as_of_date,
+        next_cursor: None,
+    })
+}
+
+fn load_page_tags(tx: &Connection, tasks: &mut [Task]) -> Result<(), RepositoryError> {
     if !tasks.is_empty() {
         // Join against the exact selected task IDs, not the workspace's tag history.
         // The JSON array gives SQLite the snapshot's order without one bind per task.
-        let ids = serde_json::to_string(&SelectedTaskIds(&tasks)).map_err(storage_error)?;
+        let ids = serde_json::to_string(&SelectedTaskIds(tasks)).map_err(storage_error)?;
         let mut statement = tx
             .prepare_cached(
                 "SELECT selected.key, tt.tag_id
@@ -179,13 +183,7 @@ pub(crate) fn list_analysis_tasks(
             tasks[index].tag_ids.push(tag);
         }
     }
-
-    Ok(TaskListPage {
-        tasks,
-        revision,
-        as_of_date: as_of.as_of_date,
-        next_cursor: None,
-    })
+    Ok(())
 }
 
 struct SelectedTaskIds<'a>(&'a [Task]);
@@ -288,8 +286,28 @@ pub(crate) fn list_tasks(
     let tx = connection.unchecked_transaction().map_err(storage_error)?;
     resolve_query_names(&tx, &mut query)?;
 
-    let mut sql = String::from("SELECT t.id FROM tasks t WHERE 1=1");
+    let (sort_key, direction) = match query.sort {
+        TaskSort::SortOrderAsc => ("t.sort_order", "ASC"),
+        TaskSort::CreatedAsc => ("t.created_at", "ASC"),
+        TaskSort::CreatedDesc => ("t.created_at", "DESC"),
+        TaskSort::UpdatedDesc => ("t.updated_at", "DESC"),
+        TaskSort::DueAsc => ("ifnull(t.due_date, '9999-99-99')", "ASC"),
+        TaskSort::DueDesc => ("ifnull(t.due_date, '')", "DESC"),
+        TaskSort::PriorityAsc => ("ifnull(t.priority, 99)", "ASC"),
+        TaskSort::TitleAsc => ("t.title", "ASC"),
+    };
+    // Sort only keys; a global view must not copy descriptions into the top-N sorter.
+    let mut sql = format!(
+        "SELECT {TASK_COLUMNS} FROM (SELECT t.rowid AS rid, {sort_key} AS rank, t.id FROM tasks t"
+    );
     let mut binds: Vec<rusqlite::types::Value> = Vec::new();
+    let mut tags = query.filter.tag_ids.iter();
+    if let Some(first) = tags.next() {
+        // Let the planner start with the tag index rather than probing once per workspace task.
+        sql.push_str(" JOIN task_tags matched ON matched.task_id = t.id AND matched.tag_id = ?");
+        binds.push(first.to_string().into());
+    }
+    sql.push_str(" WHERE 1=1");
 
     macro_rules! bind_text {
         ($v:expr) => {{
@@ -394,7 +412,7 @@ pub(crate) fn list_tasks(
         sql.push_str(" AND t.status = 'pending' AND t.due_date IS NOT NULL AND t.due_date < ");
         bind_text!(as_of.as_of_date.to_string());
     }
-    for tag_id in &query.filter.tag_ids {
+    for tag_id in tags {
         sql.push_str(
             " AND EXISTS (SELECT 1 FROM task_tags tt WHERE tt.task_id = t.id AND tt.tag_id = ",
         );
@@ -495,38 +513,28 @@ pub(crate) fn list_tasks(
         }
     }
 
-    sql.push_str(match query.sort {
-        TaskSort::SortOrderAsc => " ORDER BY t.sort_order ASC, t.id ASC",
-        TaskSort::CreatedAsc => " ORDER BY t.created_at ASC, t.id ASC",
-        TaskSort::CreatedDesc => " ORDER BY t.created_at DESC, t.id ASC",
-        TaskSort::UpdatedDesc => " ORDER BY t.updated_at DESC, t.id ASC",
-        TaskSort::DueAsc => " ORDER BY ifnull(t.due_date, '9999-99-99') ASC, t.id ASC",
-        TaskSort::DueDesc => " ORDER BY ifnull(t.due_date, '') DESC, t.id ASC",
-        TaskSort::PriorityAsc => " ORDER BY ifnull(t.priority, 99) ASC, t.id ASC",
-        TaskSort::TitleAsc => " ORDER BY t.title ASC, t.id ASC",
-    });
-    sql.push_str(" LIMIT ");
-    bind_i64!(i64::from(limit) + 1);
+    write!(
+        sql,
+        " ORDER BY rank {direction}, t.id LIMIT ?) page
+          CROSS JOIN tasks t ON t.rowid = page.rid ORDER BY page.rank {direction}, page.id"
+    )
+    .expect("writing to a String cannot fail");
+    binds.push((i64::from(limit) + 1).into());
 
-    let mut statement = tx.prepare(&sql).map_err(storage_error)?;
-    let rows = statement
-        .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
-            let id: String = row.get(0)?;
-            parse_sql(id, TaskId::parse)
-        })
+    let mut statement = tx.prepare_cached(&sql).map_err(storage_error)?;
+    let mut rows = statement
+        .query(rusqlite::params_from_iter(&binds))
         .map_err(storage_error)?;
-    let mut ids = Vec::new();
-    for row in rows {
-        ids.push(row.map_err(storage_error)?);
+    let mut tasks = Vec::new();
+    let mut has_more = false;
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        if tasks.len() == limit as usize {
+            has_more = true;
+            break;
+        }
+        tasks.push(task_from_row(row).map_err(storage_error)?);
     }
-    let has_more = ids.len() as u32 > limit;
-    if has_more {
-        ids.truncate(limit as usize);
-    }
-    let mut tasks = Vec::with_capacity(ids.len());
-    for id in ids {
-        tasks.push(load_task(&tx, id)?);
-    }
+    load_page_tags(&tx, &mut tasks)?;
     let next_cursor = if has_more {
         tasks.last().map(|task| {
             let sort_value = match query.sort {

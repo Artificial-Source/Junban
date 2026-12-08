@@ -1,3 +1,6 @@
+//! Shared byte framing, digest and canonical encoding helpers for signed data.
+//! Alternate encodings must not silently acquire the same meaning.
+
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, SdkError};

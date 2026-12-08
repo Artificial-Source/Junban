@@ -33,10 +33,36 @@ describe("local engine status/remove", () => {
     expect(status.totalBytes).toBeGreaterThan(0);
     expect(status.license.length).toBeGreaterThan(0);
     expect(status.revision.length).toBeGreaterThan(0);
-
-    const all = await getAllLocalEngineStatuses();
-    expect(all.map((s) => s.engine).sort()).toEqual(["kokoro", "whisper"]);
   });
+  it("reclaims retired voice data once without touching current models or unrelated files", async () => {
+    const root = await navigator.storage.getDirectory();
+    const models = await root.getDirectoryHandle("junban-local-voice", { create: true });
+    const piper = await root.getDirectoryHandle("piper", { create: true });
+    const retiredId = "piper-en_US-ljspeech-medium";
+    await models.getDirectoryHandle(retiredId, { create: true });
+    const kokoro = await models.getDirectoryHandle("kokoro-82m-v1-q8", { create: true });
+    await kokoro.getFileHandle("voices__af_heart.bin", { create: true });
+    const seeds = ["en_US-ljspeech-medium.onnx", "en_US-ljspeech-medium.onnx.json", "MODEL_CARD"];
+    for (const name of [...seeds, "other-voice.onnx"]) {
+      await piper.getFileHandle(name, { create: true });
+    }
+    const caches = new Set(["kokoro-voices", "other-cache"]);
+    const removeCache = vi.fn(async (key: string) => caches.delete(key));
+    vi.stubGlobal("caches", { delete: removeCache });
+
+    const statuses = await getAllLocalEngineStatuses();
+    expect(statuses.map((s) => s.engine).sort()).toEqual(["kokoro", "whisper"]);
+    await expect(models.getDirectoryHandle(retiredId)).rejects.toThrow();
+    for (const name of seeds) await expect(piper.getFileHandle(name)).rejects.toThrow();
+    expect(caches).toEqual(new Set(["other-cache"]));
+    await getAllLocalEngineStatuses();
+    expect(removeCache).toHaveBeenCalledExactlyOnceWith("kokoro-voices");
+    const current = await models.getDirectoryHandle("kokoro-82m-v1-q8");
+    expect((await current.getFileHandle("voices__af_heart.bin")).kind).toBe("file");
+    const remaining = await root.getDirectoryHandle("piper");
+    expect((await remaining.getFileHandle("other-voice.onnx")).kind).toBe("file");
+  });
+
   it("reclaims only the chosen model's files", async () => {
     const bytes = new TextEncoder().encode("stored model configuration");
     for (const id of ["whisper-tiny.en-q4", "kokoro-82m-v1-q8"]) {

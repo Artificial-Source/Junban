@@ -1,5 +1,5 @@
 /**
- * Phase 6 Wave 4b AI transport surface.
+ * AI transport surface.
  *
  * Transport/state only — no React context, routing, or view mounting.
  */

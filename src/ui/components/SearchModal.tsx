@@ -103,14 +103,9 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
           e.preventDefault();
           if (results[selectedIndex]) handleSelect(results[selectedIndex]);
           break;
-        case "Escape":
-          e.preventDefault();
-          if (page) break;
-          onClose();
-          break;
       }
     },
-    [results, selectedIndex, handleSelect, onClose, page],
+    [results, selectedIndex, handleSelect],
   );
 
   if (!isOpen) return null;
@@ -138,7 +133,12 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
             : "w-full max-w-md mx-3 md:mx-0 bg-surface rounded-xl shadow-2xl overflow-hidden border border-border animate-drop-fade-in"
         }
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
+        onKeyDown={(event) => {
+          if (!page && event.key === "Escape") {
+            event.preventDefault();
+            onClose();
+          }
+        }}
       >
         <div className="flex items-center gap-3 px-4 border-b border-border">
           <Search size={16} className="text-on-surface-muted flex-shrink-0" />
@@ -146,6 +146,8 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
             ref={inputRef}
             data-autofocus
             type="text"
+            value={query}
+            onKeyDown={handleKeyDown}
             onChange={(e) => changeQuery(e.target.value)}
             placeholder="Search tasks…"
             className="w-full py-3 bg-transparent text-sm text-on-surface placeholder-on-surface-muted focus:outline-none rounded-sm"
@@ -164,6 +166,7 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
               aria-label="Clear search"
               onClick={() => {
                 changeQuery("");
+                inputRef.current?.focus();
               }}
               className="text-on-surface-muted hover:text-on-surface"
             >
@@ -192,6 +195,7 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
                 onClick={() => {
                   setResult(null);
                   setAttempt((previous) => previous + 1);
+                  inputRef.current?.focus();
                 }}
               >
                 Retry

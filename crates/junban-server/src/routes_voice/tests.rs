@@ -1,3 +1,6 @@
+//! Check the cloud speech HTTP boundary: admit before consuming a request,
+//! bound payloads, and release admission on abort or failure.
+
 use super::*;
 use crate::RequestId;
 use axum::{

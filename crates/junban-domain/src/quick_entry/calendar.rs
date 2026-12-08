@@ -1,3 +1,6 @@
+//! Recognize temporal phrases against the supplied civil reference; preserve
+//! ordinary title words that resemble dates.
+
 use jiff::{SignedDuration, civil::time};
 
 use super::{

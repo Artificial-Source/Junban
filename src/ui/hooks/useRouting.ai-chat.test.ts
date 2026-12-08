@@ -1,5 +1,5 @@
 /**
- * Wave 4a: direct-load and back/forward ownership for the canonical /ai-chat route.
+ * Direct-load and back/forward ownership for the canonical /ai-chat route.
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

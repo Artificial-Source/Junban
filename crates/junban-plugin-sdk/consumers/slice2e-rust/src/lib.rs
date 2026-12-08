@@ -1,4 +1,4 @@
-//! Non-shipped Phase 7 Slice 2E production-composition fixture.
+//! Non-shipped production-composition fixture.
 
 wit_bindgen::generate!({
     path: "wit",

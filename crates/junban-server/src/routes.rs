@@ -1,5 +1,6 @@
 //! Authenticated `/api/v1` route handlers.
 
+mod browser_events;
 pub(crate) mod recovery;
 pub(crate) mod recurrence_preview;
 mod staged_download;
@@ -158,13 +159,65 @@ fn open_static_file(root: &Dir, path: &str) -> io::Result<(fs::File, fs::Metadat
     Ok((file, metadata))
 }
 
+// Vite's generated filenames end in "-" followed by eight base64url bytes.
+// Do not give stable public filenames or a missing chunk's SPA fallback this lifetime.
+fn fingerprinted_asset(path: &str) -> bool {
+    path.strip_prefix("assets/")
+        .filter(|name| !name.contains('/'))
+        .and_then(|name| name.rsplit_once('.'))
+        .and_then(|(stem, _)| stem.as_bytes().last_chunk::<9>())
+        .is_some_and(|suffix| {
+            suffix[0] == b'-'
+                && suffix[1..]
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+}
+
+// No runtime encoder: these are the only two representations the build supplies.
+fn static_encodings(headers: &HeaderMap) -> (bool, bool) {
+    let (mut gzip, mut wildcard, mut identity) = (None, None, None);
+    for value in headers.get_all(header::ACCEPT_ENCODING) {
+        let Ok(value) = value.to_str() else { continue };
+        for item in value.split(',') {
+            let (name, params) = item.trim().split_once(';').unwrap_or((item, ""));
+            let quality = if params.is_empty() {
+                1.0
+            } else {
+                params
+                    .trim()
+                    .split_once('=')
+                    .filter(|(key, _)| key.trim().eq_ignore_ascii_case("q"))
+                    .and_then(|(_, q)| q.trim().parse::<f32>().ok())
+                    .filter(|q| (0.0..=1.0).contains(q))
+                    .unwrap_or(0.0)
+            };
+            let name = name.trim();
+            if name.eq_ignore_ascii_case("gzip") {
+                gzip = Some(quality);
+            } else if name == "*" {
+                wildcard = Some(quality);
+            } else if name.eq_ignore_ascii_case("identity") {
+                identity = Some(quality);
+            }
+        }
+    }
+    let quality = gzip.or(wildcard).unwrap_or(0.0);
+    let identity_allowed = identity.map_or(wildcard != Some(0.0), |q| q > 0.0);
+    (
+        quality > 0.0 && identity.is_none_or(|q| quality >= q),
+        identity_allowed,
+    )
+}
+
 async fn serve_static_asset(
     root: Arc<Dir>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
 ) -> io::Result<Response> {
-    let (file, metadata, content_type) = tokio::task::spawn_blocking(move || {
+    let (wants_gzip, identity_allowed) = static_encodings(&headers);
+    let (file, metadata, content_type, immutable, gzip) = tokio::task::spawn_blocking(move || {
         let path = percent_decode_str(uri.path().trim_start_matches('/'))
             .decode_utf8()
             .map_err(|_| io::ErrorKind::InvalidInput)?;
@@ -180,17 +233,35 @@ async fn serve_static_asset(
                     let content_type = mime_guess::from_path(path)
                         .first_raw()
                         .unwrap_or("application/octet-stream");
-                    return Ok((file, metadata, content_type));
+                    let immutable = fingerprinted_asset(path);
+                    if immutable && wants_gzip && (path.ends_with(".js") || path.ends_with(".css"))
+                    {
+                        match open_static_file(&root, &format!("{path}.gz")) {
+                            Ok((file, metadata)) => {
+                                return Ok((file, metadata, content_type, true, true));
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    return Ok((file, metadata, content_type, immutable, false));
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
         }
         let (file, metadata) = open_static_file(&root, SPA_INDEX)?;
-        Ok((file, metadata, "text/html"))
+        Ok((file, metadata, "text/html", false, false))
     })
     .await
     .map_err(io::Error::other)??;
+    if !gzip && !identity_allowed {
+        return Ok((
+            StatusCode::NOT_ACCEPTABLE,
+            [(header::VARY, "Accept-Encoding")],
+        )
+            .into_response());
+    }
 
     let modified = metadata.modified().ok().and_then(|mtime| {
         // HTTP-date can only represent years 1970 through 9999.
@@ -201,6 +272,16 @@ async fn serve_static_asset(
     let mut response = axum::http::Response::builder()
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_TYPE, content_type);
+    if immutable {
+        response = response
+            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+            .header(header::VARY, "Accept-Encoding");
+    } else {
+        response = response.header(header::CACHE_CONTROL, "no-cache");
+    }
+    if gzip {
+        response = response.header(header::CONTENT_ENCODING, "gzip");
+    }
     if let Some(modified) = modified {
         response = response.header(header::LAST_MODIFIED, modified.to_string());
         if date_header(header::IF_UNMODIFIED_SINCE).is_some_and(|since| modified > since) {
@@ -380,13 +461,13 @@ pub async fn get_profile(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Json<ProfileResponse>, ApiError> {
-    let catalog = state
+    let sync = state
         .service
-        .list_catalog()
+        .get_sync_state()
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(ProfileResponse {
-        revision: catalog.revision,
+        revision: sync.revision,
     }))
 }
 
@@ -1767,6 +1848,8 @@ pub struct EventQuery {
     since: Option<String>,
     /// Client-held event epoch. Mismatch returns `409 event_reset_required`.
     event_epoch: Option<String>,
+    /// Browser transport: one origin-wide live reader, or one finite catch-up page.
+    browser: Option<browser_events::Delivery>,
 }
 
 #[utoipa::path(
@@ -1776,6 +1859,7 @@ pub struct EventQuery {
     params(
         ("since" = Option<u64>, Query),
         ("event_epoch" = String, Query),
+        ("browser" = Option<String>, Query, description = "live multiplexes workspace and control events; snapshot returns one finite page and current control cursors"),
         ("Last-Event-ID" = Option<u64>, Header)
     ),
     responses(
@@ -1791,6 +1875,7 @@ pub async fn events(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
     Extension(authority): Extension<crate::sse::StreamAuthority>,
+    Extension(principal): Extension<Principal>,
     Query(query): Query<EventQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
@@ -1829,25 +1914,48 @@ pub async fn events(
 
     // Subscribe first so commits racing with durable catch-up remain queued.
     let receiver = state.events.subscribe();
-    let catch_up = authority
-        .until_cancelled(state.service.list_events(since))
-        .await
-        .ok_or_else(|| stream_ended(&request_id))?
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    let catch_up = if matches!(query.browser, Some(browser_events::Delivery::Snapshot))
+        && since == sync.revision
+    {
+        // The snapshot ends at this sample; a racing commit belongs to the next read.
+        junban_app::EventCatchUp::Page {
+            events: Vec::new(),
+            has_more: false,
+            latest_revision: since,
+        }
+    } else {
+        authority
+            .until_cancelled(state.service.list_events(since))
+            .await
+            .ok_or_else(|| stream_ended(&request_id))?
+            .map_err(|error| ApiError::from_app(error, &request_id))?
+    };
     if matches!(catch_up, junban_app::EventCatchUp::ResyncRequired { .. }) {
         return Err(event_reset_required(&request_id));
     }
 
-    let mut response = open_sse_stream(
-        state.service.clone(),
-        receiver,
-        catch_up,
-        since,
-        authority,
-        permit,
-        std::sync::Arc::clone(&state.active_forwarders),
-    )
-    .into_response();
+    let mut response = if let Some(delivery) = query.browser {
+        browser_events::open(
+            &state,
+            delivery,
+            &principal,
+            receiver,
+            catch_up,
+            since,
+            (authority, permit),
+        )
+    } else {
+        open_sse_stream(
+            state.service.clone(),
+            receiver,
+            catch_up,
+            since,
+            authority,
+            permit,
+            std::sync::Arc::clone(&state.active_forwarders),
+        )
+        .into_response()
+    };
     if let Ok(epoch) = HeaderValue::from_str(&sync.event_epoch) {
         response.headers_mut().insert("x-junban-event-epoch", epoch);
     }
@@ -1919,7 +2027,7 @@ pub async fn plugin_contribution_events(
         authority,
         permit,
         state.active_forwarders,
-        move |sender| forward_contribution_changes(changes, sender),
+        move |sender| forward_contribution_changes(changes, sender, None),
     ))
 }
 
@@ -1927,6 +2035,7 @@ pub async fn plugin_contribution_events(
 pub(crate) async fn forward_contribution_changes(
     mut changes: tokio::sync::broadcast::Receiver<junban_plugin_sdk::PluginId>,
     sender: tokio::sync::mpsc::Sender<Result<axum::response::sse::Event, std::convert::Infallible>>,
+    name: Option<&'static str>,
 ) {
     use axum::response::sse::Event;
     use tokio::sync::broadcast::error::RecvError;
@@ -1934,6 +2043,11 @@ pub(crate) async fn forward_contribution_changes(
     loop {
         let Ok(event) = Event::default().json_data(PluginContributionEventDto { plugin_id }) else {
             return;
+        };
+        let event = if let Some(name) = name {
+            event.event(name)
+        } else {
+            event
         };
         if sender.send(Ok(event)).await.is_err() {
             return;
@@ -3671,28 +3785,54 @@ pub async fn create_backup(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Response, ApiError> {
+    use crate::diagnostics::DiagnosticSeverity::{Info, Warning};
+
+    state.log_diagnostic(
+        Info,
+        "backup_requested",
+        Some(&request_id.0),
+        "Backup request started.",
+    );
+    let result = prepare_backup_response(&state, &request_id).await;
+    let status = match &result {
+        Ok(response) => response.status(),
+        Err(error) => error.status,
+    };
+    state.log_diagnostic(
+        if status.is_success() { Info } else { Warning },
+        "backup_response",
+        Some(&request_id.0),
+        &format!("Backup response headers ready: HTTP {}.", status.as_u16()),
+    );
+    result
+}
+
+async fn prepare_backup_response(
+    state: &ServerState,
+    request_id: &RequestId,
+) -> Result<Response, ApiError> {
     if state.maintenance().maintenance_active() || !state.maintenance().is_normal() {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "maintenance_mode",
             "server is temporarily unavailable for maintenance",
             true,
-            &request_id,
+            request_id,
         ));
     }
-    let permit = staged_artifact_permit(&state, &request_id)?;
+    let permit = staged_artifact_permit(state, request_id)?;
     let staged = state
         .service
         .create_backup()
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
+        .map_err(|error| ApiError::from_app(error, request_id))?;
     let download = StagedDownload::open(staged, permit).await.map_err(|_| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "storage_error",
             "could not open staged backup",
             true,
-            &request_id,
+            request_id,
         )
     })?;
     let stamp = Timestamp::now().to_string().replace(':', "-");

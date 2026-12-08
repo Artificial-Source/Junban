@@ -1,3 +1,6 @@
+//! Derive runtime manifests from author input and actual artifact bytes; never
+//! accept the component digest or signer identity on the author’s word.
+
 use serde::{Deserialize, Serialize};
 
 use crate::{

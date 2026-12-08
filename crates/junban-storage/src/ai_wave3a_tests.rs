@@ -1,4 +1,4 @@
-//! Focused Phase 6 Wave 3a service/repository AI wiring tests.
+//! Focused service/repository AI wiring tests.
 
 use std::{
     collections::BTreeSet,

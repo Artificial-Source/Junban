@@ -1,3 +1,6 @@
+//! Send a Windows console control event to the real server and verify that
+//! shutdown releases the listener and profile for the next process.
+
 #![cfg(windows)]
 
 mod support;

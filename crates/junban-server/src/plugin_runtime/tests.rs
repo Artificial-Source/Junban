@@ -1929,7 +1929,9 @@ impl HostFixture {
             return Vec::new();
         };
         bytes
-            .split(|byte| *byte == b'\n')
+            // The fixture may still be appending the last JSONL record.
+            .split_inclusive(|byte| *byte == b'\n')
+            .filter_map(|record| record.strip_suffix(b"\n"))
             .filter(|line| !line.is_empty())
             .map(|line| serde_json::from_slice::<Value>(line).expect("capture line"))
             .collect()
@@ -2580,7 +2582,10 @@ async fn parent_admission_enforces_four_per_plugin_cycles_and_depth_eight() {
         PluginHostLaunchPolicy::default(),
         callback_adapter,
         Arc::new(AtomicBool::new(false)),
-        broadcast::Sender::new(1),
+        Arc::new(ContributionChanges {
+            sender: broadcast::Sender::new(1),
+            sequence: AtomicU64::new(0),
+        }),
         receiver,
     );
     actor.lifecycle = PluginRuntimeLifecycle::Running;

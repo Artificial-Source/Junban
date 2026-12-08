@@ -1,3 +1,6 @@
+//! Verify signed JRI1 indexes and their package references. An index entry
+//! is discovery metadata, not permission to activate a guest.
+
 use std::fmt;
 use std::marker::PhantomData;
 

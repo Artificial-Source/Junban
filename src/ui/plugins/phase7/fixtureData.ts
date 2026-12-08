@@ -1,5 +1,5 @@
 /**
- * Offline Phase 7 visual fixture data — synthetic demo copy only.
+ * Offline visual fixture data — synthetic demo copy only.
  */
 
 import type { BrowserPlugin } from "../components/PluginBrowser";

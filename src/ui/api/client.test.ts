@@ -458,6 +458,7 @@ describe("mutation transport retries", () => {
   });
 
   it("leaves the authenticated event stream unbounded by the ordinary request timeout", async () => {
+    grantLiveReader();
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
@@ -655,8 +656,17 @@ describe("endpoint request shapes", () => {
   });
 });
 
+function grantLiveReader() {
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (_name: string, _options: unknown, run: (lock: object) => Promise<void>) => run({}),
+    },
+  });
+}
+
 describe("event stream lifecycle", () => {
   beforeEach(() => {
+    grantLiveReader();
     sessionStorage.clear();
     storeToken("test-token");
   });
@@ -986,6 +996,185 @@ describe("event stream lifecycle", () => {
     expect(onCommit).toHaveBeenCalledWith(unknownEvent, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     expect(onTerminal).not.toHaveBeenCalled();
     cleanup();
+  });
+
+  describe("finite follower reads", () => {
+    let stop: (() => void) | undefined;
+    const headers = { "content-type": "text/event-stream", "x-junban-page": "end" };
+    const frame = `data: ${JSON.stringify(mutationEvent().event)}\n\n`;
+
+    beforeEach(() => {
+      vi.stubGlobal("navigator", {});
+      vi.useFakeTimers();
+      // Native AbortSignal.timeout uses the host clock, not Vitest's clock.
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+        return controller.signal;
+      });
+    });
+    afterEach(() => {
+      stop?.();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    it("applies a 2 MiB page received over 20 seconds of steady progress", async () => {
+      let writer!: ReadableStreamDefaultController<Uint8Array>;
+      const body = new ReadableStream<Uint8Array>({ start: (c) => (writer = c) });
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockResolvedValueOnce(syncStateResponse())
+          .mockResolvedValueOnce(new Response(body, { headers })),
+      );
+      const applied = vi.fn();
+      const reconnect = vi.fn();
+      stop = subscribeToEvents(applied, reconnect, vi.fn());
+      const event = mutationEvent().event;
+      event.snapshot.task.description = "x".repeat(2 * 1024 * 1024 - frame.length);
+      const page = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+      for (let offset = 0; offset < page.length; offset += page.length / 4) {
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(reconnect).not.toHaveBeenCalled();
+        writer.enqueue(page.subarray(offset, offset + page.length / 4));
+      }
+      writer.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(applied).toHaveBeenCalledWith(expect.objectContaining({ id: "1" }));
+    });
+
+    it("discards a stalled page and retries from the last applied revision", async () => {
+      const cancel = vi.fn();
+      let writer!: ReadableStreamDefaultController<Uint8Array>;
+      const body = new ReadableStream<Uint8Array>({ start: (c) => (writer = c), cancel });
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(new Response(body, { headers }))
+        .mockResolvedValueOnce(new Response(frame, { headers }));
+      vi.stubGlobal("fetch", fetch);
+      const applied = vi.fn();
+      stop = subscribeToEvents(applied, vi.fn(), vi.fn());
+      await vi.advanceTimersByTimeAsync(5000);
+      writer.enqueue(new TextEncoder().encode(frame));
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS - 1);
+      expect(cancel).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(applied).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(String(fetch.mock.calls[2]?.[0])).toContain("since=0");
+      expect(applied).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "1" }));
+    });
+
+    it("keeps following the resampled epoch after the next header wait times out", async () => {
+      const epoch = "22222222-2222-4222-8222-222222222222";
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(syncStateResponse(8))
+        .mockResolvedValueOnce(new Response(null, { status: 409 }))
+        .mockResolvedValueOnce(syncStateResponse(0, epoch))
+        .mockImplementationOnce(
+          (_url, { signal }: RequestInit) =>
+            new Promise<Response>((_, reject) => {
+              signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+            }),
+        )
+        .mockResolvedValueOnce(new Response(frame, { headers }));
+      vi.stubGlobal("fetch", fetch);
+      const applied = vi.fn();
+      const terminal = vi.fn();
+      stop = subscribeToEvents(applied, vi.fn(), terminal, 8, vi.fn());
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS + 1000);
+      expect(terminal).not.toHaveBeenCalled();
+      expect(String(fetch.mock.calls[4]?.[0])).toContain(`event_epoch=${epoch}&since=0`);
+      expect(applied).toHaveBeenCalledWith(expect.objectContaining({ id: "1" }));
+    });
+  });
+
+  it("finishes a follower response before an event handler needs its connection for a read", async () => {
+    vi.stubGlobal("navigator", {}); // No Web Locks: every tab must use finite pages.
+    let releaseSlot!: () => void;
+    const available = new Promise<void>((resolve) => {
+      releaseSlot = resolve;
+    });
+    let sent = false;
+    const event = mutationEvent().event;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent) {
+            controller.close();
+            releaseSlot();
+          } else {
+            sent = true;
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+          }
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/v1/sync-state") return syncStateResponse();
+        if (url.includes("browser=snapshot"))
+          return new Response(body, {
+            headers: {
+              "Content-Type": "text/event-stream",
+              "x-junban-page": "end",
+              "x-junban-instance": "owner",
+            },
+          });
+        throw new Error("An unbounded subscription is not available");
+      }),
+    );
+    const applied = vi.fn();
+    const stop = subscribeToEvents(
+      async ({ data }) => {
+        await available;
+        applied(data.operation_id);
+      },
+      vi.fn(),
+      vi.fn(),
+    );
+    try {
+      await vi.waitFor(() => expect(applied).toHaveBeenCalledWith(event.operation_id));
+    } finally {
+      stop();
+      releaseSlot();
+    }
+  });
+
+  it("drops the old response on credential replacement and resyncs using the new bearer", async () => {
+    const cancelled = vi.fn();
+    const onResync = vi.fn();
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url === "/api/v1/sync-state") return syncStateResponse();
+        calls.push(new Headers(init.headers).get("Authorization")!);
+        return new Response(new ReadableStream({ cancel: cancelled }), {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }),
+    );
+    const stop = subscribeToEvents(vi.fn(), vi.fn(), vi.fn(), 0, onResync);
+    try {
+      await vi.waitFor(() => expect(calls).toEqual(["Bearer test-token"]));
+      storeToken("replacement");
+      await vi.waitFor(() => expect(calls).toEqual(["Bearer test-token", "Bearer replacement"]));
+      expect(cancelled).toHaveBeenCalledTimes(1);
+      expect(onResync).toHaveBeenCalledWith(
+        { tasks: true, catalog: true, settings: true },
+        "stream_restarted",
+      );
+    } finally {
+      stop();
+    }
   });
 });
 

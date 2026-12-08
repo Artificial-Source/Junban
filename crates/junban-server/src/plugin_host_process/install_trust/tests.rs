@@ -1,3 +1,6 @@
+//! Check installation trust against real filesystem permissions. A protected
+//! binary name alone is not enough if a parent directory is replaceable.
+
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 
 use super::*;

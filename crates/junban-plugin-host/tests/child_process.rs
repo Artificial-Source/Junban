@@ -1,3 +1,6 @@
+//! Check the child protocol at its pipes, including termination on invalid
+//! session or message order and separation of diagnostics from stdout.
+
 use std::{
     io::Write,
     process::{Command, Output, Stdio},

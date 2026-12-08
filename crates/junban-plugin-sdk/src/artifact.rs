@@ -1,3 +1,6 @@
+//! Build-time package and registry operations. Signing consumes external key material;
+//! public verification needs only the artifact and its public authorities.
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},

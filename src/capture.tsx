@@ -1,3 +1,5 @@
+// Quick Capture is its own document: opening it need not mount the main workspace.
+
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { CaptureWindow } from "./ui/desktop/CaptureWindow";

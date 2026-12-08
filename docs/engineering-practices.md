@@ -18,19 +18,19 @@ Cite and re-read these pages; this document summarizes how they apply here:
 | Principle                         | Practice in this repo                                                                             |
 | --------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Code health while making progress | Improve structure in the change you are already making; do not block on perfection.               |
-| Simplicity / no overengineering   | Ship the simplest complete design for the current phase. No speculative frameworks.               |
-| Focused changes                   | One phase outcome or one reviewable concern per commit/PR when practical.                         |
+| Simplicity / no overengineering   | Ship the simplest complete design that meets the need. No speculative frameworks.                 |
+| Focused changes                   | One reviewable concern per commit or PR when practical.                                           |
 | Functionality                     | Behavior must work and match the acceptance contract; unproven “flexibility” is not a substitute. |
 | Proportional tests                | Test real behavior. Do not add meaningless tests to decorate empty modules.                       |
 | Clear names and comments          | Name for the domain. Comment intent and non-obvious constraints.                                  |
 | Better rather than perfect        | Prefer a solid incremental improvement that lands over a theoretical ideal that stalls.           |
 
-## Phase discipline
+## Scope and evidence
 
-- Work only the active ExecPlan phase.
+- Agree on the behavior and acceptance criteria before changing the code.
 - Delete superseded scaffolding after its replacement lands.
 - Do not claim checks that were not run.
-- Record evidence under `goals/rust-rewrite/evidence/` when a phase requires it.
+- Record measurements and review evidence under `goals/rust-rewrite/evidence/` when the change requires it.
 
 ## Frontend and Node boundary
 
@@ -40,7 +40,7 @@ Cite and re-read these pages; this document summarizes how they apply here:
 
 ## Review selection
 
-Use the dominant-risk checkpoint table in [`../PLANS.md`](../PLANS.md). Fix verified in-scope material findings before phase closure, or record an explicit accepted-risk decision. Do not block phases on speculative abstractions or unrelated cleanup.
+Use the risk-based review table in [PLANS.md](../PLANS.md). Fix material findings within scope or record an explicit decision to accept the risk. Unrelated cleanup should not block the change.
 
 ## Rust code health and DX
 

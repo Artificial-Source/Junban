@@ -1,5 +1,5 @@
 /**
- * Explicit Phase 6 Wave 5 local-voice acceptance gate.
+ * Explicit local-voice acceptance gate.
  *
  * Activated only by `acceptance=phase-6-local-voice`. Outside this exact
  * query value every helper returns false/null and must not change ordinary

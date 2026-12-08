@@ -1,3 +1,6 @@
+//! Use the native clipboard for explicit copy actions; selection data must
+//! remain available to a later paste in another process.
+
 use std::{io, sync::Mutex};
 
 /// X11 transfers the selection on demand, often well after Copy has returned.

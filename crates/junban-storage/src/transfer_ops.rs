@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{BufWriter, Write},
     path::Path,
 };
@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use crate::helpers::{validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
-    field_activity, insert_new_task, load_project, load_tag, normalize_tag_name, revision_to_i64,
-    storage_error, task_from_row,
+    TASK_COLUMNS, field_activity, insert_new_task, load_project, load_tag, normalize_tag_name,
+    revision_to_i64, storage_error, task_from_row,
 };
 use crate::tx::{MutationEffect, canonical_json, mutate};
 use crate::{ensure_private_dir, set_private_file_permissions};
@@ -457,12 +457,15 @@ pub(crate) fn create_export(
         return Err(storage_error(error));
     }
 
-    let result = match format {
-        ExportFormat::Json => write_json_export(connection, &mut file),
-        ExportFormat::Csv => write_csv_export(connection, &mut file),
-        ExportFormat::Markdown => write_markdown_export(connection, &mut file),
+    let result = {
+        let mut writer = BufWriter::new(&mut file);
+        match format {
+            ExportFormat::Json => write_json_export(connection, &mut writer),
+            ExportFormat::Csv => write_csv_export(connection, &mut writer),
+            ExportFormat::Markdown => write_markdown_export(connection, &mut writer),
+        }
+        .and_then(|()| writer.flush().map_err(storage_error))
     }
-    .map(|_| ())
     .and_then(|()| file.sync_all().map_err(storage_error));
     if let Err(error) = result {
         let _ = fs::remove_file(&path);
@@ -472,14 +475,18 @@ pub(crate) fn create_export(
     Ok(StagedFile::new(path, len))
 }
 
-fn write_json_export(connection: &Connection, writer: &mut File) -> Result<usize, RepositoryError> {
+fn write_json_export(
+    connection: &Connection,
+    writer: &mut impl Write,
+) -> Result<(), RepositoryError> {
     writer
         .write_all(b"{\n  \"format\": \"junban_tasks\",\n  \"projects\": [")
         .map_err(storage_error)?;
     write_used_names(
         connection,
         writer,
-        "SELECT DISTINCT p.name FROM projects p JOIN tasks t ON t.project_id = p.id ORDER BY p.name",
+        "SELECT DISTINCT p.name FROM projects p
+         WHERE EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) ORDER BY p.name",
     )?;
     writer
         .write_all(b"\n  ],\n  \"tags\": [")
@@ -487,14 +494,15 @@ fn write_json_export(connection: &Connection, writer: &mut File) -> Result<usize
     write_used_names(
         connection,
         writer,
-        "SELECT DISTINCT g.name FROM tags g JOIN task_tags tt ON tt.tag_id = g.id ORDER BY g.name",
+        "SELECT DISTINCT g.name FROM tags g
+         WHERE EXISTS (SELECT 1 FROM task_tags tt WHERE tt.tag_id = g.id) ORDER BY g.name",
     )?;
     writer
         .write_all(b"\n  ],\n  \"tasks\": [")
         .map_err(storage_error)?;
 
     let mut first = true;
-    let pages = for_each_task_page(connection, |tasks, project_names, tag_names| {
+    for_each_task_page(connection, |tasks, project_names, tag_names| {
         for task in tasks {
             if first {
                 first = false;
@@ -509,13 +517,12 @@ fn write_json_export(connection: &Connection, writer: &mut File) -> Result<usize
     })?;
     writer
         .write_all(b"\n  ],\n  \"version\": 1\n}\n")
-        .map_err(storage_error)?;
-    Ok(pages)
+        .map_err(storage_error)
 }
 
 fn write_used_names(
     connection: &Connection,
-    writer: &mut File,
+    writer: &mut impl Write,
     sql: &str,
 ) -> Result<(), RepositoryError> {
     let mut statement = connection.prepare(sql).map_err(storage_error)?;
@@ -582,38 +589,35 @@ fn json_task_entry(
     serde_json::Value::Object(entry)
 }
 
-fn write_csv_export(connection: &Connection, file: &mut File) -> Result<usize, RepositoryError> {
-    let mut writer = BufWriter::new(file);
+fn write_csv_export(
+    connection: &Connection,
+    writer: &mut impl Write,
+) -> Result<(), RepositoryError> {
     writer
         .write_all(CSV_TRANSFER_HEADER.as_bytes())
         .map_err(storage_error)?;
-    let pages = for_each_task_page(connection, |tasks, project_names, tag_names| {
+    for_each_task_page(connection, |tasks, project_names, tag_names| {
         for task in tasks {
-            write_csv_transfer_task(&mut writer, task, project_names, tag_names)
+            write_csv_transfer_task(writer, task, project_names, tag_names)
                 .map_err(storage_error)?;
         }
         Ok(())
-    })?;
-    writer.flush().map_err(storage_error)?;
-    Ok(pages)
+    })
 }
 
 fn write_markdown_export(
     connection: &Connection,
-    file: &mut File,
-) -> Result<usize, RepositoryError> {
-    let mut writer = BufWriter::new(file);
+    writer: &mut impl Write,
+) -> Result<(), RepositoryError> {
     writer
         .write_all(MARKDOWN_TRANSFER_HEADER.as_bytes())
         .map_err(storage_error)?;
-    let pages = for_each_task_page(connection, |tasks, _, _| {
+    for_each_task_page(connection, |tasks, _, _| {
         for task in tasks {
-            write_markdown_transfer_task(&mut writer, task).map_err(storage_error)?;
+            write_markdown_transfer_task(writer, task).map_err(storage_error)?;
         }
         Ok(())
-    })?;
-    writer.flush().map_err(storage_error)?;
-    Ok(pages)
+    })
 }
 
 fn for_each_task_page(
@@ -623,46 +627,37 @@ fn for_each_task_page(
         &BTreeMap<ProjectId, String>,
         &BTreeMap<TagId, String>,
     ) -> Result<(), RepositoryError>,
-) -> Result<usize, RepositoryError> {
-    let mut offset = 0usize;
-    let mut pages = 0usize;
+) -> Result<(), RepositoryError> {
+    // One ordered cursor, not an OFFSET and a sort of the workspace for every page.
+    // LIMIT -1 keeps the ordered key scan separate from fetching descriptions.
+    let sql = format!(
+        "SELECT {TASK_COLUMNS}
+         FROM (SELECT rowid AS rid, sort_order, id FROM tasks ORDER BY sort_order, id LIMIT -1) page
+         CROSS JOIN tasks t ON t.rowid = page.rid ORDER BY page.sort_order, page.id"
+    );
+    let mut statement = connection.prepare(&sql).map_err(storage_error)?;
+    let mut rows = statement.query([]).map_err(storage_error)?;
+    let mut tasks = Vec::with_capacity(EXPORT_PAGE_SIZE);
     loop {
-        let mut tasks = load_task_page(connection, offset)?;
-        if tasks.is_empty() {
-            return Ok(pages);
+        tasks.clear();
+        while tasks.len() < EXPORT_PAGE_SIZE {
+            let Some(row) = rows.next().map_err(storage_error)? else {
+                break;
+            };
+            tasks.push(task_from_row(row).map_err(storage_error)?);
         }
-        pages += 1;
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        // Preserve all formats' fail-closed decoding of linked project and tag
+        // rows, even when the rendered format doesn't print their names.
         let project_names = load_page_project_names(connection, &tasks)?;
         let tag_names = load_page_tag_data(connection, &mut tasks)?;
         visit(&tasks, &project_names, &tag_names)?;
-        offset += tasks.len();
         if tasks.len() < EXPORT_PAGE_SIZE {
-            return Ok(pages);
+            return Ok(());
         }
     }
-}
-
-fn load_task_page(connection: &Connection, offset: usize) -> Result<Vec<Task>, RepositoryError> {
-    let mut statement = connection
-        .prepare(
-            "SELECT id, title, description, due_date, due_time, due_timezone, deadline,
-                    status, priority, dread, estimated_minutes, actual_minutes,
-                    project_id, section_id, parent_id, sort_order, recurrence_rule, someday,
-                    completed_at, cancelled_at, created_at, updated_at, revision,
-                    remind_at, recurrence_anchor_day, recurrence_source_id, completion_operation_id
-             FROM tasks ORDER BY sort_order, id LIMIT ?1 OFFSET ?2",
-        )
-        .map_err(storage_error)?;
-    let rows = statement
-        .query_map(
-            params![
-                EXPORT_PAGE_SIZE as i64,
-                i64::try_from(offset).unwrap_or(i64::MAX)
-            ],
-            task_from_row,
-        )
-        .map_err(storage_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)
 }
 
 fn load_page_project_names(
@@ -1211,11 +1206,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transfer_rejects_unreadable_linked_metadata_without_leaking_partial_exports() {
+        let (dir, _owner, repo) = repository();
+        repo.apply_import(
+            operation_id(),
+            apply(r#"[{"title":"Tagged task","tags":["Assigned"]}]"#.into()),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+        repo.execute_batch("UPDATE tags SET name = x'ff'".into())
+            .await
+            .unwrap();
+        for format in [
+            ExportFormat::Json,
+            ExportFormat::Csv,
+            ExportFormat::Markdown,
+        ] {
+            assert!(matches!(
+                repo.create_export(format).await,
+                Err(RepositoryError::Storage(_))
+            ));
+            assert!(
+                fs::read_dir(dir.0.join("transfers"))
+                    .unwrap()
+                    .next()
+                    .is_none()
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn transfer_paged_native_exports_reimport_lossless_text_and_tags() {
         let (_dir, _owner, repo) = repository();
         let now = Timestamp::from_second(1_700_000_000).unwrap();
-        let seed: Vec<_> = (0..EXPORT_PAGE_SIZE)
-            .map(|index| serde_json::json!({"title": format!("Seed {index:03}"), "tags": ["Home, work", "Keep; together", "Quotes \" and \\"]}))
+        let seed: Vec<_> = (0..=EXPORT_PAGE_SIZE)
+            .map(|index| {
+                let tags: &[&str] = match index {
+                    0 => &["First row only"],
+                    EXPORT_PAGE_SIZE => &["Home, work", "Keep; together", "Quotes \" and \\"],
+                    _ => &[],
+                };
+                serde_json::json!({"title": format!("Seed {index:03}"), "tags": tags})
+            })
             .collect();
         let seeded = repo
             .apply_import(
@@ -1227,15 +1260,22 @@ mod tests {
             .unwrap();
         let title = " Multiline \\ title\r\n日本語 ";
         let description = "  first\r\n\n- [x] a literal checklist\n  indented notes\n\n";
-        let mut draft = TaskDraft::new(TaskTitle::new(title).unwrap());
-        draft.description = junban_domain::MarkdownText::new(description).unwrap();
-        draft.tag_ids = seeded.event.affected.tag_ids;
-        draft.sort_order = SortOrder::new(EXPORT_PAGE_SIZE as i64);
-        repo.create_task(operation_id(), TaskId::new(), draft, Timestamp::now())
-            .await
-            .unwrap();
+        let last_id = *seeded.event.affected.task_ids.last().unwrap();
+        repo.patch_task(
+            operation_id(),
+            last_id,
+            junban_app::TaskPatch {
+                title: Some(TaskTitle::new(title).unwrap()),
+                description: Some(junban_domain::MarkdownText::new(description).unwrap()),
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
 
         for (export, format) in [
+            (ExportFormat::Json, TransferFormat::Json),
             (ExportFormat::Csv, TransferFormat::Csv),
             (ExportFormat::Markdown, TransferFormat::Markdown),
         ] {
@@ -1255,6 +1295,11 @@ mod tests {
             assert_eq!(task.title.as_str(), title);
             assert_eq!(task.description.as_str(), description);
             let catalog = target.list_catalog().await.unwrap();
+            let ids = &applied.event.affected.task_ids;
+            let first = target.get_task(ids[0]).await.unwrap();
+            assert_eq!(first.title.as_str(), "Seed 000");
+            let second = target.get_task(ids[1]).await.unwrap();
+            assert!(second.tag_ids.is_empty());
             let names: BTreeSet<_> = catalog
                 .tags
                 .iter()
@@ -1262,7 +1307,13 @@ mod tests {
                 .map(|tag| tag.name.as_str())
                 .collect();
             match format {
-                TransferFormat::Csv => {
+                TransferFormat::Csv | TransferFormat::Json => {
+                    let first_tag = catalog
+                        .tags
+                        .iter()
+                        .find(|tag| tag.name.as_str() == "First row only")
+                        .unwrap();
+                    assert_eq!(first.tag_ids, [first_tag.id]);
                     assert_eq!(
                         names,
                         BTreeSet::from(["Home, work", "Keep; together", "Quotes \" and \\"])

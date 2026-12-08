@@ -1,3 +1,6 @@
+//! Coordinate the global Quick Capture binding with the saved setting; an
+//! unavailable native shortcut must not be reported as registered.
+
 use junban_server::HostedOwner;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};

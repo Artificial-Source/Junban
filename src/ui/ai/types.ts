@@ -1,5 +1,5 @@
 /**
- * Phase 6 Wave 4b AI transport types.
+ * AI transport types.
  *
  * Raw OpenAPI DTOs are re-exported for transport callers. View-model shapes used
  * by the SSE reducer stay separate so UI code does not depend on wire quirks.

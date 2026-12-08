@@ -1,3 +1,6 @@
+//! Validate update configuration, offers and downloaded artifacts before
+//! letting installation interrupt the running owner.
+
 use serde::Serialize;
 use std::time::Duration;
 use tauri::{AppHandle, Url};

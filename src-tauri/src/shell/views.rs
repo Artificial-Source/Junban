@@ -1,3 +1,6 @@
+//! Create and navigate webviews within their assigned document and loopback
+//! origin. A window label alone is not authority for native actions.
+
 use super::{Desktop, Launch, Session};
 use std::{
     io,
@@ -211,16 +214,15 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     }
     let origin = &session.origin;
     let url = Url::parse(&format!("{origin}{path}")).expect("loopback address");
+    // Set the Linux compositing policy before navigating: changing it during a
+    // live navigation can leave WebKit showing a blank document.
     #[cfg(target_os = "linux")]
-    let (url, workspace_url) = if label == "main" {
-        // Changing compositing during the first navigation can leave WebKit with a blank view.
-        (Url::parse("about:blank").expect("static URL"), Some(url))
-    } else {
-        (url, None)
-    };
+    let initial_url = Url::parse("about:blank").expect("static URL");
+    #[cfg(not(target_os = "linux"))]
+    let initial_url = url;
     let port = session.owner.address.port();
     let app_nav = app.clone();
-    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(initial_url))
         .visible(false)
         .user_agent("JunbanDesktop")
         .on_navigation(move |url| {
@@ -333,33 +335,28 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     }
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
-    if let Some(url) = workspace_url {
-        window.with_webview(move |platform| {
-            use webkit2gtk::WebViewExt;
-            let view = platform.inner();
-            configure_workspace_view(&view);
-            view.load_uri(url.as_str());
-        })?;
-    } else {
-        window.with_webview(|platform| {
-            use webkit2gtk::glib::prelude::ObjectExt;
-            // A nonresizable GtkWindow substitutes its natural 200px height
-            // if its child has no size request, even with a 140px default.
-            platform
-                .inner()
-                .set_property("height-request", CAPTURE_HEIGHT);
-        })?;
-    }
+    window.with_webview(move |platform| {
+        use webkit2gtk::{WebViewExt, glib::prelude::ObjectExt};
+        let view = platform.inner();
+        configure_workspace_view(&view, label == "main");
+        if label == "capture" {
+            // Nonresizable GTK windows use a 200px natural height without this request.
+            view.set_property("height-request", CAPTURE_HEIGHT);
+        }
+        view.load_uri(url.as_str());
+    })?;
     show(&window)
 }
 
 #[cfg(target_os = "linux")]
-fn configure_workspace_view(view: &webkit2gtk::WebView) {
+fn configure_workspace_view(view: &webkit2gtk::WebView, main: bool) {
     use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
     if let Some(settings) = view.settings() {
-        // The task list doesn't need a dedicated set of GPU compositing surfaces.
+        // Neither task entry nor the task list needs dedicated GPU compositing surfaces.
         settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-        settings.set_enable_media_stream(true);
+        if main {
+            settings.set_enable_media_stream(true);
+        }
     }
 }
 
@@ -464,7 +461,7 @@ mod tests {
 
         gtk::init().expect("use xvfb-run for native Linux tests");
         let view = WebView::with_context(&WebContext::new_ephemeral());
-        configure_workspace_view(&view);
+        configure_workspace_view(&view, true);
         let settings = view.settings().expect("settings of the live WebKit view");
         assert_eq!(
             settings.hardware_acceleration_policy(),

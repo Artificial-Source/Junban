@@ -1,5 +1,5 @@
 /**
- * Shared conversation lifecycle types (Wave 4d).
+ * Shared conversation lifecycle types.
  */
 
 import type { RetainedOperationId } from "../operation-id";

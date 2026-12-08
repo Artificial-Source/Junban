@@ -1,23 +1,22 @@
-# Junban help
+# Junban documentation
 
-Junban keeps your tasks on the computer running Junban. You don't need an account or an AI provider.
+## Use Junban
 
-1. [Install and open Junban](setup.md).
+1. [Install and open Junban](setup.md), or [connect another device over Tailnet](setup.md#use-over-tailnet).
 2. [Capture a task and plan your day](user-guide.md).
-3. [Make and check a backup](backup-restore.md).
+3. [Make, check and restore a backup](backup-restore.md).
 
-## Do more
+Use the [CLI](cli.md) for scripts or [MCP](mcp.md) to connect an assistant with a scoped credential. [AI and voice](ai-and-voice.md) explains what leaves your device. [Plugin management](plugins.md) is for operators; [plugin authoring](plugin-authoring-for-ai.md) is for people writing guests.
 
-- [Open the same workspace on another device](setup.md#use-over-tailnet)
-- [Connect an assistant with read-only access](mcp.md)
-- [Use the terminal](cli.md)
-- [Set up built-in AI or voice and see what leaves your computer](ai-and-voice.md)
-- [Install or remove a plugin](plugins.md) · [Ask an assistant to make one](plugin-authoring-for-ai.md)
+## Maintain Junban
 
-## For contributors
-
-[Getting started](../CONTRIBUTING.md) · [Architecture](architecture.md) · [Engineering practices](engineering-practices.md) · [Accessibility](accessibility.md) · [Performance](performance.md) · [Security](security.md) · [Implementation plan and evidence](../goals/rust-rewrite/execplan.md)
-
-[Wave 4 checks and measurements](../goals/rust-rewrite/evidence/wave-4-product.md) cover capture, recovery, plugin author trials and scoped automation.
+| If you need to…                                                                         | Start here                                                                                                                                      |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Set up a checkout, choose a test, investigate a failure, or prepare a package           | [Contributor guide](../CONTRIBUTING.md)                                                                                                         |
+| Understand process ownership, crate boundaries, or follow a UI click to SQLite and back | [Architecture](architecture.md)                                                                                                                 |
+| Inspect stored data or change a field, route, migration, setting or plugin permission   | [Data model and change recipes](changing-junban.md)                                                                                             |
+| Tell a receipt from a revision, or a grant from publisher trust                         | [Glossary](glossary.md)                                                                                                                         |
+| Review a change against an existing contract                                            | [Engineering practices](engineering-practices.md) · [Accessibility](accessibility.md) · [Performance](performance.md) · [Security](security.md) |
+| Find a decision, measurement or open release limitation                                 | [Implementation plan and evidence](../goals/rust-rewrite/execplan.md)                                                                           |
 
 [Report a security concern privately](../SECURITY.md).

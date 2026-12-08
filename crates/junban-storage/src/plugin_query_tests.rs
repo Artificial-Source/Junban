@@ -1,3 +1,6 @@
+//! Exercise guest-visible query paging and cursors against SQLite; a cursor
+//! must remain bound to its query and workspace snapshot.
+
 use std::{
     fs,
     path::{Path, PathBuf},

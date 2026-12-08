@@ -5,6 +5,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { screen } from "@testing-library/dom";
+import userEvent from "@testing-library/user-event";
 import type { ChatToolProposal } from "../message-view";
 import {
   APPLY_AUTO_SCHEDULE_DAY_TOOL,
@@ -81,6 +83,28 @@ describe("ToolProposalCard", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it("lets the operator reject, but not approve, a delete replan missing a block identity", async () => {
+    const user = userEvent.setup();
+    const proposal = pendingProposal({
+      tool: "timeblocking_replan_day",
+      arguments: {
+        action: "delete",
+        as_of_date: "2026-08-02",
+        candidate_ids: ["00000000-0000-4000-8000-000000000001", ""],
+      },
+    });
+    const onApprove = vi.fn();
+    const onReject = vi.fn();
+    act(() => root.render(<ToolProposalCard {...{ proposal, onApprove, onReject }} />));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Approve" }).disabled).toBe(true);
+    expect(screen.getByText(/no exact block preview/i)).toBeTruthy();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reject" }));
+    await user.keyboard("{Enter}");
+    expect(onReject.mock.calls).toEqual([[proposal.approvalId, proposal.actionHash]]);
+    expect(onApprove).not.toHaveBeenCalled();
   });
 
   it("renders a friendly header for apply_auto_schedule_day", () => {

@@ -1,5 +1,5 @@
 /**
- * Wave 4d lazy AI chat route entry.
+ * Lazy AI chat route entry.
  *
  * Loads confirmed AI config only on route entry. Never pulls provider/voice/
  * local-engine chunks. Renders legacy not-configured shell when disabled.

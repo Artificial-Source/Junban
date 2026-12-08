@@ -91,7 +91,7 @@ Approvals:
 
 - Bind the exact tool action to the run/session/generation identity.
 - Expire after a short durable lifetime (five minutes).
-- On approve, dispatch goes through the same `AppService` mutation path as the rest of the product (one transaction, event, and receipt per commit where applicable).
+- On approval, tools dispatch through the same [`JunbanService`](../crates/junban-app/src/service.rs) mutation path as other clients. Each committed workspace change has its own event and receipt.
 - On reject, a stable rejection result is recorded on the turn; no mutation runs.
 - Startup recovers a bounded set of interrupted dispatching approvals without re-running arbitrary provider work.
 
@@ -141,6 +141,8 @@ When STT/TTS is **Browser**, you may optionally download and select pinned local
 The table lists model licenses. English pronunciation uses a bundled CMUdict-derived dictionary (BSD-2-Clause); other words use local pronunciation rules. See the [voice notices](../public/licenses/NOTICE.txt) and [source pins](../public/licenses/sources.json) for runtime and dictionary terms.
 
 If a saved local voice is no longer available, speech stays off until you explicitly select Browser speech or load and select Kokoro. Your speech-to-text selection is unchanged.
+
+Opening Voice settings after an upgrade also tries to reclaim the retired Piper download and its seeded files, plus the old Kokoro loader cache. It leaves the current Kokoro and Whisper downloads in place.
 
 Rules:
 

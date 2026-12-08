@@ -1,5 +1,5 @@
 /**
- * Typed Wave 3 AI HTTP transport (compatibility barrel).
+ * Typed AI HTTP transport (compatibility barrel).
  *
  * Implementation lives under `transport/` by endpoint family.
  */

@@ -1,6 +1,6 @@
 # Security
 
-Security implementation lands with the phases that introduce each surface. This document states the standing posture so later work stays aligned.
+These are the trust boundaries for the hosted server, desktop and optional subsystems.
 
 ## Standing rules
 
@@ -31,6 +31,8 @@ The hosted Rust server implements:
 - durable atomic replacement of the Host policy. Only one disk-staged transfer (backup, backup check, restore or task export) runs at a time; another receives `409 staged_artifact_conflict` before creating a temporary file.
 
 Static assets remain public because URL fragments are not sent to the server. The browser accepts only one nonempty, correctly decoded `#access_token=<value>` fragment, moves it to `sessionStorage`, and immediately removes the fragment. Any fragment shape outside that exact form is discarded; `access_token` query parameters are removed without being used, while unrelated query parameters remain. Query-string tokens and native `EventSource` are not supported.
+
+Hosted tabs and the desktop workspace use the same authenticated event endpoint. One tab per origin can hold a Web Lock and follow workspace changes, reminder wakes and authorized plugin invalidations in one response. Other tabs, and browsers without Web Locks, read finite catch-up pages with their own bearers. Closing the live reader lets another tab take over. No tab receives credentials or event data from another: each advances its own workspace revision only after applying it, and compares reminder and plugin counters within the server process that issued them. This leaves HTTP/1 connections available for saves and chat cancellation.
 
 Junban never invokes, installs, or configures Tailscale. Restore retains exclusive admission through cutover even if the initiating client disconnects; health, recovery status and authenticated maintenance status remain readable.
 
@@ -72,7 +74,7 @@ Before compilation, the child revalidates actual imports against the exact runti
 
 Each plugin has a limited retained Store/instance. Calls reset finite profile-specific fuel and an epoch deadline. Watchdogs own the frozen 1-second command/lifecycle/UI deadline or 250-millisecond event/render/validation/resync deadline; the parent owns the exact 30-second synchronous compile/load deadline and kills/reaps the whole child on expiry. Trap, fuel, interruption, limit failure, invalid/oversized output, cancellation, and abort destroy the failed Store before terminal acknowledgement and permit only a clean re-instantiation. Memory, tables/instances, stack, host resources, IPC/callback copies, output, stderr, and guest logs are bounded. Stable errors never return Wasmtime trap strings, guest stderr, callback bodies, package bytes, credentials, or private paths.
 
-Server callback adapters, not the guest or child, are the product capability authority. They recheck current lifecycle fences and grants before bounded task/project/tag queries, validated AppService effects, isolated KV/settings, logs, pinned public-IPv4 HTTPS, clock, and service calls. Plugins never receive SQLite, profile paths, bearer tokens, signing material, or arbitrary application mutation bytes. The server exposes only operator-authorized package/trust/policy/grant/setting/lifecycle/registry/contribution routes; automation bearers are rejected even with every scope. The bundled registry and references are verified from public keys and exact content-addressed bytes. The browser renders bounded declarative trees and never executes plugin React, HTML, or JavaScript.
+Server callback adapters, not the guest or child, are the product capability authority. They recheck current lifecycle fences and grants before bounded task/project/tag queries, validated application-service effects, isolated KV/settings, logs, pinned public-IPv4 HTTPS, clock, and service calls. Plugins never receive SQLite, profile paths, bearer tokens, signing material, or arbitrary application mutation bytes. The server exposes only operator-authorized package/trust/policy/grant/setting/lifecycle/registry/contribution routes; automation bearers are rejected even with every scope. The bundled registry and references are verified from public keys and exact content-addressed bytes. The browser renders bounded declarative trees and never executes plugin React, HTML, or JavaScript.
 
 Restore drains and reaps the runtime, disables restored plugins, advances activation fences, requires package re-verification and event resync, and never replays pre-restore hooks. Uninstall commits authority deletion before removing only unreferenced package/cache objects. Complete backups exclude package/cache files and signing material. Operational and author guidance: [`plugins.md`](plugins.md).
 

@@ -591,7 +591,6 @@ async fn restoring_an_empty_snapshot_retires_later_tasks_and_their_receipts() {
             .unwrap();
         let before_restore = repo.get_sync_state().await.unwrap();
         let candidate = repo.prepare_restore(backup).await.unwrap();
-        let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
         repo.restore_backup(candidate).await.unwrap();
         before_restore
     };

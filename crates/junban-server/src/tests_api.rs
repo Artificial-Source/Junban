@@ -1137,6 +1137,159 @@ async fn p2_api_004_nested_bulk_rejects_outer_and_action_typos() {
     );
 }
 
+async fn undo_route(context: &TestContext, source_operation_id: &str) -> Response {
+    context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/operations/{source_operation_id}/undo"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+}
+
+async fn read_json(context: &TestContext, uri: &str) -> Value {
+    let response = context
+        .request(authenticated(Method::GET, uri).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(response.status(), StatusCode::OK, "GET {uri}");
+    json(response).await
+}
+
+async fn committed_operation(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await["event"]["operation_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn catalog_edits_persist_for_projects_sections_tags_templates_and_filters() {
+    let context = TestContext::new();
+    for (uri, payload) in [
+        (
+            "/api/v1/projects",
+            json!({ "name": "Work", "color": "#112233" }),
+        ),
+        (
+            "/api/v1/tags",
+            json!({ "name": "rust", "color": "#223344" }),
+        ),
+        (
+            "/api/v1/templates",
+            json!({ "name": "Bug", "title": "Fix {{area}}" }),
+        ),
+        (
+            "/api/v1/saved_filters",
+            json!({ "name": "Mine", "query": "priority:1" }),
+        ),
+    ] {
+        let created = mutate_json(&context, Method::POST, uri, payload, None).await;
+        assert_eq!(created.status(), StatusCode::CREATED, "POST {uri}");
+    }
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let project_id = catalog["projects"][0]["id"].as_str().unwrap().to_owned();
+    let created = mutate_json(
+        &context,
+        Method::POST,
+        "/api/v1/sections",
+        json!({ "project_id": project_id, "name": "Todo" }),
+        None,
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let id = |kind: &str| catalog[kind][0]["id"].as_str().unwrap().to_owned();
+
+    for (uri, payload) in [
+        (
+            format!("/api/v1/projects/{}", id("projects")),
+            json!({ "name": "Home", "color": "#445566", "favorite": true, "archived": true }),
+        ),
+        (
+            format!("/api/v1/sections/{}", id("sections")),
+            json!({ "name": "Doing", "collapsed": true }),
+        ),
+        (
+            format!("/api/v1/tags/{}", id("tags")),
+            json!({ "name": "go", "color": "#556677" }),
+        ),
+        (
+            format!("/api/v1/templates/{}", id("templates")),
+            json!({
+                "name": "Chore",
+                "title": "Do {{thing}}",
+                "priority": 2,
+                "tag_names": ["go"],
+                "project_id": project_id
+            }),
+        ),
+        (
+            format!("/api/v1/saved_filters/{}", id("saved_filters")),
+            json!({ "name": "Theirs", "query": "priority:2", "color": "#667788" }),
+        ),
+    ] {
+        let patched = mutate_json(&context, Method::PATCH, &uri, payload, None).await;
+        assert_eq!(patched.status(), StatusCode::OK, "PATCH {uri}");
+    }
+
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let project = &catalog["projects"][0];
+    assert_eq!(
+        (
+            &project["name"],
+            &project["color"],
+            &project["favorite"],
+            &project["archived"]
+        ),
+        (
+            &json!("Home"),
+            &json!("#445566"),
+            &json!(true),
+            &json!(true)
+        )
+    );
+    let section = &catalog["sections"][0];
+    assert_eq!(
+        (
+            &section["name"],
+            &section["collapsed"],
+            &section["project_id"]
+        ),
+        (&json!("Doing"), &json!(true), &json!(project_id))
+    );
+    let tag = &catalog["tags"][0];
+    assert_eq!(
+        (&tag["name"], &tag["color"]),
+        (&json!("go"), &json!("#556677"))
+    );
+    let template = &catalog["templates"][0];
+    assert_eq!(
+        (
+            &template["name"],
+            &template["title"],
+            &template["priority"],
+            &template["tag_names"],
+            &template["project_id"]
+        ),
+        (
+            &json!("Chore"),
+            &json!("Do {{thing}}"),
+            &json!(2),
+            &json!(["go"]),
+            &json!(project_id)
+        )
+    );
+    let filter = &catalog["saved_filters"][0];
+    assert_eq!(
+        (&filter["name"], &filter["query"], &filter["color"]),
+        (&json!("Theirs"), &json!("priority:2"), &json!("#667788"))
+    );
+}
+
 #[tokio::test]
 async fn catalog_comments_relations_activity_undo_and_parsers() {
     let context = TestContext::new();
@@ -1235,25 +1388,76 @@ async fn catalog_comments_relations_activity_undo_and_parsers() {
     let activity = json(activity).await;
     assert!(!activity["activity"].as_array().unwrap().is_empty());
 
-    let undo = context
-        .request(
-            operation_header(authenticated(
-                Method::POST,
-                &format!("/api/v1/operations/{source_op}/undo"),
-            ))
-            .body(Body::empty())
-            .unwrap(),
+    // Undoing the task's creation would also delete the comment and relation added
+    // since, so it must conflict and leave them in place.
+    let comments_uri = format!("/api/v1/tasks/{task_id}/comments");
+    let undo = undo_route(&context, &source_op).await;
+    assert_eq!(undo.status(), StatusCode::CONFLICT);
+    let original = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(original[0]["content"], "hello");
+    let comment_id = original[0]["id"].as_str().unwrap().to_owned();
+    let comment_uri = format!("/api/v1/comments/{comment_id}");
+
+    let edit = committed_operation(
+        mutate_json(
+            &context,
+            Method::PATCH,
+            &comment_uri,
+            json!({ "content": "edited" }),
+            None,
         )
-        .await;
-    // Creating later comments/relations may invalidate post-image; accept ok or conflict.
-    assert!(
-        matches!(
-            undo.status(),
-            StatusCode::OK | StatusCode::CONFLICT | StatusCode::NOT_FOUND
-        ),
-        "undo status {}",
-        undo.status()
+        .await,
+    )
+    .await;
+    assert_eq!(
+        read_json(&context, &comments_uri).await["comments"][0]["content"],
+        "edited"
     );
+    assert_eq!(undo_route(&context, &edit).await.status(), StatusCode::OK);
+    let restored = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(
+        (
+            &restored[0]["id"],
+            &restored[0]["content"],
+            &restored[0]["created_at"]
+        ),
+        (
+            &original[0]["id"],
+            &original[0]["content"],
+            &original[0]["created_at"]
+        )
+    );
+    assert_eq!(restored.as_array().unwrap().len(), 1);
+
+    let delete = committed_operation(
+        context
+            .request(
+                operation_header(authenticated(Method::DELETE, &comment_uri))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await,
+    )
+    .await;
+    assert_eq!(
+        read_json(&context, &comments_uri).await["comments"],
+        json!([])
+    );
+    assert_eq!(undo_route(&context, &delete).await.status(), StatusCode::OK);
+    let restored = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(
+        (
+            &restored[0]["id"],
+            &restored[0]["content"],
+            &restored[0]["created_at"]
+        ),
+        (
+            &original[0]["id"],
+            &original[0]["content"],
+            &original[0]["created_at"]
+        )
+    );
+    assert_eq!(restored.as_array().unwrap().len(), 1);
 
     let quick = context
         .request(

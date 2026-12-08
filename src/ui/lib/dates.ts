@@ -59,21 +59,37 @@ function localDateFromInput(dateStr: string): Date | null {
   return date;
 }
 
-function formatShortDate(date: Date): string {
-  return date.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-  });
+// Building an Intl formatter costs far more than using one, and long task lists
+// format thousands of labels. Each formatter is built once, on first use. It
+// formats the civil day as a UTC date, so a formatter built before the system
+// time zone changes still labels local dates correctly.
+function civilDayFormat(locale: string | undefined, options: Intl.DateTimeFormatOptions) {
+  let format: Intl.DateTimeFormat | undefined;
+  return (date: Date): string => {
+    format ??= new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+    const day = new Date(0);
+    day.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+    return format.format(day);
+  };
 }
 
-function formatLongDate(date: Date): string {
-  return date.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-}
+const formatShortDate = civilDayFormat(undefined, {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+});
+const formatLongDate = civilDayFormat(undefined, {
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+});
+const formatWeekday = civilDayFormat("en-US", { weekday: "long" });
+const formatMonthDay = civilDayFormat("en-US", { month: "short", day: "numeric" });
+const formatMonthDayYear = civilDayFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
 
 /** Format a YYYY-MM-DD date using the confirmed date_format preference (default Short). */
 export function formatDate(
@@ -116,13 +132,9 @@ export function formatRelativeDate(dateStr: string, now: Date = new Date()): str
     (date.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) /
       86_400_000,
   );
-  if (diffDays > 1 && diffDays <= 6) {
-    return date.toLocaleDateString("en-US", { weekday: "long" });
-  }
-  if (date.getFullYear() === now.getFullYear()) {
-    return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  }
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  if (diffDays > 1 && diffDays <= 6) return formatWeekday(date);
+  if (date.getFullYear() === now.getFullYear()) return formatMonthDay(date);
+  return formatMonthDayYear(date);
 }
 
 /** Format a civil wall-clock `HH:MM[:SS]` for display using confirmed time_format. */

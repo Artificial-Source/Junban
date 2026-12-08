@@ -107,7 +107,10 @@ pub(in crate::shell) fn watch(app: &AppHandle) {
             },
         ));
     }
-    let reply = bus.call_sync(
+    // Ask without blocking startup; until the answer lands a tray is assumed.
+    // A host signal arriving first runs its own query, which supersedes this one.
+    let generation = revision.get();
+    let reply = bus.call_future(
         Some(WATCHER),
         PATH,
         PROPERTIES,
@@ -116,9 +119,25 @@ pub(in crate::shell) fn watch(app: &AppHandle) {
         None,
         gio::DBusCallFlags::NO_AUTO_START,
         500,
-        None::<&gio::Cancellable>,
     );
-    desktop.has_tray.store(registered(reply), Ordering::Release);
+    let app_for_reply = app.clone();
+    glib::MainContext::ref_thread_default().spawn_local(async move {
+        let available = registered(reply.await);
+        let desktop = app_for_reply.state::<Desktop>();
+        // The session lock waits out a launch that is opening with the assumed tray.
+        let session = desktop.session.lock().await;
+        if revision.get() != generation {
+            return;
+        }
+        if session.is_none() {
+            // No launch has decided yet; it will read this answer.
+            desktop.has_tray.store(available, Ordering::Release);
+            return;
+        }
+        drop(session);
+        // A hidden launch that is now unreachable shows main.
+        update(&app_for_reply, available);
+    });
     // GIO keeps the connection alive and unsubscribes when these guards drop.
     app.manage(subscriptions);
 }

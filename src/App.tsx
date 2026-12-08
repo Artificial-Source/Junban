@@ -16,6 +16,12 @@ import { desktop, isDesktop } from "./ui/desktop/bridge";
 import { DesktopStatusProvider } from "./ui/desktop/DesktopStatus";
 import { DesktopWindowFrame } from "./ui/desktop/DesktopWindowFrame";
 
+// Ask for the desktop session while React renders, instead of after its first commit.
+// A retry, or a remount after this answer is taken, asks again.
+let launchBootstrap = isDesktop() ? desktop.bootstrap() : null;
+// The effect attaches the real handlers; this keeps an early failure from counting as unhandled.
+launchBootstrap?.catch(() => {});
+
 export default function App({ children }: { children?: ReactNode }) {
   const [auth, setAuth] = useState({ connected: false, rejected: false, generation: 0 });
   const native = isDesktop();
@@ -32,8 +38,9 @@ export default function App({ children }: { children?: ReactNode }) {
         if (active) setAuth((previous) => ({ ...previous, connected: false, rejected: true }));
       };
       const unsubscribe = onStoredTokenInvalidated(reject);
-      void desktop
-        .bootstrap()
+      const request = launchBootstrap ?? desktop.bootstrap();
+      launchBootstrap = null;
+      void request
         .then((token) => {
           if (!active) return;
           setDesktopToken(token);

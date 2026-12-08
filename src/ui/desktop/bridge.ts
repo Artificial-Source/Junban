@@ -39,12 +39,21 @@ export function isDesktop(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  if (!isDesktop()) throw new Error("This action is only available in Junban desktop.");
-  // The native runtime module should not load on hosted browsers.
-  const core = await import("@tauri-apps/api/core");
+// The injected IPC that `@tauri-apps/api/core` wraps. Calling it directly saves
+// fetching that module before the first command, which is on the startup path.
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: {
+      invoke<T>(command: string, args: Record<string, unknown>): Promise<T>;
+    };
+  }
+}
+
+async function invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  const internals = isDesktop() ? window.__TAURI_INTERNALS__ : undefined;
+  if (!internals) throw new Error("This action is only available in Junban desktop.");
   try {
-    return await core.invoke<T>(command, args);
+    return await internals.invoke<T>(command, args);
   } catch (error) {
     throw typeof error === "string" ? new Error(error) : error;
   }

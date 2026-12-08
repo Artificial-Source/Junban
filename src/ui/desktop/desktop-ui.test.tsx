@@ -83,9 +83,9 @@ it.each([true, false])(
       ).resolves.toBe("Junban (1).junban-backup");
       expect(click).toHaveBeenCalledTimes(nativeStarted ? 0 : 1);
       expect(invoke.mock.calls).toEqual([
-        ["desktop_prepare_download", { filename }, undefined],
-        ["desktop_bind_download", { filename, url }, undefined],
-        ["desktop_finish_download", { url }, undefined],
+        ["desktop_prepare_download", { filename }],
+        ["desktop_bind_download", { filename, url }],
+        ["desktop_finish_download", { url }],
       ]);
       expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith(url);
     } finally {

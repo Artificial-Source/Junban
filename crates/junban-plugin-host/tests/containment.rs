@@ -734,8 +734,15 @@ fn cancel_unload_shutdown_and_finish_races_drain_active_invocations() {
             Vec::new()
         )
     );
-    let stale = host.service();
+    let stale = fence(host.next_invocation);
+    let request = InvocationRequest::activate(None)
+        .into_parent_message(stale.clone(), host.permission_hash.clone())
+        .unwrap();
+    // After unload the header alone is session-fatal. Withhold the declared
+    // body and keep stdin open: the child must reject it and exit without EOF.
+    host.send(request.frame(), &[]);
     expect_failure(host.receive(), stale, HostFailureCode::StaleAuthority);
+    assert!(matches!(host.receive_event(), ReaderEvent::Eof));
     assert!(host.close_and_wait(true).is_empty());
 
     let mut shutdown_host = HostProcess::spawn();

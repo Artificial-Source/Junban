@@ -1,4 +1,6 @@
 //! Unshipped desktop pilot. The profile is owned by a normal Junban session, never by a widget.
+// A packaged Windows app must not open a console beside its window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use std::{
     path::PathBuf,
     sync::{
@@ -14,15 +16,20 @@ use slint::winit_030::WinitWindowAccessor;
 use slint::{CloseRequestResponse, ComponentHandle};
 use tokio::runtime::Builder;
 
+mod update;
 mod workspace;
 slint::include_modules!();
 
 #[derive(Parser)]
+#[command(version = update::VERSION)]
 struct Args {
     #[arg(long)]
     data_dir: Option<PathBuf>,
     #[arg(long)]
     dark: bool,
+    /// Install a newer signed release when one is offered, then reopen Junban.
+    #[arg(long)]
+    update: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -46,6 +53,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .worker_threads(2)
         .enable_all()
         .build()?;
+    if args.update {
+        let reopen = std::env::args_os()
+            .skip(1)
+            .filter(|argument| argument != "--update")
+            .collect();
+        runtime.block_on(update::install_newer(reopen))?;
+        println!("No update is available.");
+        return Ok(());
+    }
     let mut session = runtime.block_on(Session::connect(TargetOptions::with_defaults(
         args.data_dir,
         None,

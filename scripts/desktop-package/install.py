@@ -150,7 +150,7 @@ def expanded(artifact, kind, work):
         yield root, Scanner().tree(root)
 
 
-def install(artifact, source, kind):
+def install(artifact, source, kind, product="Junban"):
     if kind == "deb":
         subprocess.run(["sudo", "-n", "dpkg", "--install", artifact], check=True, timeout=120)
         return Path("/")
@@ -160,13 +160,13 @@ def install(artifact, source, kind):
             raise ScanError(f"refusing to overwrite a prior install: {destination}")
         command("ditto", "--rsrc", "--extattr", "--acl", source, destination)
         return destination
-    destination = Path(os.environ["LOCALAPPDATA"]) / "Junban"
+    destination = Path(os.environ["LOCALAPPDATA"]) / product
     if destination.exists():
         raise ScanError(f"refusing to overwrite a prior install: {destination}")
     # /S only removes prompts; no /D or alternate install mode.
     subprocess.run([artifact, "/S"], check=True, timeout=180)
     installed = powershell(
-        "$p='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Junban'; "
+        f"$p='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{product}'; "
         "(Get-ItemPropertyValue -LiteralPath $p -Name InstallLocation).Trim('\"')"
     )
     if Path(installed) != destination:

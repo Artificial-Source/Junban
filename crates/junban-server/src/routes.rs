@@ -3825,28 +3825,54 @@ pub async fn create_backup(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Response, ApiError> {
+    use crate::diagnostics::DiagnosticSeverity::{Info, Warning};
+
+    state.log_diagnostic(
+        Info,
+        "backup_requested",
+        Some(&request_id.0),
+        "Backup request started.",
+    );
+    let result = prepare_backup_response(&state, &request_id).await;
+    let status = match &result {
+        Ok(response) => response.status(),
+        Err(error) => error.status,
+    };
+    state.log_diagnostic(
+        if status.is_success() { Info } else { Warning },
+        "backup_response",
+        Some(&request_id.0),
+        &format!("Backup response headers ready: HTTP {}.", status.as_u16()),
+    );
+    result
+}
+
+async fn prepare_backup_response(
+    state: &ServerState,
+    request_id: &RequestId,
+) -> Result<Response, ApiError> {
     if state.maintenance().maintenance_active() || !state.maintenance().is_normal() {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "maintenance_mode",
             "server is temporarily unavailable for maintenance",
             true,
-            &request_id,
+            request_id,
         ));
     }
-    let permit = staged_artifact_permit(&state, &request_id)?;
+    let permit = staged_artifact_permit(state, request_id)?;
     let staged = state
         .service
         .create_backup()
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
+        .map_err(|error| ApiError::from_app(error, request_id))?;
     let download = StagedDownload::open(staged, permit).await.map_err(|_| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "storage_error",
             "could not open staged backup",
             true,
-            &request_id,
+            request_id,
         )
     })?;
     let stamp = Timestamp::now().to_string().replace(':', "-");

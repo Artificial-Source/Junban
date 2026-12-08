@@ -1,6 +1,7 @@
 """Installed Linux suite. Only synthetic data; no injected JS, IPC or browser surrogate."""
 import json
 import os
+import re
 import socket
 import subprocess
 import time
@@ -39,30 +40,95 @@ def observe_task(title):
     return ui.observe('Complete task: ' + title)
 
 
+def static_text(node):
+    # Only call on a notice or static text, never an input or document.
+    text = node.get_text_iface()
+    return (ui.Atspi.Text.get_text(text, 0, 256) if text else node.get_name()) or ''
+
+
+def download_notices(dialog):
+    role = ui.Atspi.Role
+    for node in ui.walk(dialog):
+        try:
+            kind = node.get_role()
+            if kind not in (role.ALERT, role.NOTIFICATION, role.STATUS_BAR):
+                continue
+            for child in ui.walk(node):
+                if child != node and child.get_role() not in (role.PARAGRAPH, role.STATIC, role.TEXT):
+                    continue
+                message = static_text(child).replace('\ufffc', '').strip()
+                if message and (kind != role.STATUS_BAR or message == 'Download cancelled.'):
+                    yield message
+                    break
+        except GLib.Error:  # React can replace a live region between AT-SPI calls.
+            continue
+
+
+def backup_request_diagnostic():
+    """Read the isolated owner's operator-visible ring, not its credentials or data."""
+    button = ui.find('Diagnostics', role='push button', onscreen=False)
+    if button is None:
+        return 'diagnostic tab unavailable'
+    ui.click_node(button)
+
+    def loaded():
+        refresh = ui.find('Refresh', role='push button', onscreen=False)
+        return refresh and refresh.get_state_set().contains(ui.Atspi.StateType.ENABLED)
+
+    ui.until('backup diagnostic snapshot', loaded, timeout=3)
+    if ui.find('Server diagnostics are unavailable.', prefix=True, onscreen=False):
+        return 'server diagnostic snapshot unavailable'
+    heading = ui.find('Server events', role='heading', onscreen=False)
+    return backup_progress(heading.get_parent()) if heading else 'server events unavailable'
+
+
+def backup_progress(entries):
+    requests = {}
+    for node in ui.walk(entries):
+        if node.get_role() != ui.Atspi.Role.PARAGRAPH:
+            continue
+        phase = static_text(node)
+        if phase != 'Backup request started.' and not re.fullmatch(r'Backup response headers ready: HTTP \d{3}\.', phase):
+            continue
+        # WebKit may drop list semantics for unstyled markers, and flatten
+        # the metadata spans. Only release a whitelisted phase, not row text.
+        row = node.get_parent()
+        pattern = r'\breq ([0-9a-f-]{36})[\s\ufffc]+' + re.escape(phase)
+        identity = re.search(pattern, row.get_name() or '') or re.search(pattern, static_text(row))
+        requests.setdefault(identity[1] if identity else None, []).append(phase)
+    if not requests:
+        return 'no admitted backup request observed'
+    if None in requests:
+        return 'Observed without request correlation: ' + ' '.join(requests[None])
+    if len(requests) != 1:
+        return 'multiple backup request IDs; outcome ambiguous'
+    phases = next(iter(requests.values()))
+    if phases == ['Backup request started.']:
+        return 'Backup request started; no response headers observed.'
+    return ' '.join(phases)
+
+
 def download_from_button(name, label, destination):
     # The Data panel scrolls inside its dialog. Screen coordinates taken
     # immediately after scroll_to need not hit the named button. A real Enter
     # on the focused control still passes through WebKit's trusted click gate.
     button = ui.observe(name, role='push button', onscreen=False)
+    dialog = ui.observe('Settings', role='dialog', onscreen=False)
+    previous = set(download_notices(dialog))
     require(button.grab_focus(), f'cannot focus {name}')
     ui.until(f'{name} keyboard focus', lambda: button.get_state_set().contains(ui.Atspi.StateType.FOCUSED))
     ui.key('Return')
-    try:
-        return ui.until(label, destination)
-    except TimeoutError as exc:
-        # Distinguish a product-reported denial/failure from a missing file.
-        # Read only the settings alert, never fields, tokens or backup bytes.
-        alert = ui.find(role='alert', onscreen=False)
-        if alert is not None:
-            nodes = [alert]
-            while nodes:
-                node = nodes.pop()
-                text = node.get_text_iface()
-                message = ui.Atspi.Text.get_text(text, 0, 256) if text else node.get_name()
-                if message:
-                    raise RuntimeError(f'{label}: {message}') from exc
-                nodes.extend(node.get_child_at_index(i) for i in range(node.get_child_count()))
-        raise
+
+    def outcome():
+        result = destination()
+        if result:
+            return result
+        for message in download_notices(dialog):
+            if message not in previous:
+                raise RuntimeError(f'{label}: {message}')
+        return None
+
+    return ui.until(label, outcome)
 
 
 def export(title):
@@ -185,6 +251,17 @@ def enable_autostart(args):
     return command, shot
 
 
+def type_on_capture_focus(text):
+    title = 'Junban Quick Capture'
+    window = ui.until('global shortcut opens capture', lambda: ui.windows(title))[0]
+    ui.until('capture foreground', lambda: ui.out('xdotool', 'getactivewindow', check=False) == window)
+    # Deliver real keys to the foreground, not to a located or clicked DOM input.
+    ui.type_text(text)
+    frame = ui.observe(title, role='frame')
+    field = ui.observe('Task', role='entry', root=frame)
+    ui.until('all first-focus keys arrived', lambda: ui.Atspi.Text.get_text(field.get_text_iface(), 0, -1) == text)
+
+
 def hidden_capture(args, evidence, command):
     with launch(Path(command[0]), command[1:]) as (guard, receipt):
         owner = ui.until('hidden owner', lambda: runtime(DATA(), receipt['pid']))
@@ -193,10 +270,20 @@ def hidden_capture(args, evidence, command):
         evidence['hidden_login_launch'] = dict(classification='stand-in', command=command,
                                                detail='executed registered OS entry; no actual login or first-frame flash observation')
         ui.key('ctrl+shift+space')
-        ui.until('global shortcut opens capture', lambda: ui.windows('Junban Quick Capture'))
-        ui.observe('Task', role='entry')
+        # Known cold-load failure: opt in to assert the first keys without waiting
+        # for the DOM. Keep the ordinary capture/save journey independently gated.
+        first_focus = os.environ.get('JUNBAN_QA_FIRST_FOCUS') == '1'
+        if first_focus:
+            type_on_capture_focus('Capture citron today')
+            evidence['type_on_capture_focus'] = dict(classification='real', verified='exact draft received at first foreground')
+        else:
+            evidence['type_on_capture_focus'] = dict(classification='skipped',
+                reason='Known cold-load loss before capture.html commits; set JUNBAN_QA_FIRST_FOCUS=1 to reproduce.')
+            ui.until('global shortcut opens capture', lambda: ui.windows('Junban Quick Capture'))
+            ui.observe('Task', role='entry')
         shot = picture(args, 'capture-at-login', 'Junban Quick Capture')
-        ui.type_text('Capture citron today')  # Do not focus the input: witness autofocus.
+        if not first_focus:
+            ui.type_text('Capture citron today')  # Witness autofocus without clicking the input.
         ui.key('Return')
         ui.until('successful capture hides', lambda: not ui.windows('Junban Quick Capture'))
         require(not ui.windows('Junban'), 'capture opened the main workspace')
@@ -216,7 +303,14 @@ def hidden_capture(args, evidence, command):
 def backup_restore(args, evidence, guard, owner, *, hidden=False):
     settings('Data')
     path = Path.home() / 'Downloads/junban.junban-backup'
-    download_from_button('Create backup', 'completed native backup', path.is_file)
+    try:
+        download_from_button('Create backup', 'completed native backup', path.is_file)
+    except (RuntimeError, TimeoutError) as failure:
+        try:
+            diagnostic = backup_request_diagnostic()
+        except (GLib.Error, TimeoutError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            diagnostic = f'diagnostic snapshot unavailable ({type(exc).__name__})'
+        raise RuntimeError(f'{failure}; server: {diagnostic}') from failure
     with path.open('rb') as f:
         require(f.read(4) == b'JNBK', 'not a complete backup envelope')
     evidence['backup_download'] = dict(classification='real', bytes=path.stat().st_size, sha256=digest(path))

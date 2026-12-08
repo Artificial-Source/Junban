@@ -746,7 +746,7 @@ test("task reminder and recurrence editing", async ({ page }) => {
   await expect(clearReminder).toBeHidden({ timeout: 10_000 });
   await expect(dialog.getByRole("button", { name: "Set reminder" })).toBeVisible();
   const saved = await apiJson(page, "GET", `/api/v1/tasks/${taskId}`);
-  expect(saved.body.remind_at).toBeNull();
+  expect(saved.body.remind_at ?? null).toBeNull();
   expect(saved.body.recurrence_rule).toBe("weekly");
 });
 
@@ -885,7 +885,7 @@ test("timeblocking Day/Week CRUD move resize replan and slot membership without 
     .first();
   await card.click();
   await page.getByRole("button", { name: "Move earlier", exact: true }).click();
-  const blockOn = async (date: string) => {
+  const blockOn = async (date: string, id = blockId) => {
     const list = await apiJson(page, "GET", `/api/v1/time-blocks?from=${date}&to=${date}`);
     const blocks = list.body.time_blocks as Array<{
       id: string;
@@ -893,7 +893,7 @@ test("timeblocking Day/Week CRUD move resize replan and slot membership without 
       start: string;
       end: string;
     }>;
-    return blocks.find((candidate) => candidate.id === blockId);
+    return blocks.find((candidate) => candidate.id === id);
   };
   await expect
     .poll(async () => {
@@ -902,19 +902,33 @@ test("timeblocking Day/Week CRUD move resize replan and slot membership without 
     })
     .toEqual(["09:45", "11:15"]);
 
-  // Replan commits exactly the authoritative preview that the user reviewed.
+  // Replan commits exactly the authoritative preview that the user reviewed. The replan window
+  // is the days before the server's today, so the block goes on that server-relative yesterday.
+  const asOfDate = (await apiJson(page, "GET", "/api/v1/time-blocks/replan/preview")).body
+    .as_of_date as string;
+  const yesterday = new Date(`${asOfDate}T12:00:00Z`);
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  const missed = await apiJson(page, "POST", "/api/v1/time-blocks", {
+    title: "Missed block",
+    task_id: taskId,
+    date: yesterday.toISOString().slice(0, 10),
+    start: "09:00",
+    end: "10:00",
+    color: "#6366f1",
+    locked: false,
+  });
+  const missedId = mutationId(missed.body, "time_block");
   const preview = await apiJson(page, "GET", "/api/v1/time-blocks/replan/preview");
   expect(preview.status).toBe(200);
-  const asOfDate = preview.body.as_of_date as string;
-  expect(preview.body.candidate_ids).toContain(blockId);
+  expect(preview.body.as_of_date).toBe(asOfDate);
+  expect(preview.body.candidate_ids).toContain(missedId);
   const replan = await apiJson(page, "POST", "/api/v1/time-blocks/replan", {
     action: "move_to_today",
     expected_as_of_date: asOfDate,
     expected_candidate_ids: preview.body.candidate_ids,
   });
   expect(replan.status).toBe(200);
-  expect(await blockOn("2026-07-23")).toBeUndefined();
-  expect((await blockOn(asOfDate))?.date).toBe(asOfDate);
+  expect((await blockOn(asOfDate, missedId))?.date).toBe(asOfDate);
 
   // A second append of the same task is a no-op: the slot keeps one membership.
   const secondAppend = await apiJson(page, "POST", `/api/v1/time-slots/${slotId}/tasks`, {

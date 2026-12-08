@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Response } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
@@ -520,7 +520,9 @@ async function waitForAppShell(page: Page) {
     .toBe(true);
 }
 
-const nudgeReads = new WeakMap<Page, Response[]>();
+// The rules of every nudges read, parsed when it arrives: a body is gone after a navigation.
+// A read the page navigated away from before it was parsed is null.
+const nudgeReads = new WeakMap<Page, Array<Promise<unknown[] | null>>>();
 
 async function openView(page: Page, path: string, theme: Theme, viewport = DESKTOP) {
   await page.setViewportSize(viewport);
@@ -528,11 +530,16 @@ async function openView(page: Page, path: string, theme: Theme, viewport = DESKT
   await page.goto(url);
   await waitForAppShell(page);
   await applyTheme(page, theme);
-  const reads: Response[] = [];
+  const reads: Array<Promise<unknown[] | null>> = [];
   nudgeReads.set(page, reads);
   page.on("response", (response) => {
     if (new URL(response.url()).pathname === "/api/v1/nudges" && response.ok()) {
-      reads.push(response);
+      reads.push(
+        response.json().then(
+          (body: { rules: unknown[] }) => body.rules,
+          () => null,
+        ),
+      );
     }
   });
   await page.reload();
@@ -549,8 +556,14 @@ async function settle(page: Page) {
 async function dismissNudges(page: Page) {
   // The shell shows one toast per nudge rule the owner returned, one after another.
   const reads = nudgeReads.get(page) ?? [];
-  await expect.poll(() => reads.length).toBeGreaterThan(0);
-  const { rules } = (await reads[reads.length - 1]!.json()) as { rules: unknown[] };
+  let rules: unknown[] = [];
+  await expect
+    .poll(async () => {
+      const parsed = (await Promise.all(reads)).filter((read) => read !== null);
+      rules = parsed.at(-1) ?? [];
+      return parsed.length;
+    })
+    .toBeGreaterThan(0);
   const dismiss = page.getByRole("button", { name: "Dismiss", exact: true });
   for (let shown = 0; shown < rules.length; shown++) {
     await dismiss.last().click();

@@ -17,6 +17,7 @@ const testEnvironment = (
 ).process.env;
 const patchTask = vi.fn();
 const reload = vi.fn();
+let dueDate: string | null;
 
 vi.mock("../hooks/useViewTasks", () => ({
   useViewTasks: () => ({
@@ -30,7 +31,7 @@ vi.mock("../hooks/useViewTasks", () => ({
         sort_order: 0,
         status: "pending",
         priority: 1,
-        due_date: "2026-07-24",
+        due_date: dueDate,
         created_at: "2026-07-23T00:00:00Z",
         updated_at: "2026-07-23T00:00:00Z",
         revision: 1,
@@ -67,6 +68,7 @@ beforeEach(() => {
   testEnvironment.TZ = "America/Los_Angeles";
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-07-24T00:30:00Z"));
+  dueDate = "2026-07-24";
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -87,13 +89,12 @@ afterEach(() => {
 
 describe("Matrix keyboard move", () => {
   it("moves a task through the keyboard menu and awaits the mutation", async () => {
-    render(
-      createElement(Matrix, {
-        onToggleTask: async () => true,
-        onSelectTask: () => {},
-        selectedTaskId: null,
-      }),
-    );
+    const props = {
+      onToggleTask: async () => true,
+      onSelectTask: () => {},
+      selectedTaskId: null,
+    };
+    render(createElement(Matrix, props));
 
     const moveBtn = container.querySelector(
       'button[aria-label="Move task Urgent important"]',
@@ -119,6 +120,13 @@ describe("Matrix keyboard move", () => {
       "Move matrix task",
     );
     expect(reload).toHaveBeenCalled();
+
+    vi.advanceTimersToNextFrame();
+    dueDate = null;
+    render(createElement(Matrix, props));
+    expect(document.activeElement).toBe(
+      container.querySelector('[aria-label="Tasks in Schedule"] button[aria-haspopup="menu"]'),
+    );
   });
 
   it("uses the server list date when the browser timezone is one day behind", async () => {

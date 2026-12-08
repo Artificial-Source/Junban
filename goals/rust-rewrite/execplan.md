@@ -724,6 +724,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 
 ## Progress
 
+- Linux installed backup investigation: five CI failures ended before the restore picker; the same package executable passed on retry. Zero failures in eight constrained private-X11 runs or [twelve hosted reruns](https://github.com/Artificial-Source/Junban/actions/runs/47856826092). The underlying intermittent cause remains unknown. Capture scoped AT-SPI errors and authenticated backup request/response progress on the next failure; retain the file and restore gates and their existing deadlines.
 - [x] User scope and repository transition decisions recorded.
 - [x] Legacy repository made private and archived.
 - [x] Fresh repository created privately pending coherent foundation.
@@ -887,6 +888,7 @@ Track findings by stable ID as open, fixed, rejected or deferred with reasons. A
 
 ## Decision log
 
+- 2026-12-07: preserve [move-menu focus](../../docs/accessibility.md#requirements) regardless of whether the owner acknowledges the move before or after the refreshed Board or Matrix appears. Keep the [phone Board scenario](../../tests/e2e/product-planning.spec.ts) and its existing focus assertion.
 - 2026-12-03 (audit distribution decision): keep the [Piper and Kokoro speech assets and the embedded Mozilla engine in the signed import guest](evidence/audit-closeout.md#open-before-release-bundled-speech-assets) as a material open-before-release item. Package-level license declarations don't establish the corresponding source of all embedded components. Continue the unsigned build rehearsal; do not publish an installer or choose a new engine or network dependency on the owner's behalf.
 - 2026-12-03 (RC ownership): keep bounded rediscovery when a desktop, server or persistent MCP session holds the lock but has not yet published its listener. A losing fallback never retries opening SQLite or attaches to a one-shot CLI owner during shutdown; it returns `profile_busy` instead.
 - 2026-12-03 (RC visual review under the owner's 2026-11-25 approval): keep three new, versioned `release-candidate/` references from `d40e07b`: the week toolbar adds **Add block** without changing the seven-day grid, Features starts with workspace setup collapsed, and Diagnostics adds **Copy report**, system totals, server events and credits. Keep the historical references and comparison thresholds unchanged. This decision covers these three differences only, not the keyboard, forced-colors or installed checks.

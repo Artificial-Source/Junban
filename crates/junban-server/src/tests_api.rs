@@ -424,7 +424,7 @@ async fn bearer_authentication_and_bounded_limiter_fail_closed() {
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(json(limited).await["error"]["retryable"], true);
 
-    // A flood of bad bearers is still answered, but no longer recorded one by one.
+    // A flood of bad bearers is still answered, but only counted, not recorded one by one.
     for _ in 0..50 {
         let again = context
             .request(
@@ -436,12 +436,17 @@ async fn bearer_authentication_and_bounded_limiter_fail_closed() {
             .await;
         assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
     }
-    let recorded = |code: &str| {
-        let entries = context.state.diagnostics.snapshot();
-        entries.iter().filter(|entry| entry.code == code).count()
+    let entries = context.state.diagnostics.snapshot();
+    let recorded = |code: &str| -> Vec<_> {
+        let matching = entries.iter().filter(|entry| entry.code == code);
+        matching.collect()
     };
-    assert_eq!(recorded("authentication_required"), AUTH_ATTEMPTS);
-    assert_eq!(recorded("auth_rate_limited"), 1);
+    assert_eq!(recorded("authentication_required").len(), AUTH_ATTEMPTS);
+    let limited = recorded("auth_rate_limited");
+    assert_eq!(limited.len(), 2, "{limited:?}");
+    assert!(limited[0].request_id.is_some());
+    assert_eq!(limited[1].request_id, None);
+    assert!(limited[1].message.starts_with("50 more "), "{limited:?}");
 
     let valid = context
         .request(

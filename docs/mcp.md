@@ -60,7 +60,11 @@ Two things must both be true before the assistant can create, edit or delete:
 
 Without `--allow-writes` the write tools are not listed and cannot be called, whatever the credential allows. This matters because an assistant acts on what it reads: a task title or an imported note can contain instructions, and an assistant that follows them should find nothing that can change your data.
 
-With writes on, a tool that deletes takes a `confirm` word such as `confirm:"delete"`. The assistant writes that word itself, so it only catches a mistaken call. It is not a security control. If your client supports MCP elicitation, Junban also asks **you** before each delete and refuses with `confirmation_declined` unless you allow it. In a client without elicitation nobody is asked.
+With writes on, a tool that deletes takes a `confirm` word such as `confirm:"delete"`. The assistant writes that word itself, so it only catches a mistaken call. It is not a security control.
+
+If your client can show an MCP elicitation form, Junban also asks **you** before each delete and before every undo, because undoing a creation deletes what was created. The question shows the whole request. For a list, such as the tasks of a bulk delete, it gives the count first and then every entry, with nothing left out. Junban refuses with `confirmation_declined` unless you allow it.
+
+If your client has no elicitation, or offers only URL elicitation, Junban cannot ask you. A delete or an undo then runs on the assistant's request alone. Use your client's own tool approval for those calls (Junban marks them destructive), or leave writes off.
 
 To disconnect, run these yourself in the same checkout, using the same profile as above. Replace `ID` with the credential ID. Remove the entry from the client configuration.
 
@@ -131,7 +135,7 @@ MCP offers tools allowed by the live principal, never operator-only tools. Tools
 
 `tools/call` limits arguments after JSON decode and the complete serialized `CallToolResult` to 2 MiB each. An oversized success becomes a small `result_too_large` tool error. Local planning validates arguments once, preserving the operation ID. Destructive variants such as deleting unfinished time blocks require `confirm:"delete"`; preview and ordinary moves do not.
 
-A call that carries the `confirm` word is put to the person when the client declares the `elicitation` capability. On protocol versions before `2026-07-28` Junban sends an `elicitation/create` request and waits. From `2026-07-28` it returns `resultType: "input_required"` with one `inputRequests.confirm` entry, and the client repeats the call with the answer in `inputResponses.confirm`. Only `action: "accept"` with `allow: true` proceeds. Anything else, or a failed request, ends the call without running the tool.
+A call that carries the `confirm` word, and every `undo_operation` call, is put to the person when the client declares the `elicitation` capability with form mode. A capability that names no mode means forms. A client that declares only `url` mode is treated like one without elicitation: the call runs without a question. The message is never shortened: it gives the length of each list argument, then every argument in full. On protocol versions before `2026-07-28` Junban sends an `elicitation/create` request and waits. From `2026-07-28` it returns `resultType: "input_required"` with one `inputRequests.confirm` entry, and the client repeats the call with the answer in `inputResponses.confirm`. Only `action: "accept"` with `allow: true` proceeds. Anything else, or a failed request, ends the call without running the tool.
 
 ### Read before writing
 

@@ -499,8 +499,9 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             never_retry: false,
             confirm_value: Some("delete"),
         },
+        // Undoing a creation deletes what was created.
         "undo_operation" => {
-            mutation_no_body("Undo a prior mutation by source operation ID", false, false)
+            mutation_no_body("Undo a prior mutation by source operation ID", true, false)
         }
 
         // Organization / catalog

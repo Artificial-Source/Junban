@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as SyncMutex};
 
-use junban_cli::catalog::wrappers::WRAPPER_CONFIRM;
 use junban_cli::executor::ExportDirectory;
 use junban_cli::{CliError, PrincipalCapabilities, Session, TargetOptions, catalog};
 use rmcp::{
@@ -303,10 +302,9 @@ impl ServerHandler for JunbanMcpServer {
             Ok(input) => input,
             Err(error) => return Ok(cli_error_to_tool_result(&error).into()),
         };
-        // A guarded tool takes the confirm word only for a call that deletes. The model
-        // wrote that word, so where the client can ask, the person decides.
-        let question = (tool.execution.confirm_value.is_some()
-            && input.get(WRAPPER_CONFIRM).is_some()
+        // The model chose this call and wrote any confirm word in it, so where the
+        // client can ask, the person decides whether it may delete.
+        let question = (confirmation::can_delete(tool, &input)
             && confirmation::client_can_ask(&context))
         .then(|| confirmation::question(name, &input));
 

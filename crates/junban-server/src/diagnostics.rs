@@ -47,10 +47,19 @@ pub struct DiagnosticRing {
 
 #[derive(Default)]
 struct Rings {
-    /// Arrival number of the next entry. It orders both rings in one snapshot.
+    /// Arrival number of the next entry. It orders everything in one snapshot.
     next: u64,
     entries: VecDeque<(u64, DiagnosticEntry)>,
     refused: VecDeque<(u64, DiagnosticEntry)>,
+    uncounted: Option<Tally>,
+}
+
+/// Refusals that got no entry each, reported as one running total.
+struct Tally {
+    arrival: u64,
+    latest: Timestamp,
+    code: &'static str,
+    count: u64,
 }
 
 impl DiagnosticRing {
@@ -82,6 +91,20 @@ impl DiagnosticRing {
             Some(request_id),
             message,
         );
+    }
+
+    /// Count a refusal that gets no entry of its own. The snapshot reports the
+    /// total since the last clear as one entry, dated by the latest refusal.
+    pub fn count_refused(&self, code: &'static str) {
+        let mut rings = self.rings.lock().expect("diagnostics ring poisoned");
+        let count = rings.uncounted.as_ref().map_or(0, |tally| tally.count);
+        rings.uncounted = Some(Tally {
+            arrival: rings.next,
+            latest: Timestamp::now(),
+            code,
+            count: count.saturating_add(1),
+        });
+        rings.next += 1;
     }
 
     fn push(
@@ -117,12 +140,24 @@ impl DiagnosticRing {
     #[must_use]
     pub fn snapshot(&self) -> Vec<DiagnosticEntry> {
         let rings = self.rings.lock().expect("diagnostics ring poisoned");
-        let mut entries: Vec<_> = rings.entries.iter().chain(&rings.refused).collect();
+        let tally = rings.uncounted.as_ref().map(|tally| {
+            let entry = DiagnosticEntry {
+                timestamp: tally.latest.to_string(),
+                severity: DiagnosticSeverity::Warning,
+                code: tally.code.to_owned(),
+                request_id: None,
+                message: format!(
+                    "{} more refused requests were counted without an entry each",
+                    tally.count
+                ),
+            };
+            (tally.arrival, entry)
+        });
+        let mut entries: Vec<_> = (rings.entries.iter().chain(&rings.refused).cloned())
+            .chain(tally)
+            .collect();
         entries.sort_unstable_by_key(|(arrival, _)| *arrival);
-        entries
-            .into_iter()
-            .map(|(_, entry)| entry.clone())
-            .collect()
+        entries.into_iter().map(|(_, entry)| entry).collect()
     }
 
     /// Drop all retained entries.
@@ -130,6 +165,7 @@ impl DiagnosticRing {
         let mut rings = self.rings.lock().expect("diagnostics ring poisoned");
         rings.entries.clear();
         rings.refused.clear();
+        rings.uncounted = None;
     }
 }
 

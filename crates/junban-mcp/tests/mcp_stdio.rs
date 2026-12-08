@@ -1437,8 +1437,37 @@ fn without_allow_writes_the_operator_session_only_reads() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// Call `delete_task` with the right confirm word, answer the question the
-/// server sends for the person, and return the tool result.
+/// Call a tool, answer the question the server sends for the person, and return
+/// that question's message with the tool result.
+fn call_answering(
+    stdin: &mut impl Write,
+    reader: &mut impl BufRead,
+    deadline: Instant,
+    id: u64,
+    params: Value,
+    answer: Value,
+) -> (String, Value) {
+    write_rpc(
+        stdin,
+        &json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}),
+    );
+    let question = read_rpc_line(reader, deadline);
+    assert_eq!(question["method"], "elicitation/create", "{question}");
+    assert_eq!(
+        question["params"]["requestedSchema"]["required"],
+        json!(["allow"])
+    );
+    let message = question["params"]["message"].as_str().unwrap().to_owned();
+    write_rpc(
+        stdin,
+        &json!({"jsonrpc": "2.0", "id": question["id"], "result": answer}),
+    );
+    let response = read_rpc_line(reader, deadline);
+    assert_eq!(response["id"], id, "{response}");
+    (message, response)
+}
+
+/// Call `delete_task` with the right confirm word and answer for the person.
 fn delete_task_answering(
     stdin: &mut impl Write,
     reader: &mut impl BufRead,
@@ -1447,32 +1476,12 @@ fn delete_task_answering(
     task_id: &str,
     answer: Value,
 ) -> Value {
-    write_rpc(
-        stdin,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "tools/call",
-            "params": {"name":"delete_task","arguments":{"task_id":task_id,"confirm":"delete"}}
-        }),
-    );
-    let question = read_rpc_line(reader, deadline);
-    assert_eq!(question["method"], "elicitation/create", "{question}");
-    let message = question["params"]["message"].as_str().unwrap();
+    let params = json!({"name":"delete_task","arguments":{"task_id":task_id,"confirm":"delete"}});
+    let (message, response) = call_answering(stdin, reader, deadline, id, params, answer);
     assert!(
         message.contains("delete_task") && message.contains(task_id),
         "{message}"
     );
-    assert_eq!(
-        question["params"]["requestedSchema"]["required"],
-        json!(["allow"])
-    );
-    write_rpc(
-        stdin,
-        &json!({"jsonrpc": "2.0", "id": question["id"], "result": answer}),
-    );
-    let response = read_rpc_line(reader, deadline);
-    assert_eq!(response["id"], id, "{response}");
     response
 }
 
@@ -1589,6 +1598,168 @@ fn guarded_tool_asks_through_a_repeated_call_on_the_stateless_protocol() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn undo_waits_for_the_person_because_it_can_delete() {
+    let root = unique_temp("ask-person-undo");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    initialize_with(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        json!({"elicitation": {}}),
+    );
+    let created = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        2,
+        "tools/call",
+        json!({"name":"create_task","arguments":{"title":"Keep me"}}),
+    );
+    let task_id = extract_task_id(&created);
+    let operation_id = created["result"]["structuredContent"]["event"]["operation_id"]
+        .as_str()
+        .unwrap();
+    // Undoing the creation would delete the task, and the tool takes no confirm word.
+    let undo = json!({"name":"undo_operation","arguments":{"source_operation_id":operation_id}});
+
+    let (message, declined) = call_answering(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        3,
+        undo.clone(),
+        json!({"action": "decline"}),
+    );
+    assert!(
+        message.contains("undo_operation") && message.contains(operation_id),
+        "{message}"
+    );
+    assert_eq!(
+        tool_error(&declined)["error"]["code"],
+        "confirmation_declined"
+    );
+    let list = json!({"name":"list_tasks","arguments":{}});
+    let kept = rpc(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        4,
+        "tools/call",
+        list.clone(),
+    );
+    assert_eq!(
+        kept["result"]["structuredContent"]["tasks"][0]["id"],
+        task_id.as_str(),
+        "{kept}"
+    );
+
+    let (_, allowed) = call_answering(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        5,
+        undo,
+        json!({"action": "accept", "content": {"allow": true}}),
+    );
+    assert_eq!(allowed["result"]["isError"], false, "{allowed}");
+    let gone = rpc(&mut stdin, &mut reader, deadline, 6, "tools/call", list);
+    assert_eq!(
+        gone["result"]["structuredContent"]["tasks"],
+        json!([]),
+        "{gone}"
+    );
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bulk_delete_question_counts_and_shows_every_task() {
+    let root = unique_temp("ask-person-bulk");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    initialize_with(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        json!({"elicitation": {}}),
+    );
+    let task_ids: Vec<String> = (0..40)
+        .map(|task| format!("018f0000-0000-7000-8000-{task:012x}"))
+        .collect();
+
+    let (message, declined) = call_answering(
+        &mut stdin,
+        &mut reader,
+        deadline,
+        2,
+        json!({"name":"bulk_tasks","arguments":{
+            "task_ids": task_ids, "action": {"type": "delete"}, "confirm": "delete"
+        }}),
+        json!({"action": "decline"}),
+    );
+    // The answer covers all forty, so the person sees the total and each one.
+    assert!(message.contains("task_ids: 40 listed"), "{message}");
+    for task_id in &task_ids {
+        assert!(
+            message.contains(task_id),
+            "{task_id} missing from {message}"
+        );
+    }
+    assert_eq!(
+        tool_error(&declined)["error"]["code"],
+        "confirmation_declined"
+    );
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_client_that_cannot_show_a_form_keeps_the_confirm_word_alone() {
+    // No elicitation at all, and URL elicitation only: neither can show the question.
+    for capabilities in [json!({}), json!({"elicitation": {"url": {}}})] {
+        let root = unique_temp("cannot-ask");
+        let profile = root.join("profile");
+        write_operator_token(&profile);
+        let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+        let deadline = Instant::now() + Duration::from_secs(45);
+        initialize_with(&mut stdin, &mut reader, deadline, capabilities);
+        let created = rpc(
+            &mut stdin,
+            &mut reader,
+            deadline,
+            2,
+            "tools/call",
+            json!({"name":"create_task","arguments":{"title":"Delete me"}}),
+        );
+        let task_id = extract_task_id(&created);
+
+        // `rpc` takes the next frame as the answer, so a question would fail here.
+        let deleted = rpc(
+            &mut stdin,
+            &mut reader,
+            deadline,
+            3,
+            "tools/call",
+            json!({"name":"delete_task","arguments":{"task_id":task_id,"confirm":"delete"}}),
+        );
+        assert_eq!(deleted["result"]["isError"], false, "{deleted}");
+
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[test]

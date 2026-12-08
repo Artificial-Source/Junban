@@ -33,7 +33,7 @@ Both share one catalog and one HTTP owner path. Do not open SQLite directly.
 - Civil dates: `YYYY-MM-DD`. Instants: RFC 3339 with offset/`Z`.
 - Use `bulk_tasks` with the `schedule` action to change due dates (up to 500 unique IDs per call). Use `reschedule_reminder` to set the first reminder or replace it without changing the due date. Read back the exact affected IDs.
 - Delete, restore, revoke, clear and rotation take the documented, operation-specific `confirm` value. Export and backup instead take `overwrite: true` only when replacing an existing file is intended.
-- The client may ask the person to allow an MCP delete. `confirmation_declined` means they said no: stop, don't retry.
+- The client may ask the person to allow an MCP delete or undo. `confirmation_declined` means they said no: stop, don't retry.
 - Prefer idempotent tools when retries are likely. Do not blindly retry restore.
 - Of the CLI and MCP surfaces, only the CLI offers operator administration (restore, rotation, credential administration, host policy, diagnostics). Never switch to it to bypass a scoped denial.
 - For MCP backups/exports the host must configure `--export-dir`; send only a bare output filename inside that dedicated directory. Do not use a tool argument to choose the root.

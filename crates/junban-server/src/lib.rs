@@ -84,7 +84,7 @@ use utoipa::{
 use uuid::Uuid;
 
 use crate::authz::{AuthorizationDecision, Principal, authorize, classify_request};
-use crate::credentials::bearer_matches;
+use crate::credentials::{bearer_has_digest, bearer_matches};
 use crate::diagnostics::{DIAGNOSTIC_RING_CAPACITY, DiagnosticRing};
 use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
@@ -240,11 +240,11 @@ impl TokenRotationReceipt {
     }
 
     fn token_is_previous(&self, token: &str) -> bool {
-        self.previous_token_sha256 == sha256_hex(token.as_bytes())
+        bearer_has_digest(token, &self.previous_token_sha256)
     }
 
     fn token_is_issued(&self, token: &str) -> bool {
-        self.new_token_sha256 == sha256_hex(token.as_bytes())
+        bearer_has_digest(token, &self.new_token_sha256)
     }
 }
 
@@ -2190,6 +2190,7 @@ async fn security_guard(
                 let rejection = state.auth_limiter.reject();
                 let error = rejection.error(&request_id);
                 return if rejection == AuthRejection::StillLimited {
+                    state.diagnostics.count_refused(error.envelope.error.code);
                     secure_response(error.into_response(), &request_id)
                 } else {
                     refuse(&state, error, &request_id)

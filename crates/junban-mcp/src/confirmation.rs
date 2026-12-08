@@ -1,11 +1,14 @@
 //! Ask the person, not the model, before a tool deletes.
 //!
 //! A tool's `confirm` word is written by the same model that chose the tool, so it
-//! only catches a mistaken call. A client that supports MCP elicitation can put the
-//! question to the person instead. Other clients keep the word alone.
+//! only catches a mistaken call. A client that can show an MCP elicitation form puts
+//! the question to the person instead. A client that cannot, including one that
+//! offers only URL elicitation, keeps the word alone and nobody is asked.
 
 use std::collections::BTreeMap;
 
+use junban_cli::ToolDefinition;
+use junban_cli::catalog::wrappers::WRAPPER_CONFIRM;
 use rmcp::{
     ErrorData as McpError, RoleServer,
     model::{
@@ -22,14 +25,21 @@ use serde_json::Value;
 const QUESTION: &str = "confirm";
 /// The one checkbox the person ticks to agree.
 const ALLOW: &str = "allow";
-/// Enough to recognize the call without flooding the client's dialog.
-const MAX_SHOWN_ARGUMENT_BYTES: usize = 400;
+/// Has no confirm word, yet undoing a creation deletes what was created.
+const UNDO: &str = "undo_operation";
 
 pub(crate) enum Answer {
     Allowed,
     Declined,
     /// The client must ask the person, then repeat the call with their answer.
     Ask(InputRequiredResult),
+}
+
+/// Whether this call can delete: any undo, or a guarded tool told to delete.
+/// A guarded tool takes its confirm word only for the call that deletes.
+pub(crate) fn can_delete(tool: &ToolDefinition, input: &Value) -> bool {
+    tool.name == UNDO
+        || (tool.execution.confirm_value.is_some() && input.get(WRAPPER_CONFIRM).is_some())
 }
 
 /// Whether this client can show the person a form.
@@ -41,17 +51,22 @@ pub(crate) fn client_can_ask(context: &RequestContext<RoleServer>) -> bool {
         .is_some_and(|elicitation| elicitation.form.is_some() || elicitation.url.is_none())
 }
 
-/// Describe one call so the person can recognize what they are allowing.
+/// Describe one call to the person. Their answer covers the whole call, so the
+/// message shows every argument and counts each list before showing it.
 pub(crate) fn question(tool: &str, input: &Value) -> ElicitRequestParams {
-    let mut arguments = input.to_string();
-    if arguments.len() > MAX_SHOWN_ARGUMENT_BYTES {
-        arguments.truncate(arguments.floor_char_boundary(MAX_SHOWN_ARGUMENT_BYTES));
-        arguments.push('…');
-    }
+    let counts: String = input
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| {
+            let count = value.as_array()?.len();
+            Some(format!("\n{name}: {count} listed below, none left out."))
+        })
+        .collect();
     ElicitRequestParams::FormElicitationParams {
         meta: None,
         message: format!(
-            "The assistant wants to run {tool} in Junban, which deletes data. Requested: {arguments}"
+            "The assistant wants to run {tool} in Junban, which can delete data.{counts}\n\n{input:#}"
         ),
         requested_schema: ElicitationSchema::builder()
             .required_bool_with(ALLOW, |allow| allow.title("Allow this change"))

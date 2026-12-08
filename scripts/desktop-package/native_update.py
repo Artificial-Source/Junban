@@ -32,6 +32,7 @@ def signer(*args):
 
 
 def packaged_hash(target, installer, scratch):
+    scratch.mkdir(parents=True, exist_ok=True)
     with expanded(installer, TARGETS[target][1], scratch) as (source, _):
         name = installed_main(TARGETS[target][1]).name
         return hash_file(one((p for p in source.rglob(name) if p.is_file()), "packaged executable"))

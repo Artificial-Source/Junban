@@ -1,5 +1,5 @@
 Junban third-party attribution
-Dependency locks SHA-256: a67031ba1280ee9bfb70807b8b1ab5f154bee8db329ac8139957afd3b18df443
+Dependency locks SHA-256: c5c5fe853e0f546a2d5f6c4cecfdf52892f39d1b237caccb1a7c0a017ee6445d
 
 Generate: python3 scripts/desktop-package/third_party_notices.py
 Native: normal, non-proc-macro dependencies of server, CLI, MCP, plugin host and desktop

@@ -36,8 +36,8 @@ def system_fonts():
                                                capture_output=True, text=True, check=True).stdout
         return {pattern: match(pattern) for pattern in
                 ("sans-serif:lang=zh-cn", "sans-serif:lang=ja", "sans-serif:lang=ko", "emoji")}
-    roots = {"Darwin": [Path("/System/Library/Fonts"), Path("/Library/Fonts")],
-             "Windows": [Path(os.environ["SystemRoot"]) / "Fonts"]}[system]
+    roots = ([Path("/System/Library/Fonts"), Path("/Library/Fonts")] if system == "Darwin"
+             else [Path(os.environ["SystemRoot"]) / "Fonts"])
     names = sorted(p.name for root in roots if root.is_dir() for p in root.rglob("*") if p.is_file())
     return {wanted: [n for n in names if n.lower().startswith(wanted.lower().replace(" ", ""))
                      or wanted.lower() in n.lower()] for wanted in WANTED[system]}

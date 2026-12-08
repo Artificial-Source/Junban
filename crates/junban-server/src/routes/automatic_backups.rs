@@ -49,6 +49,7 @@ pub async fn get_automatic_backups(
         (status = 401, body = crate::error::ErrorEnvelope),
         (status = 403, body = crate::error::ErrorEnvelope),
         (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
@@ -88,6 +89,7 @@ pub async fn set_automatic_backups(
         (status = 403, body = crate::error::ErrorEnvelope),
         (status = 404, body = crate::error::ErrorEnvelope),
         (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
         (status = 422, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),

@@ -193,9 +193,13 @@ async fn automation_credentials_cannot_see_change_or_restore_automatic_backups()
 async fn a_failure_is_reported_and_the_next_start_tries_again() {
     let context = TestContext::new();
     let today = date(2026, 8, 1);
-    // A file where the folder belongs makes keeping the backup fail.
-    let blocker = context.state.profile_dir.join(AUTOMATIC_BACKUPS_DIR);
-    fs::write(&blocker, b"in the way").unwrap();
+    // A folder where today's file belongs makes keeping the backup fail.
+    let blocker = context
+        .state
+        .profile_dir
+        .join(AUTOMATIC_BACKUPS_DIR)
+        .join(format!("automatic-{today}.junban-backup"));
+    fs::create_dir_all(&blocker).unwrap();
 
     let mut schedule = Schedule::default();
     assert_eq!(schedule.step(&context.state, today).await, Step::Failed);
@@ -212,7 +216,7 @@ async fn a_failure_is_reported_and_the_next_start_tries_again() {
     // The finished staging file was cleaned up, not left behind.
     assert!(staging_is_empty(&context));
 
-    fs::remove_file(&blocker).unwrap();
+    fs::remove_dir(&blocker).unwrap();
     let mut restarted = Schedule::default();
     assert_eq!(restarted.step(&context.state, today).await, Step::Created);
     assert_eq!(kept_days(&context), [today]);

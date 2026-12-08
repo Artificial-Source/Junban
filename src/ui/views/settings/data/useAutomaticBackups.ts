@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  generateOperationId,
-  getAutomaticBackups,
-  setAutomaticBackups,
-} from "../../../api/client";
+import { generateOperationId, getAutomaticBackups, setAutomaticBackups } from "../../../api/client";
 import type { AutomaticBackupsResponse } from "../../../api/types";
 import { formatRelativeDate, formatTimestampTime } from "../../../lib/dates";
 

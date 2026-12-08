@@ -119,7 +119,7 @@ export component MainWindow inherits Window {
                     Text { text: "Tasks dated today show up here."; color: root.colors.muted; font-size: Theme.caption; }
                 }
                 list := ListView {
-                    accessible-role: AccessibleRole.list; accessible-label: "Tasks"; horizontal-stretch: 1; vertical-stretch: 1;
+                    accessible-role: AccessibleRole.list; accessible-label: "Tasks"; accessible-item-count: root.tasks.length; horizontal-stretch: 1; vertical-stretch: 1;
                     for task[i] in root.tasks: VerticalLayout {
                         if i == 0 || (i > 0 && root.tasks[i - 1].overdue != task.overdue): VerticalLayout {
                             // React: 24px between sections, 8px under "Overdue", 4px and 12px around the Today rule.
@@ -147,6 +147,7 @@ export component MainWindow inherits Window {
                         }
                         TaskLine {
                             task: task; colors: root.colors; busy: root.busy || root.editing-id != "";
+                            accessible-item-index: i; accessible-item-count: root.tasks.length;
                             divided: !task.overdue || (i + 1 < root.tasks.length && root.tasks[i + 1].overdue);
                             focused => { list.ensure-row-visible(i, instant); }
                             complete => { root.complete(task.id); }

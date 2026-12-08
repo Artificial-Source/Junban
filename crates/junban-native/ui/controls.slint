@@ -9,7 +9,7 @@ export component Pressable inherits FocusScope {
     accessible-enabled: self.enabled;
     accessible-action-default => { if root.enabled { root.activated(); } }
     key-pressed(event) => {
-        if event.text == Key.Return || event.text == Key.Space {
+        if root.enabled && (event.text == Key.Return || event.text == Key.Space) {
             root.activated();
             return accept;
         }

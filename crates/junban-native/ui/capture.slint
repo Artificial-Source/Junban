@@ -4,7 +4,10 @@ import { Action, Entry, Pressable } from "controls.slint";
 export component CaptureWindow inherits Window {
     title: "Quick Capture"; no-frame: true;
     // Match the desktop's fixed logical size; a hidden window's preferred size is not a constraint.
-    width: 680px; height: 140px;
+    // Rust reads the size to centre the window before it exists.
+    out property <length> frame-width: 680px;
+    out property <length> frame-height: 140px;
+    width: self.frame-width; height: self.frame-height;
     in-out property <string> draft;
     in property <string> status;
     in property <bool> busy;
@@ -21,7 +24,7 @@ export component CaptureWindow inherits Window {
         focus-on-tab-navigation: false;
         forward-focus: input;
         key-pressed(e) => {
-            if e.text == Key.Escape && !input.composing && !root.busy && !root.locked {
+            if e.text == Key.Escape && !input.composing && !root.busy {
                 root.dismiss(); return accept;
             }
             return reject;
@@ -33,7 +36,7 @@ export component CaptureWindow inherits Window {
                 Text { text: "Quick Capture"; color: root.colors.ink; font-size: Theme.body; font-weight: 600; vertical-alignment: center; }
                 Pressable {
                     width: 24px; height: 24px; colors: root.colors; accessible-label: "Close";
-                    enabled: !root.busy && !root.locked; activated => { root.dismiss(); }
+                    enabled: !root.busy; activated => { root.dismiss(); }
                     Rectangle { border-radius: Theme.chip-radius; background: parent.hovered ? root.colors.tertiary : transparent; }
                     Path { width: 16px; height: 16px; viewbox-width: 24; viewbox-height: 24;
                         commands: "M6 6 L18 18 M18 6 L6 18"; stroke: root.colors.subdued; stroke-width: 1.33px; stroke-line-cap: round; }

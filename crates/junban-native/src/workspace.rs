@@ -12,11 +12,45 @@ use crate::{CaptureWindow, MainWindow, TagChip, TaskRow};
 pub enum Command {
     Refresh,
     More,
-    Capture(String, bool),
+    Capture(CaptureDraft),
     Complete(String),
-    Edit(String, String, String),
+    Edit(TaskEdit),
     Undo,
     Quit,
+}
+
+pub struct CaptureDraft {
+    pub input: String,
+    pub today_default: bool,
+}
+
+pub struct TaskEdit {
+    pub id: String,
+    /// The revision the user started editing, so a change made elsewhere is refused instead of overwritten.
+    pub revision: u64,
+    pub title: String,
+}
+
+/// What a command that the owner accepted means for the windows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Applied,
+    CaptureSaved,
+    EditSaved,
+    /// Someone else changed or removed the task being edited.
+    EditStale,
+}
+
+/// Where a failure is shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Today,
+    Capture,
+}
+
+pub struct Failure {
+    pub error: CliError,
+    pub surface: Surface,
 }
 
 #[derive(Deserialize)]
@@ -47,12 +81,17 @@ struct Page {
     as_of_date: jiff::civil::Date,
 }
 
+/// A capture whose save may have committed. Retrying must replay it exactly, under the same operation ID.
+struct PendingCapture {
+    draft: CaptureDraft,
+    operation_id: Uuid,
+}
+
 #[derive(Default)]
 struct Workspace {
     cursor: Option<String>,
     undo: Option<String>,
-    pending: Option<(String, bool, Uuid)>,
-    uncertain: bool,
+    pending: Option<PendingCapture>,
 }
 impl Workspace {
     async fn page(
@@ -68,55 +107,87 @@ impl Workspace {
         self.cursor.clone_from(&page.next_cursor);
         Ok((page, catalog))
     }
-    async fn change(&mut self, s: &mut Session, command: Command) -> Result<(), CliError> {
-        if let Command::Capture(input, today_default) = command {
-            let (draft, today_default, op) = self
-                .pending
-                .get_or_insert_with(|| (input, today_default, Uuid::new_v4()));
-            match s.capture_task(draft, *today_default, *op).await {
-                Ok(()) => {
-                    self.undo = Some(op.to_string());
+
+    /// An unconfirmed save locks the draft: only a retry of the same request may follow.
+    fn capture_locked(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    async fn capture(&mut self, s: &mut Session, draft: CaptureDraft) -> Result<(), CliError> {
+        let retrying = self.pending.is_some();
+        let pending = self.pending.get_or_insert_with(|| PendingCapture {
+            draft,
+            operation_id: Uuid::new_v4(),
+        });
+        let sent = s
+            .capture_task(
+                &pending.draft.input,
+                pending.draft.today_default,
+                pending.operation_id,
+            )
+            .await;
+        match sent {
+            Ok(()) => {
+                self.undo = Some(pending.operation_id.to_string());
+                self.pending = None;
+                Ok(())
+            }
+            Err(e) => {
+                if !retrying && e.code() != "capture_unconfirmed" {
                     self.pending = None;
-                    self.uncertain = false;
                 }
-                Err(e) => {
-                    self.uncertain |= e.code() == "capture_unconfirmed";
-                    if !self.uncertain {
-                        self.pending = None;
-                    }
-                    return Err(e);
-                }
+                Err(e)
             }
-            return Ok(());
         }
-        let (name, args) = match command {
-            Command::Complete(id) => ("complete_task", json!({"task_id":id})),
-            Command::Edit(id, original_revision, title) => {
-                let revision: u64 = original_revision.parse().map_err(|_| {
-                    CliError::runtime("invalid_revision", "Reload this task before editing.")
-                })?;
-                (
-                    "patch_task",
-                    json!({"task_id":id,"title":title,"expected_revision":revision}),
-                )
-            }
-            Command::Undo => (
-                "undo_operation",
-                json!({"source_operation_id":self.undo.as_deref()}),
-            ),
-            _ => return Ok(()),
-        };
-        let result = s.call_tool(name, args).await?;
-        self.undo = if name == "undo_operation" {
-            None
-        } else {
-            result
-                .value
-                .pointer("/event/operation_id")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
+    }
+
+    async fn mutate(&mut self, s: &mut Session, tool: &str, args: Value) -> Result<(), CliError> {
+        let result = s.call_tool(tool, args).await?;
+        self.undo = result
+            .value
+            .pointer("/event/operation_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         Ok(())
+    }
+
+    async fn change(&mut self, s: &mut Session, command: Command) -> Result<Outcome, Failure> {
+        let today = |error| Failure {
+            error,
+            surface: Surface::Today,
+        };
+        match command {
+            Command::Capture(draft) => {
+                self.capture(s, draft).await.map_err(|error| Failure {
+                    error,
+                    surface: Surface::Capture,
+                })?;
+                Ok(Outcome::CaptureSaved)
+            }
+            Command::Complete(id) => {
+                let args = json!({"task_id":id});
+                self.mutate(s, "complete_task", args).await.map_err(today)?;
+                Ok(Outcome::Applied)
+            }
+            Command::Edit(edit) => {
+                let args =
+                    json!({"task_id":edit.id,"title":edit.title,"expected_revision":edit.revision});
+                match self.mutate(s, "patch_task", args).await {
+                    Ok(()) => Ok(Outcome::EditSaved),
+                    Err(e) if matches!(e.code(), "conflict" | "not_found") => {
+                        Ok(Outcome::EditStale)
+                    }
+                    Err(e) => Err(today(e)),
+                }
+            }
+            Command::Undo => {
+                let args = json!({"source_operation_id":self.undo.as_deref()});
+                s.call_tool("undo_operation", args).await.map_err(today)?;
+                self.undo = None;
+                Ok(Outcome::Applied)
+            }
+            Command::Refresh | Command::More | Command::Quit => Ok(Outcome::Applied),
+        }
     }
 }
 fn decode(error: serde_json::Error) -> CliError {
@@ -194,24 +265,14 @@ pub async fn serve(
             break;
         }
         let more = matches!(cmd, Command::More);
-        let saving = matches!(cmd, Command::Capture(..));
-        let editing = matches!(cmd, Command::Edit(..));
-        let mutation = state.change(&mut session, cmd).await;
-        let saved = saving && mutation.is_ok();
-        let edited = editing && mutation.is_ok();
-        let stale = editing
-            && mutation
-                .as_ref()
-                .is_err_and(|e| matches!(e.code(), "conflict" | "not_found"));
-        let fetched = match mutation {
-            Ok(()) => state.page(&mut session, more).await,
-            Err(_) if stale => state.page(&mut session, false).await,
-            Err(e) => Err(e),
+        let update = match state.change(&mut session, cmd).await {
+            Ok(outcome) => Ok((outcome, state.page(&mut session, more).await)),
+            Err(failure) => Err(failure),
         };
         let (next, undo, locked) = (
             state.cursor.is_some(),
             state.undo.is_some(),
-            state.uncertain,
+            state.capture_locked(),
         );
         let c = capture.clone();
         if main
@@ -219,20 +280,30 @@ pub async fn serve(
                 m.set_busy(false);
                 m.set_has_more(next);
                 m.set_can_undo(undo);
-                if edited {
-                    m.invoke_edit_saved();
-                }
                 let Some(c) = c.upgrade() else {
                     return;
                 };
                 c.set_busy(false);
                 c.set_locked(locked);
-                if saved {
+                let (outcome, listing) = match update {
+                    Ok(done) => done,
+                    Err(Failure { error, surface }) => {
+                        match surface {
+                            Surface::Capture => c.set_status(error.to_string().into()),
+                            Surface::Today => m.set_status(error.to_string().into()),
+                        }
+                        return;
+                    }
+                };
+                if outcome == Outcome::EditSaved {
+                    m.invoke_edit_saved();
+                }
+                if outcome == Outcome::CaptureSaved {
                     c.set_draft("".into());
                     c.set_status("".into());
                     crate::hide_capture(&c);
                 }
-                match fetched {
+                match listing {
                     Ok((page, catalog)) => {
                         let (mut rows, heading) = task_rows(page, catalog);
                         m.set_today_heading(heading.into());
@@ -245,17 +316,11 @@ pub async fn serve(
                         let overdue = rows.iter().take_while(|row| row.overdue).count();
                         m.set_overdue_count(overdue as i32);
                         m.set_tasks(Rc::new(VecModel::from(rows)).into());
-                        m.set_status(if stale {
+                        m.set_status(if outcome == Outcome::EditStale {
                             "This task changed. Your draft is still open; cancel and reopen the current task to edit it."
                         } else { "" }.into());
                     }
-                    Err(e) => {
-                        if saving && !saved {
-                            c.set_status(e.to_string().into());
-                        } else {
-                            m.set_status(e.to_string().into());
-                        }
-                    }
+                    Err(e) => m.set_status(e.to_string().into()),
                 }
             })
             .is_err()
@@ -294,7 +359,11 @@ mod tests {
             .tasks
             .remove(0);
         let id = row.id;
-        let edit = Command::Edit(id.clone(), row.revision.to_string(), "Stale title".into());
+        let edit = Command::Edit(TaskEdit {
+            id: id.clone(),
+            revision: row.revision,
+            title: "Stale title".into(),
+        });
         cli.call_tool(
             "patch_task",
             json!({"task_id":id,"title":"Newer CLI title","due_date":null}),
@@ -310,7 +379,10 @@ mod tests {
                 .tasks
                 .is_empty()
         );
-        assert!(state.change(&mut native, edit).await.is_err());
+        assert!(matches!(
+            state.change(&mut native, edit).await,
+            Ok(Outcome::EditStale)
+        ));
         let saved = cli
             .call_tool("get_task", json!({"task_id":id}))
             .await
@@ -318,6 +390,49 @@ mod tests {
             .value;
         assert_eq!(saved["title"], "Newer CLI title");
         cli.shutdown().await;
+        native.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    async fn titles(state: &mut Workspace, native: &mut Session) -> Vec<String> {
+        let page = state.page(native, false).await.unwrap().0;
+        page.tasks.into_iter().map(|t| t.title).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_retried_capture_keeps_its_operation_id_and_text() {
+        let root = temp_dir::unique_temp("native-retry");
+        let profile = root.join("profile");
+        let target = TargetOptions::with_defaults(Some(profile.clone()), None, None);
+        let mut native = Session::connect(target).await.unwrap();
+        let db = rusqlite::Connection::open(profile.join("junban.sqlite3")).unwrap();
+        let draft = |input: &str| {
+            Command::Capture(CaptureDraft {
+                input: input.into(),
+                today_default: true,
+            })
+        };
+        let mut state = Workspace::default();
+        db.execute_batch("CREATE TRIGGER reject_task BEFORE INSERT ON tasks BEGIN SELECT injected_storage_failure(); END").unwrap();
+        let Err(failure) = state.change(&mut native, draft("First")).await else {
+            panic!("the injected failure must reach the caller");
+        };
+        assert_eq!(failure.error.code(), "capture_unconfirmed");
+        assert!(state.capture_locked());
+        db.execute_batch("DROP TRIGGER reject_task").unwrap();
+        // The owner may have committed the lost attempt, so the retry must replay it whatever the window now holds.
+        assert!(matches!(
+            state.change(&mut native, draft("Different")).await,
+            Ok(Outcome::CaptureSaved)
+        ));
+        assert!(!state.capture_locked());
+        assert_eq!(titles(&mut state, &mut native).await, ["First"]);
+        // A confirmed save releases the operation ID: the next draft is a new task.
+        assert!(matches!(
+            state.change(&mut native, draft("Second")).await,
+            Ok(Outcome::CaptureSaved)
+        ));
+        assert_eq!(titles(&mut state, &mut native).await.len(), 2);
         native.shutdown().await;
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -316,7 +316,9 @@ def measure(a):
                 old_config = os.environ["XDG_CONFIG_HOME"]
                 os.environ["XDG_CONFIG_HOME"] = str(profile / "config")
                 try:
-                    with linux.launch(binary, profile=profile) as (guard, receipt):
+                    # The pilot refuses to guess a profile; the installed desktop reads XDG_DATA_HOME.
+                    args = ("--data-dir", profile / "data/junban") if arm == "native" else ()
+                    with linux.launch(binary, args, profile=profile) as (guard, receipt):
                         w = window("Junban")
                         pid = receipt["pid"]
                         start = receipt["spawn_ns"]

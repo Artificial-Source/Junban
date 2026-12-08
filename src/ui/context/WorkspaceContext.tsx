@@ -96,7 +96,6 @@ export interface WorkspaceContextValue {
   catalogError: string | null;
   refreshCatalog: () => void;
 
-  pristineWorkspace: boolean;
   showGettingStarted: boolean;
   dismissGettingStarted: () => void;
 
@@ -649,7 +648,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       catalogLoading,
       catalogError,
       refreshCatalog,
-      pristineWorkspace,
       showGettingStarted: pristineWorkspace && !dismissedGettingStarted,
       dismissGettingStarted,
       mutationOperations,

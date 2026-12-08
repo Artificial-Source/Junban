@@ -780,10 +780,9 @@ test("Smart Nudge session dismissal", async ({ page }) => {
     .getByRole("link", { name: "Today" })
     .click();
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
-  await page
-    .getByRole("navigation", { name: "Views" })
-    .getByRole("link", { name: "Stats" })
-    .click();
+  const views = page.getByRole("navigation", { name: "Views" });
+  await views.getByRole("button", { name: "More views", exact: true }).click();
+  await views.getByRole("link", { name: "Stats" }).click();
   await expect(page.getByRole("heading", { name: /Productivity/i })).toBeVisible();
   await page.waitForTimeout(1500);
   await expect(page.getByRole("alert").filter({ hasText: /overdue/i })).toHaveCount(0);

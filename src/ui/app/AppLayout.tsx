@@ -180,7 +180,6 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
     undo,
     redo,
     liveUpdates,
-    pristineWorkspace,
     retrySync,
     registerTaskEventHandler,
     settings,
@@ -1015,7 +1014,6 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
               onNavigate={handleNavigate}
               onAddTask={handleAddTask}
               onSearch={openSearch}
-              pristine={pristineWorkspace}
               searchBinding={shortcut("search", "cmd+k")}
               addBinding={shortcut("quick-add", "cmd+a")}
               reviewActions={reviewActions}
@@ -1281,7 +1279,6 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
               }}
               collapsed={false}
               mobile
-              pristine={pristineWorkspace}
               searchBinding={shortcut("search", "cmd+k")}
               addBinding={shortcut("quick-add", "cmd+a")}
               reviewActions={reviewActions}

@@ -4373,7 +4373,7 @@ mod tests {
             "2026-07-28".parse().unwrap(),
             DailyCapacityMinutes::DEFAULT,
             &TimeZone::UTC,
-            &[],
+            &[NudgeRuleKind::Overdue, NudgeRuleKind::ApproachingDeadline],
             None,
         );
         let repository = Arc::new(FakeRepository::with_list_pages(vec![list_page(

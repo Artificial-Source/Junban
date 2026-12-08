@@ -4707,6 +4707,17 @@ async fn nudges_stable_order_and_truncation_flags() {
     let context = TestContext::new();
     let today = jiff::ZonedDateTime::now().date();
     let today_s = today.to_string();
+    // A new profile turns on only overdue and deadline nudges.
+    let every_rule = json!({"fields":{"enabled_nudges":["overdue","approaching_deadline","stale_task","empty_today","overloaded_day"]}});
+    let enabled = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        every_rule,
+        None,
+    )
+    .await;
+    assert_eq!(enabled.status(), StatusCode::OK);
     // Overdue pending.
     let overdue_day = today.checked_sub(2.days()).unwrap().to_string();
     let _ = seed_task_with(

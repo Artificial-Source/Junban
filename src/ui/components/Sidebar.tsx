@@ -96,12 +96,11 @@ const OPTIONAL_VIEWS = [
 ];
 const MORE_VIEWS_PREFERENCE = "junban.sidebar.more-views.v1";
 
-function initialMorePreference(): boolean | null {
+function storedMoreOpen(): boolean {
   try {
-    const stored = localStorage.getItem(MORE_VIEWS_PREFERENCE);
-    return stored === "open" ? true : stored === "closed" ? false : null;
+    return localStorage.getItem(MORE_VIEWS_PREFERENCE) === "open";
   } catch {
-    return null;
+    return false;
   }
 }
 
@@ -114,7 +113,6 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapsed?: () => void;
   catalog: CatalogResponse | null;
-  pristine?: boolean;
   mobile?: boolean;
   searchBinding?: string;
   addBinding?: string;
@@ -145,7 +143,6 @@ export function Sidebar({
   collapsed,
   onToggleCollapsed,
   catalog,
-  pristine = false,
   mobile = false,
   searchBinding = "cmd+k",
   addBinding = "cmd+a",
@@ -183,7 +180,7 @@ export function Sidebar({
   }
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [filtersExpanded, setFiltersExpanded] = useState(true);
-  const [morePreference, setMorePreference] = useState(initialMorePreference);
+  const [moreChosenOpen, setMoreChosenOpen] = useState(storedMoreOpen);
   const moreId = useId();
   const projectsId = useId();
   const filtersId = useId();
@@ -198,14 +195,13 @@ export function Sidebar({
     currentView === "ai-chat" ||
     TOOL_NAV_ITEMS.some((item) => item.route.name === currentView) ||
     MORE_NAV_ITEMS.some((item) => item.route.name === currentView);
-  const moreOpen =
-    !collapsed &&
-    ((moreActive && !closedHere) || (morePreference ?? (catalog !== null && !pristine)));
+  // Closed until the user opens it; a link straight to one of its views shows that view.
+  const moreOpen = !collapsed && ((moreActive && !closedHere) || moreChosenOpen);
 
   function toggleMore() {
     const next = !moreOpen;
     if (collapsed) onToggleCollapsed?.();
-    setMorePreference(next);
+    setMoreChosenOpen(next);
     setRouteDisclosure({ path: currentPath, closed: !next });
     try {
       localStorage.setItem(MORE_VIEWS_PREFERENCE, next ? "open" : "closed");

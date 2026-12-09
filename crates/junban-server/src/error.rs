@@ -153,7 +153,14 @@ impl IntoResponse for ApiError {
 }
 
 pub fn validation_error(error: ValidationError, request_id: &RequestId) -> ApiError {
-    // Field details carry the stable machine-facing reason; the top-level message stays generic.
+    // Field details carry the stable machine-facing reason. The top-level message stays generic,
+    // except for a name the person typed: there the sentence is the only useful explanation.
+    let message = match &error {
+        ValidationError::UnknownName { .. } | ValidationError::AmbiguousName { .. } => {
+            error.to_string()
+        }
+        _ => "request validation failed".to_owned(),
+    };
     let detail = match &error {
         ValidationError::InvalidId { .. } => "must be a UUID".to_owned(),
         ValidationError::EmptyTitle => "must not be empty".to_owned(),
@@ -172,11 +179,13 @@ pub fn validation_error(error: ValidationError, request_id: &RequestId) -> ApiEr
         ValidationError::IncompletePermutation { .. } => {
             "is not a complete permutation of the expected scope".to_owned()
         }
+        ValidationError::UnknownName { .. } => "matches nothing".to_owned(),
+        ValidationError::AmbiguousName { .. } => "matches more than one".to_owned(),
     };
     ApiError::new(
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation_error",
-        "request validation failed",
+        message,
         false,
         request_id,
     )

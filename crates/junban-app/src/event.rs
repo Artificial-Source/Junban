@@ -23,70 +23,85 @@ const fn is_false(value: &bool) -> bool {
 #[serde(transparent)]
 pub struct EventType(String);
 
-impl EventType {
-    pub const TASK_CREATED: &'static str = "task.created";
-    pub const TASK_UPDATED: &'static str = "task.updated";
-    pub const TASK_COMPLETED: &'static str = "task.completed";
-    pub const TASK_UNCOMPLETED: &'static str = "task.uncompleted";
-    pub const TASK_CANCELLED: &'static str = "task.cancelled";
-    pub const TASK_REOPENED: &'static str = "task.reopened";
-    pub const TASK_DELETED: &'static str = "task.deleted";
-    pub const TASK_MOVED: &'static str = "task.moved";
-    pub const TASK_REORDERED: &'static str = "task.reordered";
-    pub const TASK_BULK: &'static str = "task.bulk";
-    pub const TASK_RESTORED: &'static str = "task.restored";
-    pub const PROJECT_CREATED: &'static str = "project.created";
-    pub const PROJECT_UPDATED: &'static str = "project.updated";
-    pub const PROJECT_DELETED: &'static str = "project.deleted";
-    pub const SECTION_CREATED: &'static str = "section.created";
-    pub const SECTION_UPDATED: &'static str = "section.updated";
-    pub const SECTION_DELETED: &'static str = "section.deleted";
-    pub const TAG_CREATED: &'static str = "tag.created";
-    pub const TAG_UPDATED: &'static str = "tag.updated";
-    pub const TAG_DELETED: &'static str = "tag.deleted";
-    pub const TEMPLATE_CREATED: &'static str = "template.created";
-    pub const TEMPLATE_UPDATED: &'static str = "template.updated";
-    pub const TEMPLATE_DELETED: &'static str = "template.deleted";
-    pub const TEMPLATE_APPLIED: &'static str = "template.applied";
-    pub const SAVED_FILTER_CREATED: &'static str = "saved_filter.created";
-    pub const SAVED_FILTER_UPDATED: &'static str = "saved_filter.updated";
-    pub const SAVED_FILTER_DELETED: &'static str = "saved_filter.deleted";
-    pub const COMMENT_CREATED: &'static str = "comment.created";
-    pub const COMMENT_UPDATED: &'static str = "comment.updated";
-    pub const COMMENT_DELETED: &'static str = "comment.deleted";
-    pub const RELATION_ADDED: &'static str = "relation.added";
-    pub const RELATION_REMOVED: &'static str = "relation.removed";
-    pub const OPERATION_UNDONE: &'static str = "operation.undone";
-    pub const TIME_BLOCK_CREATED: &'static str = "time_block.created";
-    pub const TIME_BLOCK_UPDATED: &'static str = "time_block.updated";
-    pub const TIME_BLOCK_DELETED: &'static str = "time_block.deleted";
-    pub const TIME_BLOCK_REPLANNED: &'static str = "time_block.replanned";
-    pub const TIME_SLOT_CREATED: &'static str = "time_slot.created";
-    pub const TIME_SLOT_UPDATED: &'static str = "time_slot.updated";
-    pub const TIME_SLOT_DELETED: &'static str = "time_slot.deleted";
-    pub const TIME_SLOT_MEMBERSHIP_UPDATED: &'static str = "time_slot.membership_updated";
-    pub const SETTINGS_UPDATED: &'static str = "settings.updated";
-    pub const IMPORT_APPLIED: &'static str = "import.applied";
-    pub const AI_SESSION_CHANGED: &'static str = "ai.session.changed";
-    pub const AI_SESSION_DELETED: &'static str = "ai.session.deleted";
-    pub const AI_MEMORY_CHANGED: &'static str = "ai.memory.changed";
-    pub const AI_MEMORY_DELETED: &'static str = "ai.memory.deleted";
-    pub const AI_APPROVAL_CHANGED: &'static str = "ai.approval.changed";
-    pub const PLUGIN_INSTALLED: &'static str = "plugin.installed";
-    pub const PLUGIN_REPLACED: &'static str = "plugin.replaced";
-    pub const PLUGIN_UNINSTALLED: &'static str = "plugin.uninstalled";
-    pub const PLUGIN_ENABLED: &'static str = "plugin.enabled";
-    pub const PLUGIN_DISABLED: &'static str = "plugin.disabled";
-    pub const PLUGIN_RETRY_REQUESTED: &'static str = "plugin.retry_requested";
-    pub const PLUGIN_PUBLISHER_TRUSTED: &'static str = "plugin.publisher_trusted";
-    pub const PLUGIN_PUBLISHER_REVOKED: &'static str = "plugin.publisher_revoked";
-    pub const PLUGIN_COMMUNITY_POLICY_UPDATED: &'static str = "plugin.community_policy_updated";
-    pub const PLUGIN_GRANTS_REPLACED: &'static str = "plugin.grants_replaced";
-    pub const PLUGIN_GRANTS_REVOKED: &'static str = "plugin.grants_revoked";
-    pub const PLUGIN_SETTING_UPDATED: &'static str = "plugin.setting_updated";
-    pub const PLUGIN_SETTING_DELETED: &'static str = "plugin.setting_deleted";
-    pub const PLUGIN_HEALTH_CHANGED: &'static str = "plugin.health_changed";
+macro_rules! event_types {
+    ($($name:ident = $value:literal,)+) => {
+        impl EventType {
+            $(pub const $name: &'static str = $value;)+
 
+            /// Every event type the core emits. The OpenAPI contract publishes this list.
+            pub const ALL: &'static [&'static str] = &[$(Self::$name),+];
+        }
+    };
+}
+
+event_types! {
+    TASK_CREATED = "task.created",
+    TASK_UPDATED = "task.updated",
+    TASK_COMPLETED = "task.completed",
+    TASK_UNCOMPLETED = "task.uncompleted",
+    TASK_CANCELLED = "task.cancelled",
+    TASK_REOPENED = "task.reopened",
+    TASK_DELETED = "task.deleted",
+    TASK_MOVED = "task.moved",
+    TASK_REORDERED = "task.reordered",
+    TASK_BULK = "task.bulk",
+    TASK_RESTORED = "task.restored",
+    PROJECT_CREATED = "project.created",
+    PROJECT_UPDATED = "project.updated",
+    PROJECT_DELETED = "project.deleted",
+    SECTION_CREATED = "section.created",
+    SECTION_UPDATED = "section.updated",
+    SECTION_DELETED = "section.deleted",
+    TAG_CREATED = "tag.created",
+    TAG_UPDATED = "tag.updated",
+    TAG_DELETED = "tag.deleted",
+    TEMPLATE_CREATED = "template.created",
+    TEMPLATE_UPDATED = "template.updated",
+    TEMPLATE_DELETED = "template.deleted",
+    TEMPLATE_APPLIED = "template.applied",
+    SAVED_FILTER_CREATED = "saved_filter.created",
+    SAVED_FILTER_UPDATED = "saved_filter.updated",
+    SAVED_FILTER_DELETED = "saved_filter.deleted",
+    COMMENT_CREATED = "comment.created",
+    COMMENT_UPDATED = "comment.updated",
+    COMMENT_DELETED = "comment.deleted",
+    RELATION_ADDED = "relation.added",
+    RELATION_REMOVED = "relation.removed",
+    OPERATION_UNDONE = "operation.undone",
+    TIME_BLOCK_CREATED = "time_block.created",
+    TIME_BLOCK_UPDATED = "time_block.updated",
+    TIME_BLOCK_DELETED = "time_block.deleted",
+    TIME_BLOCK_REPLANNED = "time_block.replanned",
+    TIME_SLOT_CREATED = "time_slot.created",
+    TIME_SLOT_UPDATED = "time_slot.updated",
+    TIME_SLOT_DELETED = "time_slot.deleted",
+    TIME_SLOT_MEMBERSHIP_UPDATED = "time_slot.membership_updated",
+    SETTINGS_UPDATED = "settings.updated",
+    IMPORT_APPLIED = "import.applied",
+    AI_SESSION_CHANGED = "ai.session.changed",
+    AI_SESSION_DELETED = "ai.session.deleted",
+    AI_MEMORY_CHANGED = "ai.memory.changed",
+    AI_MEMORY_DELETED = "ai.memory.deleted",
+    AI_APPROVAL_CHANGED = "ai.approval.changed",
+    PLUGIN_INSTALLED = "plugin.installed",
+    PLUGIN_REPLACED = "plugin.replaced",
+    PLUGIN_UNINSTALLED = "plugin.uninstalled",
+    PLUGIN_ENABLED = "plugin.enabled",
+    PLUGIN_DISABLED = "plugin.disabled",
+    PLUGIN_RETRY_REQUESTED = "plugin.retry_requested",
+    PLUGIN_PUBLISHER_TRUSTED = "plugin.publisher_trusted",
+    PLUGIN_PUBLISHER_REVOKED = "plugin.publisher_revoked",
+    PLUGIN_COMMUNITY_POLICY_UPDATED = "plugin.community_policy_updated",
+    PLUGIN_GRANTS_REPLACED = "plugin.grants_replaced",
+    PLUGIN_GRANTS_REVOKED = "plugin.grants_revoked",
+    PLUGIN_SETTING_UPDATED = "plugin.setting_updated",
+    PLUGIN_SETTING_DELETED = "plugin.setting_deleted",
+    PLUGIN_HEALTH_CHANGED = "plugin.health_changed",
+    // Stream-only marker: the client must refetch everything its views show.
+    SYNC_RESYNC_REQUIRED = "sync.resync_required",
+}
+
+impl EventType {
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())

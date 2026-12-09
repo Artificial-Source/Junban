@@ -2,12 +2,18 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
+import { settingsRestorer } from "./owner-api";
 
 let server: ServerContext;
+let restoreSettings: () => Promise<unknown>;
 
 test.beforeAll(async () => {
   server = await startServer({ seed: true });
+  restoreSettings = await settingsRestorer(server);
 });
+
+// Tests share one server; put settings back so each test starts from the seed.
+test.afterEach(() => restoreSettings());
 
 test.afterAll(async () => {
   await server.cleanup();
@@ -716,8 +722,9 @@ test("task reminder and recurrence editing", async ({ page }) => {
     recurrence_rule: "daily",
   });
   const taskId = mutationId(created.body, "task");
+  // A month ahead of the real clock, so the live server never delivers it mid-run.
   await apiJson(page, "POST", `/api/v1/tasks/${taskId}/reminders/reschedule`, {
-    remind_at: "2026-12-15T15:00:00.000Z",
+    remind_at: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(),
   });
 
   await page.goto(appUrlWithToken(server.baseUrl, server.token, "/today"));

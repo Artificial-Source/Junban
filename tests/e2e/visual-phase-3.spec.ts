@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
 import {
   seedPhase3Workspace,
+  PHASE3_DISPLAY_REMIND_AT,
   PHASE3_TODAY,
   shiftCivilDate,
   type SeededPhase3Workspace,
@@ -293,6 +294,7 @@ function shiftTaskFields(task: Record<string, unknown>, serverToday: string) {
       task.deadline = shiftCivilDate(task.deadline, serverToday);
     }
   }
+  if (typeof task.remind_at === "string") task.remind_at = PHASE3_DISPLAY_REMIND_AT;
 }
 
 function frozenDateOffset(days: number) {
@@ -306,6 +308,8 @@ function normalizeVisualPayload(body: unknown, url: string, serverToday: string,
   const data = body as Record<string, unknown>;
 
   if (typeof data.as_of_date === "string") data.as_of_date = PHASE3_TODAY;
+  // The seeded reminder follows the real clock; show the frozen capture's instant.
+  if (typeof data.remind_at === "string") data.remind_at = PHASE3_DISPLAY_REMIND_AT;
   if (url.includes("/settings/temporal") && isPhase3VisualFixtureRoute(page)) {
     data.week_start = "monday";
   }

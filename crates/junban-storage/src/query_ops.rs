@@ -8,12 +8,13 @@ use junban_domain::{
     MAX_ANALYSIS_TASK_READ, MAX_QUERY_PAGE_LIMIT, MAX_TASK_TITLE_CHARS, Priority, ProjectId, TagId,
     Task, TaskCursor, TaskQuery, TaskSort, TaskViewPreset, ValidationError,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use crate::helpers::validation;
 use crate::ops_types::status_name;
 use crate::rows::{
-    TASK_COLUMNS, invalid_sql, parse_sql, resolve_tag_names, storage_error, task_from_row,
+    TASK_COLUMNS, invalid_sql, parse_sql, project_ids_named, resolve_tag_names, storage_error,
+    task_from_row,
 };
 use crate::tx::global_revision;
 
@@ -36,18 +37,9 @@ fn resolve_query_names(
     query: &mut TaskQuery,
 ) -> Result<(), RepositoryError> {
     if let Some(name) = query.filter.project_name.take() {
-        let id: Option<String> = tx
-            .query_row(
-                "SELECT id FROM projects WHERE lower(name) = lower(?1) LIMIT 1",
-                [name.as_str()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(storage_error)?;
-        query.filter.project_id = Some(match id {
-            Some(id) => Some(ProjectId::parse(&id).map_err(storage_error)?),
-            None => Some(ProjectId::new()),
-        });
+        // A filter is a read: an unknown name matches nothing instead of failing the list.
+        let id = project_ids_named(tx, name.as_str())?.first().copied();
+        query.filter.project_id = Some(Some(id.unwrap_or_else(ProjectId::new)));
     }
     if !query.filter.tag_names.is_empty() {
         let mut ids = resolve_tag_names(tx, &query.filter.tag_names)?;
@@ -156,6 +148,7 @@ pub(crate) fn list_analysis_tasks(
         tasks,
         revision,
         as_of_date: as_of.as_of_date,
+        completed_today: None,
         next_cursor: None,
     })
 }
@@ -560,12 +553,38 @@ pub(crate) fn list_tasks(
     } else {
         None
     };
+    let completed_today = match query.view {
+        Some(TaskViewPreset::Today) => Some(count_completed_on_day(&tx, as_of)?),
+        _ => None,
+    };
     Ok(TaskListPage {
         tasks,
         revision,
         as_of_date: as_of.as_of_date,
+        completed_today,
         next_cursor,
     })
+}
+
+/// Today's progress counts every task finished on the local day, including tasks
+/// that were due on another day or had no due date.
+fn count_completed_on_day(tx: &Connection, as_of: TaskListAsOf) -> Result<u64, RepositoryError> {
+    tx.prepare_cached(
+        "SELECT count(*) FROM tasks
+         WHERE status = 'completed'
+           AND unixepoch(completed_at) >= ?1 AND unixepoch(completed_at) < ?2",
+    )
+    .and_then(|mut statement| {
+        statement.query_row(
+            params![
+                as_of.day_start.as_second(),
+                as_of.recent_completed_until.as_second()
+            ],
+            // SQLite counts are signed 64-bit and never negative.
+            |row| row.get::<_, i64>(0).map(i64::unsigned_abs),
+        )
+    })
+    .map_err(storage_error)
 }
 
 #[cfg(test)]

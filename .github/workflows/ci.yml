@@ -209,6 +209,23 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # The committed SDK consumer components must rebuild byte-for-byte from their locks.
+      # Cross-host bytes are not required, so only the canonical Linux host checks them.
+      - name: Rebuild SDK Rust consumers byte-for-byte
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          rustup toolchain install 1.93.0 --profile minimal --target wasm32-wasip2
+          consumers=crates/junban-plugin-sdk/consumers
+          cargo +1.93.0 build --manifest-path "$consumers/rust/Cargo.toml" \
+            --locked --release --target wasm32-wasip2
+          cmp "$consumers/rust/rust-consumer.wasm" \
+            "$consumers/rust/target/wasm32-wasip2/release/junban_plugin_sdk_rust_consumer.wasm"
+          cargo +1.93.0 build --manifest-path "$consumers/slice2e-rust/Cargo.toml" \
+            --locked --release --target wasm32-wasip2
+          cmp "$consumers/slice2e-rust/slice2e-consumer.wasm" \
+            "$consumers/slice2e-rust/target/wasm32-wasip2/release/junban_plugin_sdk_slice2e_consumer.wasm"
+
       - name: Build and exercise exact references through optimized product APIs
         id: references
         run: python3 scripts/check-phase7-reference-matrix.py

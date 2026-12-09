@@ -104,6 +104,8 @@ impl TestContext {
             profile_dir,
         )
         .unwrap();
+        // One server "today" for the whole test, even if the run crosses midnight.
+        state.pin_temporal(junban_app::TemporalContext::sample_now());
         let app = router(state.clone(), directory.join("web"));
         Self {
             app,
@@ -127,6 +129,11 @@ impl TestContext {
 
     async fn request(&self, request: axum::http::Request<Body>) -> Response {
         self.app.clone().oneshot(request).await.unwrap()
+    }
+
+    /// The server-local civil date this context's routes evaluate against.
+    fn today(&self) -> jiff::civil::Date {
+        self.state.temporal().sampled_completion_date
     }
 
     async fn event_uri(&self, since: u64) -> String {
@@ -534,6 +541,44 @@ async fn task_date_error_names_only_the_field_not_the_input() {
 }
 
 #[tokio::test]
+async fn capture_names_the_project_it_could_not_choose_and_saves_nothing() {
+    let context = TestContext::new();
+    let post = |uri: &str, body: Value| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let capture = |input: &str| post("/api/v1/tasks/capture", json!({ "input": input }));
+
+    let unknown = context.request(capture("Send invoice +Wrk")).await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let unknown = json(unknown).await;
+    assert_eq!(unknown["error"]["message"], "Unknown project \"Wrk\".");
+    assert_eq!(unknown["error"]["fields"]["project"], "matches nothing");
+
+    for name in ["Work", "work"] {
+        let project = post(
+            "/api/v1/projects",
+            json!({ "name": name, "color": "#112233" }),
+        );
+        assert_eq!(context.request(project).await.status(), StatusCode::CREATED);
+    }
+    let ambiguous = context.request(capture("Send invoice +WORK")).await;
+    assert_eq!(ambiguous.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let ambiguous = json(ambiguous).await;
+    assert_eq!(
+        ambiguous["error"]["message"],
+        "Ambiguous project name \"WORK\"."
+    );
+    assert_eq!(
+        ambiguous["error"]["fields"]["project"],
+        "matches more than one"
+    );
+    assert!(list_titles(&context, "").await.is_empty());
+}
+
+#[tokio::test]
 async fn parser_metadata_is_opt_in_and_uses_browser_offsets() {
     let context = TestContext::new();
     let input = "𝄞 rehearsal 2090-07-21 p2";
@@ -787,20 +832,26 @@ async fn p3_final_002_uncomplete_outcomes_are_serialized_and_replayed_exactly() 
 }
 
 #[tokio::test]
-async fn task_list_response_exposes_the_server_civil_date_used_for_views() {
+async fn date_relative_reads_use_the_server_civil_date() {
     let context = TestContext::new();
-    let expected = crate::routes::server_as_of_date().to_string();
+    let pinned = jiff::civil::date(2030, 1, 15);
+    context.state.pin_temporal(junban_app::TemporalContext::new(
+        pinned,
+        jiff::tz::TimeZone::UTC,
+    ));
 
-    let (status, response) = get_json(&context, "/api/v1/tasks?view=today").await;
-
+    let (status, tasks) = get_json(&context, "/api/v1/tasks?view=today").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(response["as_of_date"], expected);
+    assert_eq!(tasks["as_of_date"], "2030-01-15");
+    let (status, plan) = get_json(&context, "/api/v1/planning/daily").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(plan["as_of_date"], "2030-01-15");
 }
 
 #[tokio::test]
 async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
     let context = TestContext::new();
-    let today = crate::routes::server_as_of_date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
     let tomorrow = today.checked_add(1.day()).unwrap();
 
@@ -858,6 +909,12 @@ async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
         list_titles(&context, "view=today").await,
         ["Overdue", "Today"]
     );
+    // Only Today reports the day's progress. "Recent completed" was finished just now and
+    // has no priority: filters narrow the list, not the count.
+    let (_, today_page) = get_json(&context, "/api/v1/tasks?view=today&priority=1").await;
+    assert_eq!(today_page["completed_today"], 1);
+    let (_, inbox_page) = get_json(&context, "/api/v1/tasks?view=inbox").await;
+    assert!(inbox_page.get("completed_today").is_none());
     assert_eq!(
         list_titles(&context, "view=upcoming").await,
         ["Future", "Overdue"]
@@ -3136,7 +3193,7 @@ async fn timeblocking_routes_require_auth() {
 #[tokio::test]
 async fn time_block_list_defaults_and_rejects_invalid_windows() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date().to_string();
+    let today = context.today().to_string();
     let _ = create_block(
         &context,
         block_payload("Focus", &today, "09:00:00", "10:00:00"),
@@ -3390,7 +3447,7 @@ async fn time_block_replan_is_idempotent_and_supports_actions() {
     let context = TestContext::new();
 
     // Seed unlocked past blocks relative to server-local today.
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
     let two_days_ago = today.checked_sub(2.days()).unwrap();
 
@@ -3604,7 +3661,7 @@ async fn time_block_replan_is_idempotent_and_supports_actions() {
 #[tokio::test]
 async fn time_block_replan_rejects_a_stale_server_preview() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
 
     create_block(
@@ -4530,7 +4587,7 @@ async fn planning_daily_and_end_of_day_use_injected_dates() {
     assert_eq!(completed.status(), StatusCode::OK);
 
     // End-of-day win bucketing uses server-zone completed_at; use server-local today for wins.
-    let today = jiff::ZonedDateTime::now().date().to_string();
+    let today = context.today().to_string();
     let today_focus = seed_task_with(
         &context,
         "Today focus",
@@ -4660,7 +4717,7 @@ async fn planning_weekly_sunday_and_monday_windows() {
 #[tokio::test]
 async fn stats_formula_streak_and_range_bounds() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let today_s = today.to_string();
 
     let with_est = seed_task_with(
@@ -4705,7 +4762,7 @@ async fn stats_formula_streak_and_range_bounds() {
 #[tokio::test]
 async fn nudges_stable_order_and_truncation_flags() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let today_s = today.to_string();
     // Overdue pending.
     let overdue_day = today.checked_sub(2.days()).unwrap().to_string();
@@ -4787,7 +4844,7 @@ async fn today_frog_ignores_future_and_undated_tasks_without_changing_quick_wins
 #[tokio::test]
 async fn motivation_ordering_and_temporal_defaults() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date().to_string();
+    let today = context.today().to_string();
 
     let frog = seed_task_with(
         &context,
@@ -5334,6 +5391,8 @@ async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
 
 // Automation credentials and route authorization
 
+#[path = "tests_api/route_scopes.rs"]
+mod route_scopes;
 #[path = "tests_api/stream_authority.rs"]
 mod stream_authority;
 
@@ -9620,6 +9679,80 @@ async fn plugin_operator_routes_are_authenticated_and_registry_is_signed() {
     assert_eq!(
         json(wrong_type).await["error"]["code"],
         "unsupported_media_type"
+    );
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn local_package_install_refuses_any_difference_from_the_inspected_authority() {
+    let context = TestContext::new();
+    let package = fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "../../plugins/registry/sha256/14457dc76c42c23178ec56fa5e4fcb9fa27dd1996a795db70cf64adf07e48ee1.jbp",
+        ),
+    )
+    .unwrap();
+    let upload = |uri: &str| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(package.clone()))
+            .unwrap()
+    };
+    let preview = context
+        .request(upload("/api/v1/plugins/packages/inspect"))
+        .await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let preview = json(preview).await;
+    let confirmed = [
+        ("expected_plugin_id", "plugin_id"),
+        ("expected_version", "version"),
+        ("expected_package_sha256", "package_sha256"),
+        ("expected_publisher_key_id", "publisher_key_id"),
+        ("expected_permission_hash", "permission_hash"),
+        ("expected_compatibility", "junban_compatibility"),
+    ]
+    .map(|(name, field)| (name, preview[field].as_str().unwrap().to_owned()));
+    let install = |changed: Option<(&str, &str)>| {
+        let query = confirmed
+            .iter()
+            .map(|(name, value)| {
+                let value = match changed {
+                    Some((field, wrong)) if field == *name => wrong,
+                    _ => value.as_str(),
+                };
+                let value = percent_encoding::utf8_percent_encode(
+                    value,
+                    percent_encoding::NON_ALPHANUMERIC,
+                );
+                format!("{name}={value}")
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        upload(&format!("/api/v1/plugins/packages/install?{query}"))
+    };
+
+    let zeros = "0".repeat(64);
+    for changed in [
+        ("expected_plugin_id", "a-different-plugin"),
+        ("expected_version", "9.9.9"),
+        ("expected_package_sha256", zeros.as_str()),
+        ("expected_publisher_key_id", zeros.as_str()),
+        ("expected_permission_hash", zeros.as_str()),
+        ("expected_compatibility", "^2.0"),
+    ] {
+        let response = context.request(install(Some(changed))).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{changed:?}");
+        assert_eq!(
+            json(response).await["error"]["code"],
+            "plugin_confirmation_mismatch",
+            "{changed:?}"
+        );
+    }
+    // The exact inspected authority gets past this check, so the refusals above are not noise.
+    let exact = json(context.request(install(None)).await).await;
+    assert_ne!(
+        exact["error"]["code"], "plugin_confirmation_mismatch",
+        "{exact}"
     );
 }
 

@@ -7,7 +7,7 @@ use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiMemory, AiMemoryId, AiMessage, AiMessageContent, AiMessageId,
     AiMessageRole, AiMessageStatus, AiRunId, AiRunState, AiSecretKind, AiSecretMetadata, AiSession,
     AiSessionId, AiToolApproval, AiTurnId, AppSettings, ClaimedReminder, Comment, CommentBody,
-    CommentId, EntityName, OperationId, Project, ProjectId, RelationKind, ReminderChannel,
+    CommentId, OperationId, Project, ProjectId, RelationKind, ReminderChannel,
     ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm, ReminderOccurrence,
     SavedFilterId, SectionId, SettingsPatch, Tag, TagId, TagName, Task, TaskActivity, TaskDraft,
     TaskId, TaskQuery, TaskRelation, TemplateId, TimeBlockDraft, TimeBlockId, TimeSlotDraft,
@@ -48,6 +48,14 @@ pub struct SupportCounts {
 pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + 'static {
     /// Subscribe to newly durable commits. A sink is live only while its owner holds a strong reference.
     fn subscribe_to_commits(&self, sink: std::sync::Weak<dyn crate::EventSink>);
+
+    fn capture_task(
+        &self,
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+    ) -> RepositoryFuture<'_, CommittedMutation>;
 
     fn create_task(
         &self,
@@ -171,9 +179,6 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         &self,
         project_ids: Vec<ProjectId>,
     ) -> RepositoryFuture<'_, ProjectListPage>;
-
-    /// Exact project lookup by name (first `sort_order`, id match).
-    fn get_project_by_name(&self, name: EntityName) -> RepositoryFuture<'_, Project>;
 
     /// Resolve existing tags by exact normalized names. Missing names are `NotFound`.
     fn resolve_tags_by_names(&self, names: Vec<TagName>) -> RepositoryFuture<'_, Vec<Tag>>;

@@ -12,6 +12,7 @@ import { useToday } from "../hooks/useToday";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useHierarchyActions } from "../hooks/useHierarchyActions";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface InboxProps {
   onOpenAiSettings: () => void;
@@ -62,7 +63,9 @@ export function Inbox({
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <InboxIcon size={24} className="text-accent-foreground" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Inbox</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Inbox
+        </h1>
         {!loading && (!error || nextCursor) && (
           <span className="text-sm text-on-surface-secondary">
             {pendingCount} {pendingCount === 1 ? "task" : "tasks"}

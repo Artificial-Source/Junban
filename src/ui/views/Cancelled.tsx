@@ -11,6 +11,7 @@ import { useViewTasks } from "../hooks/useViewTasks";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { calendarDayKey, formatTimestampTime } from "../lib/dates";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface CancelledProps {
   onSelectTask: (id: string) => void;
@@ -74,7 +75,9 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
       <div>
         <div className="flex items-center gap-3 mb-4 md:mb-6">
           <XCircle size={24} className="text-error" />
-          <h1 className="text-xl md:text-2xl font-bold text-on-surface">Cancelled</h1>
+          <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+            Cancelled
+          </h1>
         </div>
         <p className="text-sm text-on-surface-muted" role="status">
           Loading…
@@ -101,7 +104,9 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <XCircle size={24} className="text-error" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Cancelled</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Cancelled
+        </h1>
       </div>
 
       {cancelledTasks.length === 0 ? (

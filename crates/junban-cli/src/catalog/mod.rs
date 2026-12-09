@@ -446,7 +446,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
     Some(match operation_id {
         // Tasks
         "list_tasks" => read(
-            "List or search tasks. Today includes pending tasks due on or before the owner's civil date (as_of_date). For just one due date, use due_on; use overdue:true for pending tasks due before today. Status accepts pending, completed, cancelled, or a comma-separated combination; omitted adds no filter beyond the view. Resolve exact task IDs from the results. Pass next_cursor as cursor with the same filters and sort until it is absent or null; gather all matching IDs before mutating.",
+            "List or search tasks. Today includes pending tasks due on or before the owner's civil date (as_of_date); its completed_today counts tasks finished on that date. For just one due date, use due_on; use overdue:true for pending tasks due before today. Status accepts pending, completed, cancelled, or a comma-separated combination; omitted adds no filter beyond the view. Resolve exact task IDs from the results. Pass next_cursor as cursor with the same filters and sort until it is absent or null; gather all matching IDs before mutating.",
         ),
         "get_task" => read("Get one task by exact UUID from a prior task read."),
         "create_task" => mutation(

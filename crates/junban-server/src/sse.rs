@@ -197,7 +197,7 @@ pub fn resync_required_event(latest_revision: u64) -> CommittedEvent {
         revision: latest_revision,
         operation_id: OperationId::parse(&Uuid::nil().to_string())
             .expect("nil UUID is a valid operation id"),
-        event_type: EventType::new("sync.resync_required"),
+        event_type: EventType::new(EventType::SYNC_RESYNC_REQUIRED),
         occurred_at: Timestamp::now(),
         primary: None,
         snapshot: None,

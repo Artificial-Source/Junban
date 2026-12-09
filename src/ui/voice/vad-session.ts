@@ -23,10 +23,7 @@ export type VadSessionOptions = {
   gracePeriodMs: number;
   deviceId?: string;
   callbacks?: VadSessionCallbacks;
-  /**
-   * Injected loader for tests. Production uses dynamic
-   * `import("./local").loadVadEngine` only after Start Call.
-   */
+  /** Injected loader for tests. Production imports the VAD loader after Start Call. */
   loadEngine?: () => Promise<VadEngineHandleLike>;
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
 };

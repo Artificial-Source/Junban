@@ -127,8 +127,3 @@ export async function loadWhisperEngine(
     },
   };
 }
-
-/** Worker entry helper used by the dedicated whisper worker. */
-export async function importWhisperPackage(): Promise<typeof import("@huggingface/transformers")> {
-  return import("@huggingface/transformers");
-}

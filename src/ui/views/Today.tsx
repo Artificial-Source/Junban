@@ -87,14 +87,8 @@ export function Today({
     [showingPhase2DetailFixture, tasks, effectiveToday],
   );
 
-  const todayCompletedCount = useMemo(
-    () =>
-      tasks.filter((t) => {
-        if (t.status !== "completed" || !t.completed_at) return false;
-        return calendarDayKey(t.completed_at) === effectiveToday;
-      }).length,
-    [tasks, effectiveToday],
-  );
+  // The list holds pending tasks only, so the owner counts what was finished today.
+  const todayCompletedCount = query.completedToday ?? 0;
 
   const totalCount = showingPhase2DetailFixture
     ? tasks.length
@@ -170,6 +164,7 @@ export function Today({
         <TodayTaskList
           todayTasks={todayTasks}
           overdueTasks={overdueTasks}
+          completedToday={todayCompletedCount}
           partial={Boolean(nextCursor || error)}
           firstRun={showGettingStarted}
           onToggleTask={onToggleTask}

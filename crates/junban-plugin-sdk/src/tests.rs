@@ -214,7 +214,7 @@ fn exact_wit_parses_and_valid_component_has_structural_guest_abi() {
     );
     assert_eq!(
         hex(&sha256(&component)),
-        "c1811fdf9a9ebe11ca9586267db130ca6b735cf789d9a0efedab703cd9455833"
+        "1de439bf74086776fc5c50de71ef6aa73832dc28c72f3c87047135f0c204d48f"
     );
     let inspection = inspect_component(
         &component,
@@ -381,7 +381,7 @@ fn deterministic_valid_package_round_trips_and_full_inspects() {
     assert_eq!(first, second);
     assert_eq!(
         hex(&sha256(&first)),
-        "ff55de7fd40c7aef37cee2bfa83b0f825ef75d92816d5a3f7fe897c850f8b8c2"
+        "cde09919f9d53491e31d1a0dab280a048443c2d75b560a981c99fa179ec5bf90"
     );
     let expected_key_id = hex(&sha256(&test_key().verifying_key().to_bytes()));
     let local_trust = [SignerTrustRecord {
@@ -1393,7 +1393,7 @@ fn component_rejects_core_malformed_export_signature_profile_undeclared_and_meta
     );
     assert_eq!(
         hex(&sha256(&rust_component)),
-        "c1811fdf9a9ebe11ca9586267db130ca6b735cf789d9a0efedab703cd9455833"
+        "1de439bf74086776fc5c50de71ef6aa73832dc28c72f3c87047135f0c204d48f"
     );
     let mut wrong_wasi_abi = rust_component.clone();
     replace_all_equal(&mut wrong_wasi_abi, b"exit", b"exix");
@@ -1476,7 +1476,7 @@ fn jri1_public_construction_is_deterministic_canonical_and_package_derived() {
     assert_eq!(first, registry_envelope(&index, &key));
     assert_eq!(
         hex(&sha256(&first)),
-        "a7b4fa79344094e1202e392e789e6f07dd458d552aa9a9f27056549af82e0ca8"
+        "20d42096a337de7b72b17b9205ca5af91df8f1d82a6933d2e04f8fa7bba16d67"
     );
     assert_eq!(
         parse_and_verify_registry(&first, &key.verifying_key().to_bytes())

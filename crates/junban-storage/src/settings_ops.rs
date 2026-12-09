@@ -1,7 +1,5 @@
 //! Settings aggregate read/write operations.
 
-#![allow(dead_code)]
-
 use std::path::Path;
 
 use jiff::Timestamp;
@@ -56,7 +54,7 @@ pub(crate) fn patch_settings(
 ) -> Result<CommittedMutation, RepositoryError> {
     let request = canonical_json(&Req::PatchSettings { patch: &patch })?;
     mutate(connection, operation_id, request, now, move |tx, _| {
-        let current = load_settings_tx(tx)?;
+        let current = get_settings(tx)?;
         let next = current.apply_patch(&patch).map_err(validation)?;
         let json = serde_json::to_string(&next).map_err(storage_error)?;
         let updated = tx
@@ -144,7 +142,7 @@ pub(crate) fn bind_ai_credential(
                 RepositoryError::Storage(format!("ai-secrets load failed: {error}"))
             })?,
         };
-        let current = load_settings_tx(tx)?;
+        let current = get_settings(tx)?;
         previous_id = Some(match target {
             AiCredentialBindingTarget::AiProvider => current.ai.credential_id,
             AiCredentialBindingTarget::VoiceStt => current.voice.stt_credential_id,
@@ -274,21 +272,4 @@ fn map_secret_error(error: AiSecretStoreError) -> RepositoryError {
             RepositoryError::Storage(format!("ai-secrets durability failure: {error}"))
         }
     }
-}
-
-/// Load and validate the typed settings aggregate inside an open transaction.
-/// Reused only by storage mutations that must read defaults atomically with their write.
-pub(crate) fn load_settings_tx(tx: &rusqlite::Connection) -> Result<AppSettings, RepositoryError> {
-    let json: String = tx
-        .query_row(
-            "SELECT value_json FROM app_settings WHERE key = ?1",
-            [SETTINGS_KEY],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(storage_error)?
-        .ok_or_else(|| RepositoryError::Storage("settings_json row is missing".to_owned()))?;
-    let settings: AppSettings = serde_json::from_str(&json).map_err(storage_error)?;
-    settings.validate().map_err(validation)?;
-    Ok(settings)
 }

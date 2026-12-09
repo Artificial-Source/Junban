@@ -202,7 +202,7 @@ fn count_completed_at(
     let (from, before, days) = match bounds {
         Some(bounds) => bounds,
         None => {
-            let settings = crate::settings_ops::load_settings_tx(&tx)
+            let settings = crate::settings_ops::get_settings(&tx)
                 .map_err(|_| PluginQueryError::Unavailable)?;
             let offset = settings
                 .date_time

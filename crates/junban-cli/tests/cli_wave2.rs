@@ -520,8 +520,10 @@ fn task_project_tag_export_backup_round_trip_on_temporary_owner() {
         ],
     );
     assert_eq!(code, 0, "export failed: {exported}");
-    assert!(export_path.is_file());
-    assert!(fs::metadata(&export_path).unwrap().len() > 0);
+    let document: Value = serde_json::from_str(&fs::read_to_string(&export_path).unwrap()).unwrap();
+    let task = &document["tasks"][0];
+    assert_eq!(task["title"], "Wave2 task");
+    assert_eq!(task["due_date"], "2030-01-15");
 
     let backup_path = root.join("profile.junban-backup");
     let (code, backup, _) = run_json(

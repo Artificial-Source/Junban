@@ -266,7 +266,7 @@ pub(crate) fn restore_backup(
             crate::clear_recovery_required(profile_dir)?;
             Ok(())
         }
-        Err(apply_error) => match rollback_live(connection, &rollback_path) {
+        Err(apply_error) => match rollback_live(connection, &rollback_path, profile_dir) {
             Ok(()) => {
                 let _ = fs::remove_file(&rollback_path);
                 Err(RepositoryError::RestoreRolledBack(apply_error.to_string()))
@@ -331,7 +331,7 @@ fn apply_validated_snapshot(
     }
 
     #[cfg(test)]
-    record_post_copy_epoch(live)?;
+    record_post_copy_epoch(live, profile_dir)?;
 
     assert_integrity(live)?;
     assert_foreign_keys_clean(live)?;
@@ -352,9 +352,14 @@ fn fsync_and_drop_page_cache(path: &Path) -> io::Result<()> {
     advise_dont_need_pages(&crate::sync_existing_file(path)?)
 }
 
-fn rollback_live(live: &mut Connection, rollback_path: &Path) -> Result<(), RepositoryError> {
+#[cfg_attr(not(test), allow(unused_variables))]
+fn rollback_live(
+    live: &mut Connection,
+    rollback_path: &Path,
+    profile_dir: &Path,
+) -> Result<(), RepositoryError> {
     #[cfg(test)]
-    if FAIL_ROLLBACK.swap(false, std::sync::atomic::Ordering::SeqCst) {
+    if take_fault(&FAIL_ROLLBACK, profile_dir) {
         return Err(RepositoryError::Storage(
             "injected rollback failure".to_owned(),
         ));
@@ -2826,18 +2831,31 @@ thread_local! {
     static FAIL_CANDIDATE_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+// Restore faults and observations are keyed on the profile directory, so restores of
+// other profiles running in parallel tests never consume or overwrite them.
 #[cfg(test)]
-pub(crate) static RESTORE_FAULT_TEST_LOCK: tokio::sync::Mutex<()> =
-    tokio::sync::Mutex::const_new(());
+type ProfileFaults = std::sync::Mutex<std::collections::BTreeSet<PathBuf>>;
 #[cfg(test)]
-static POST_COPY_EPOCH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static POST_COPY_EPOCH: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 #[cfg(test)]
-static FAIL_AFTER_COPY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FAIL_AFTER_COPY: ProfileFaults = std::sync::Mutex::new(std::collections::BTreeSet::new());
 #[cfg(test)]
-static FAIL_ROLLBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FAIL_ROLLBACK: ProfileFaults = std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 #[cfg(test)]
-fn record_post_copy_epoch(connection: &Connection) -> Result<(), RepositoryError> {
+fn take_fault(faults: &ProfileFaults, profile_dir: &Path) -> bool {
+    faults
+        .lock()
+        .expect("restore faults poisoned")
+        .remove(profile_dir)
+}
+
+#[cfg(test)]
+fn record_post_copy_epoch(
+    connection: &Connection,
+    profile_dir: &Path,
+) -> Result<(), RepositoryError> {
     let epoch: String = connection
         .query_row(
             "SELECT event_epoch FROM app_state WHERE singleton = 1",
@@ -2845,8 +2863,11 @@ fn record_post_copy_epoch(connection: &Connection) -> Result<(), RepositoryError
             |row| row.get(0),
         )
         .map_err(storage_error)?;
-    *POST_COPY_EPOCH.lock().expect("post-copy epoch poisoned") = Some(epoch);
-    if FAIL_AFTER_COPY.swap(false, std::sync::atomic::Ordering::SeqCst) {
+    POST_COPY_EPOCH
+        .lock()
+        .expect("post-copy epoch poisoned")
+        .insert(profile_dir.to_owned(), epoch);
+    if take_fault(&FAIL_AFTER_COPY, profile_dir) {
         return Err(RepositoryError::Storage(
             "injected failure immediately after SQLite copy".into(),
         ));
@@ -2888,6 +2909,14 @@ mod tests {
         fn path(&self) -> &Path {
             &self.0
         }
+    }
+
+    fn inject_fault(faults: &ProfileFaults, dir: &TempDir) {
+        faults.lock().unwrap().insert(dir.path().to_owned());
+    }
+
+    fn post_copy_epoch(dir: &TempDir) -> Option<String> {
+        POST_COPY_EPOCH.lock().unwrap().get(dir.path()).cloned()
     }
 
     #[test]
@@ -3098,7 +3127,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_preserves_ahead_of_clock_plugin_timestamps_and_rotates_epoch() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 4);
         let db = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
@@ -3140,7 +3168,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_accepts_only_corroborated_legacy_plugin_reconciliation() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 2);
         let repo = owner.repository();
@@ -3275,7 +3302,6 @@ mod tests {
 
     #[tokio::test]
     async fn backup_restores_a_scheduled_retry_but_rejects_an_active_error_snapshot() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 2);
         let repo = owner.repository();
@@ -3318,7 +3344,6 @@ mod tests {
 
     #[tokio::test]
     async fn restored_reminder_claims_follow_current_tasks_and_keep_terminal_history() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         let repo = owner.repository();
         let now = Timestamp::now();
@@ -3385,9 +3410,6 @@ mod tests {
 
     #[tokio::test]
     async fn backup_restore_round_trip_rotates_epoch_before_cutover() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
-        *POST_COPY_EPOCH.lock().expect("post-copy epoch poisoned") = None;
-        FAIL_AFTER_COPY.store(false, std::sync::atomic::Ordering::SeqCst);
         let (dir, owner) = temp_profile();
         let repo = owner.repository();
         let now = Timestamp::now();
@@ -3409,11 +3431,534 @@ mod tests {
         let epoch_after = repo.get_sync_state().await.unwrap().event_epoch;
         assert_ne!(epoch_before, epoch_after);
         assert_eq!(
-            POST_COPY_EPOCH.lock().unwrap().as_deref(),
+            post_copy_epoch(&dir).as_deref(),
             Some(epoch_after.as_str()),
             "the copied database already has the rotated epoch at the old post-copy boundary"
         );
         assert!(dir.path().join("junban.sqlite3").exists());
+    }
+
+    /// Restore deliberately starts these runtime tables empty.
+    const CLEARED_BY_RESTORE: [&str; 2] = ["plugin_invocations", "reminder_delivery_lease"];
+
+    /// Columns restore deliberately rewrites: a fresh event epoch, settings saved again
+    /// after clearing credentials, and plugin runtime authority that must be re-verified.
+    const REWRITTEN_BY_RESTORE: &[(&str, &str)] = &[
+        ("app_state", "event_epoch"),
+        ("app_settings", "updated_at"),
+        ("plugins", "desired_enabled"),
+        ("plugins", "activation_epoch"),
+        ("plugins", "runtime_state"),
+        ("plugins", "failure_count"),
+        ("plugins", "last_error_code"),
+        ("plugins", "next_retry_at"),
+        ("plugins", "updated_at"),
+        ("plugin_event_cursors", "event_epoch"),
+        ("plugin_event_cursors", "revision"),
+        ("plugin_event_cursors", "resync_required"),
+        ("plugin_event_cursors", "updated_at"),
+    ];
+
+    #[tokio::test]
+    async fn restore_into_a_fresh_profile_keeps_every_row_of_every_table() {
+        let (source_dir, source) = temp_profile();
+        let repo = source.repository();
+        fill_every_table(&source_dir, &repo).await;
+        let source_epoch = repo.get_sync_state().await.unwrap().event_epoch;
+        let backup = repo.create_backup().await.unwrap();
+        let expected = dump_profile(source_dir.path());
+
+        let (target_dir, target) = temp_profile();
+        let target_repo = target.repository();
+        let candidate = target_repo.prepare_restore(backup).await.unwrap();
+        target_repo.restore_backup(candidate).await.unwrap();
+        assert_ne!(
+            target_repo.get_sync_state().await.unwrap().event_epoch,
+            source_epoch
+        );
+        let restored = dump_profile(target_dir.path());
+
+        assert_eq!(
+            restored.keys().collect::<Vec<_>>(),
+            expected.keys().collect::<Vec<_>>()
+        );
+        for (table, rows) in &expected {
+            assert!(
+                !rows.is_empty(),
+                "fill table {table} in this test so it proves restore keeps that table"
+            );
+            if CLEARED_BY_RESTORE.contains(&table.as_str()) {
+                assert_eq!(restored[table], Vec::<String>::new(), "table {table}");
+            } else {
+                assert_eq!(&restored[table], rows, "restore changed table {table}");
+            }
+        }
+    }
+
+    /// Every row of every table, as sorted text with the deliberately rewritten columns
+    /// blanked. The table list comes from the schema, so a new table cannot be skipped.
+    fn dump_profile(profile: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
+        use rusqlite::types::ValueRef;
+        let connection = Connection::open_with_flags(
+            profile.join(crate::DATABASE_FILE),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let tables = connection
+            .prepare(
+                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite%'",
+            )
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        tables
+            .into_iter()
+            .map(|table| {
+                let mut statement = connection
+                    .prepare(&format!("SELECT * FROM \"{table}\""))
+                    .unwrap();
+                let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
+                let mut rows = statement
+                    .query_map([], |row| {
+                        let mut fields = Vec::with_capacity(columns.len());
+                        for (index, column) in columns.iter().enumerate() {
+                            let value = if REWRITTEN_BY_RESTORE
+                                .contains(&(table.as_str(), column.as_str()))
+                            {
+                                "<rewritten>".to_owned()
+                            } else {
+                                match row.get_ref(index)? {
+                                    ValueRef::Null => "NULL".to_owned(),
+                                    ValueRef::Integer(value) => value.to_string(),
+                                    ValueRef::Real(value) => value.to_string(),
+                                    ValueRef::Text(text) => {
+                                        format!("{:?}", String::from_utf8_lossy(text))
+                                    }
+                                    ValueRef::Blob(blob) => {
+                                        blob.iter().map(|byte| format!("{byte:02x}")).collect()
+                                    }
+                                }
+                            };
+                            fields.push(format!("{column}={value}"));
+                        }
+                        Ok(fields.join(" "))
+                    })
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                rows.sort();
+                (table, rows)
+            })
+            .collect()
+    }
+
+    /// Put at least one row in every table, through the product's own write paths where
+    /// they exist and as validated raw rows for plugin state.
+    async fn fill_every_table(dir: &TempDir, repo: &crate::SqliteRepository) {
+        let now = Timestamp::now();
+        let op = || OperationId::parse(&uuid::Uuid::new_v4().to_string()).unwrap();
+        let project_id = ProjectId::new();
+        repo.create_project(
+            op(),
+            project_id,
+            junban_app::ProjectDraft {
+                name: EntityName::new("Garden").unwrap(),
+                color: HexColor::new("#112233").unwrap(),
+                icon: None,
+                parent_id: None,
+                favorite: true,
+                archived: false,
+                view: Default::default(),
+                sort_order: Default::default(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        let section_id = SectionId::new();
+        repo.create_section(
+            op(),
+            section_id,
+            junban_app::SectionDraft {
+                project_id,
+                name: EntityName::new("Beds").unwrap(),
+                collapsed: false,
+                sort_order: Default::default(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        let tag_id = TagId::new();
+        repo.create_tag(
+            op(),
+            tag_id,
+            junban_app::TagDraft {
+                name: TagName::new("outdoor").unwrap(),
+                color: HexColor::new("#abcdef").unwrap(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        let task_id = TaskId::new();
+        let mut draft = TaskDraft::new(TaskTitle::new("Plant tomatoes").unwrap());
+        draft.project_id = Some(project_id);
+        draft.section_id = Some(section_id);
+        draft.tag_ids = vec![tag_id];
+        draft.remind_at = Some(now.checked_add(24.hours()).unwrap());
+        repo.create_task(op(), task_id, draft, now).await.unwrap();
+        let blocker = TaskId::new();
+        repo.create_task(
+            op(),
+            blocker,
+            TaskDraft::new(TaskTitle::new("Buy seeds").unwrap()),
+            now,
+        )
+        .await
+        .unwrap();
+        repo.add_relation(
+            op(),
+            blocker,
+            task_id,
+            junban_domain::RelationKind::Blocks,
+            now,
+        )
+        .await
+        .unwrap();
+        repo.create_comment(
+            op(),
+            CommentId::new(),
+            task_id,
+            CommentBody::new("Use the south bed").unwrap(),
+            now,
+        )
+        .await
+        .unwrap();
+        repo.create_template(
+            op(),
+            TemplateId::new(),
+            junban_app::TemplateDraft {
+                name: EntityName::new("Weeding").unwrap(),
+                title: TaskTitle::new("Weed {{bed}}").unwrap(),
+                description: MarkdownText::empty(),
+                priority: Some(junban_domain::Priority::new(2).unwrap()),
+                tag_names: vec![TagName::new("outdoor").unwrap()],
+                project_id: Some(project_id),
+                recurrence_rule: None,
+                sort_order: Default::default(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        repo.create_saved_filter(
+            op(),
+            SavedFilterId::new(),
+            junban_app::SavedFilterDraft {
+                name: EntityName::new("Urgent").unwrap(),
+                query: junban_domain::FilterQuery::new("priority:1").unwrap(),
+                color: None,
+                sort_order: Default::default(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        let hour = |start: i8| {
+            junban_domain::CivilTimeRange::new(
+                "2026-12-14".parse().unwrap(),
+                jiff::civil::Time::constant(start, 0, 0, 0),
+                jiff::civil::Time::constant(start + 1, 0, 0, 0),
+                junban_domain::TimeZoneName::new("UTC").unwrap(),
+            )
+            .unwrap()
+        };
+        let slot_id = TimeSlotId::new();
+        repo.create_time_slot(
+            op(),
+            slot_id,
+            junban_domain::TimeSlotDraft::new(EntityName::new("Morning").unwrap(), hour(9)),
+            now,
+        )
+        .await
+        .unwrap();
+        repo.append_slot_task(op(), slot_id, blocker, now)
+            .await
+            .unwrap();
+        let mut block =
+            junban_domain::TimeBlockDraft::new(EntityName::new("Planting").unwrap(), hour(11));
+        block.task_id = Some(task_id);
+        repo.create_time_block(op(), TimeBlockId::new(), block, now)
+            .await
+            .unwrap();
+        repo.patch_settings(
+            op(),
+            junban_domain::SettingsPatch {
+                frog_morning_only: Some(true),
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        repo.acquire_reminder_lease(now, junban_domain::DEFAULT_REMINDER_LEASE_SECS)
+            .await
+            .unwrap();
+
+        seed_plugin_backup_rows(dir, 1);
+        seed_dependent_plugin_rows(dir);
+        seed_ai_history_rows(dir);
+    }
+
+    /// A second, disabled plugin that depends on the seeded one and stores a setting.
+    fn seed_dependent_plugin_rows(dir: &TempDir) {
+        let connection = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        let base_json: String = connection
+            .query_row(
+                "SELECT manifest_json FROM plugins WHERE plugin_id = 'restore-plugin'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let base = RuntimeManifest::parse_canonical(base_json.as_bytes()).unwrap();
+        let manifest = RuntimeManifest {
+            id: "restore-dependent".into(),
+            name: "Restore dependent".into(),
+            component_sha256: "55".repeat(32),
+            permissions: vec![Permission {
+                capability: Capability::Settings,
+                scope: PermissionScope::Unscoped(UnscopedPermission::default()),
+            }],
+            commands: Vec::new(),
+            dependencies: vec![junban_plugin_sdk::Dependency {
+                id: base.id.clone(),
+                requirement: "^1.0".into(),
+                services: Vec::new(),
+            }],
+            settings: vec![junban_plugin_sdk::SettingDeclaration {
+                id: "compact".into(),
+                label: "Compact".into(),
+                description: "Show less".into(),
+                schema: junban_plugin_sdk::SettingSchema::Boolean { default: false },
+            }],
+            ..base
+        };
+        let manifest_json = String::from_utf8(manifest.canonical_bytes().unwrap()).unwrap();
+        let permission_hash: String = manifest
+            .permission_hash()
+            .unwrap()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let (event_epoch, head): (String, i64) = connection
+            .query_row(
+                "SELECT event_epoch, global_revision FROM app_state WHERE singleton = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE plugin_profile_state SET next_package_generation = 3",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO plugins(
+                    plugin_id, package_generation, activation_epoch, package_sha256,
+                    component_sha256, publisher_key_id, version, manifest_json,
+                    permission_hash, compatibility, desired_enabled, runtime_state,
+                    failure_count, last_error_code, next_retry_at, installed_at, updated_at
+                 ) VALUES (?1, 2, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, 'disabled', 0,
+                    NULL, NULL, '2020-08-04T12:00:00Z', '2020-08-04T12:00:00Z')",
+                params![
+                    manifest.id,
+                    "66".repeat(32),
+                    manifest.component_sha256,
+                    manifest.publisher.key_id,
+                    manifest.version,
+                    manifest_json,
+                    permission_hash,
+                    manifest.junban_compatibility,
+                ],
+            )
+            .unwrap();
+        connection
+            .execute_batch(&format!(
+                "INSERT INTO plugin_settings(plugin_id, setting_key, value_json, updated_at)
+                 VALUES ('restore-dependent', 'compact', 'true', '2020-08-04T12:00:00Z');
+                 INSERT INTO plugin_dependency_locks(
+                    plugin_id, dependency_id, version_requirement, resolved_version,
+                    dependency_package_generation, dependency_package_sha256, updated_at
+                 ) VALUES ('restore-dependent', 'restore-plugin', '^1.0', '1.0.0', 1,
+                    '{base_sha}', '2020-08-04T12:00:00Z');
+                 INSERT INTO plugin_event_cursors(
+                    plugin_id, event_epoch, revision, resync_required, updated_at
+                 ) VALUES ('restore-dependent', '{event_epoch}', {head}, 0,
+                    '2020-08-04T12:00:00Z');",
+                base_sha = "33".repeat(32),
+            ))
+            .unwrap();
+        crate::plugin_validation::validate_plugin_authority(&connection).unwrap();
+    }
+
+    /// AI history in terminal states (a regenerated answer, an expired approval and a
+    /// linked memory), which restore keeps as it was.
+    fn seed_ai_history_rows(dir: &TempDir) {
+        let mut connection = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        let now = Timestamp::now();
+        let op = || OperationId::parse(&uuid::Uuid::new_v4().to_string()).unwrap();
+        let session_id = AiSessionId::new();
+        crate::ai_ops::create_ai_session(&mut connection, op(), session_id, "Garden".into(), now)
+            .unwrap();
+        let start_run = |connection: &mut Connection, question: &str| {
+            let turn_id = AiTurnId::new();
+            let assistant_id = AiMessageId::new();
+            let run_id = AiRunId::new();
+            for (message_id, role, status, text) in [
+                (
+                    AiMessageId::new(),
+                    AiMessageRole::User,
+                    AiMessageStatus::Completed,
+                    question,
+                ),
+                (
+                    assistant_id,
+                    AiMessageRole::Assistant,
+                    AiMessageStatus::Streaming,
+                    "",
+                ),
+            ] {
+                crate::ai_ops::upsert_ai_message(
+                    connection,
+                    op(),
+                    message_id,
+                    session_id,
+                    turn_id,
+                    role,
+                    status,
+                    AiMessageContent::text(text).unwrap(),
+                    now,
+                )
+                .unwrap();
+            }
+            crate::ai_ops::upsert_ai_run_state(
+                connection,
+                op(),
+                junban_domain::AiRunState {
+                    run_id,
+                    session_id,
+                    turn_id,
+                    assistant_message_id: assistant_id,
+                    generation: 1,
+                    state: AiRunPhase::Running,
+                    approval_id: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now,
+            )
+            .unwrap();
+            (turn_id, assistant_id, run_id)
+        };
+        let finish = |connection: &mut Connection,
+                      turn_id: AiTurnId,
+                      assistant_id: AiMessageId,
+                      run_id: AiRunId,
+                      answer: &str| {
+            crate::ai_ops::finish_ai_response(
+                connection,
+                op(),
+                assistant_id,
+                session_id,
+                turn_id,
+                run_id,
+                1,
+                AiMessageStatus::Completed,
+                AiMessageContent::text(answer).unwrap(),
+                AiRunPhase::Completed,
+                None,
+                now,
+            )
+            .unwrap();
+        };
+
+        let question = "When should I plant?";
+        let (turn_id, assistant_id, run_id) = start_run(&mut connection, question);
+        finish(&mut connection, turn_id, assistant_id, run_id, "In spring");
+        // Regenerating leaves a tombstone for the replaced run.
+        let regenerated = crate::ai_ops::rewrite_ai_response(
+            &mut connection,
+            op(),
+            junban_app::RewriteAiResponseRequest {
+                kind: junban_domain::AiResponseRewriteKind::Regenerate,
+                session_id,
+                target_message_id: assistant_id,
+                message: question.into(),
+                focused_task_id: None,
+                turn_id: AiTurnId::new(),
+                user_message_id: AiMessageId::new(),
+                assistant_message_id: AiMessageId::new(),
+                run_id: AiRunId::new(),
+                generation: 1,
+            },
+            now,
+        )
+        .unwrap();
+        finish(
+            &mut connection,
+            regenerated.run.turn_id,
+            regenerated.assistant_message.id,
+            regenerated.run.run_id,
+            "After the last frost",
+        );
+
+        let (turn_id, _, run_id) = start_run(&mut connection, "Add a watering task");
+        let approval_id = AiApprovalId::new();
+        crate::ai_ops::propose_ai_approval(
+            &mut connection,
+            op(),
+            approval_id,
+            session_id,
+            turn_id,
+            run_id,
+            1,
+            "create_task".into(),
+            r#"{ "title": "Water" }"#.into(),
+            now,
+        )
+        .unwrap();
+        crate::ai_ops::set_ai_approval_status(
+            &mut connection,
+            op(),
+            approval_id,
+            AiApprovalStatus::Expired,
+            None,
+            now,
+        )
+        .unwrap();
+
+        let memory_id = AiMemoryId::new();
+        crate::ai_ops::create_ai_memory(
+            &mut connection,
+            op(),
+            memory_id,
+            "Prefers raised beds".into(),
+            now,
+        )
+        .unwrap();
+        crate::ai_ops::link_ai_session_memory(&mut connection, op(), session_id, memory_id, now)
+            .unwrap();
     }
 
     #[tokio::test]
@@ -3443,7 +3988,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_disables_and_reverifies_plugins_without_constructing_runtime() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 9);
         let repo = owner.repository();
@@ -3521,7 +4065,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_rejects_plugin_activation_epoch_overflow_before_cutover() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, i64::MAX);
         let repo = owner.repository();
@@ -3536,7 +4079,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_sanitization_advances_to_the_max_epoch_without_overflow() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, i64::MAX - 1);
         let repo = owner.repository();
@@ -3558,7 +4100,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_rejects_malformed_plugin_authority_without_truncating_live() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 3);
         let repo = owner.repository();
@@ -3996,9 +4537,6 @@ mod tests {
 
     #[tokio::test]
     async fn post_copy_failure_has_rotated_candidate_epoch_and_reopens_rolled_back_live_state() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
-        *POST_COPY_EPOCH.lock().expect("post-copy epoch poisoned") = None;
-        FAIL_AFTER_COPY.store(false, std::sync::atomic::Ordering::SeqCst);
         let (dir, owner) = temp_profile();
         let repo = owner.repository();
         let epoch_before = repo.get_sync_state().await.unwrap().event_epoch;
@@ -4014,10 +4552,10 @@ mod tests {
         .await
         .unwrap();
         let prepared = repo.prepare_restore(backup).await.unwrap();
-        FAIL_AFTER_COPY.store(true, std::sync::atomic::Ordering::SeqCst);
+        inject_fault(&FAIL_AFTER_COPY, &dir);
         let error = repo.restore_backup(prepared).await.unwrap_err();
         assert!(matches!(error, RepositoryError::RestoreRolledBack(_)));
-        let copied_epoch = POST_COPY_EPOCH.lock().unwrap().clone().unwrap();
+        let copied_epoch = post_copy_epoch(&dir).unwrap();
         assert_ne!(copied_epoch, epoch_before);
 
         drop(repo);
@@ -4032,10 +4570,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_injected_restore_fault_waits_for_its_own_profile() {
+        let (faulty_dir, faulty) = temp_profile();
+        let (other_dir, other) = temp_profile();
+        let faulty_repo = faulty.repository();
+        let other_repo = other.repository();
+        let faulty_candidate = faulty_repo
+            .prepare_restore(faulty_repo.create_backup().await.unwrap())
+            .await
+            .unwrap();
+        let other_candidate = other_repo
+            .prepare_restore(other_repo.create_backup().await.unwrap())
+            .await
+            .unwrap();
+        inject_fault(&FAIL_AFTER_COPY, &faulty_dir);
+
+        other_repo.restore_backup(other_candidate).await.unwrap();
+        assert_eq!(post_copy_epoch(&faulty_dir), None);
+        assert!(post_copy_epoch(&other_dir).is_some());
+        assert!(matches!(
+            faulty_repo.restore_backup(faulty_candidate).await,
+            Err(RepositoryError::RestoreRolledBack(_))
+        ));
+    }
+
+    #[tokio::test]
     async fn apply_and_rollback_failure_persists_recovery_across_owner_reopen() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
-        FAIL_AFTER_COPY.store(false, std::sync::atomic::Ordering::SeqCst);
-        FAIL_ROLLBACK.store(false, std::sync::atomic::Ordering::SeqCst);
         let (dir, owner) = temp_profile();
         let repo = owner.repository();
         let prepared = repo
@@ -4043,8 +4603,8 @@ mod tests {
             .await
             .unwrap();
 
-        FAIL_AFTER_COPY.store(true, std::sync::atomic::Ordering::SeqCst);
-        FAIL_ROLLBACK.store(true, std::sync::atomic::Ordering::SeqCst);
+        inject_fault(&FAIL_AFTER_COPY, &dir);
+        inject_fault(&FAIL_ROLLBACK, &dir);
         let error = repo.restore_backup(prepared).await.unwrap_err();
         let RepositoryError::CatastrophicRestore { rollback_path, .. } = error else {
             panic!("expected catastrophic restore error, got {error}");
@@ -4124,7 +4684,6 @@ mod tests {
 
     #[tokio::test]
     async fn recovery_cutover_reconciles_every_rename_boundary_without_empty_profile() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         for failed_boundary in 0..4 {
             let (dir, owner) = temp_profile();
             let repo = owner.repository();

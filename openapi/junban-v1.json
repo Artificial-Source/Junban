@@ -20471,6 +20471,12 @@
             "format": "date",
             "description": "Current civil date sampled by the owner for this list."
           },
+          "completed_today": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Tasks completed on `as_of_date` in the owner's time zone, whatever their due\ndate. Present only for `view=today`; other filters and paging do not narrow it.",
+            "minimum": 0
+          },
           "next_cursor": {
             "type": ["string", "null"],
             "description": "Continue with the same filters and sort. Absent when no pages remain."

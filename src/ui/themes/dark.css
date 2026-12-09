@@ -28,8 +28,6 @@
   --color-priority-2: #ff9f0a;
   --color-priority-3: #bf5af2;
   --color-priority-4: #585858;
-  --color-glass: rgba(10, 10, 10, 0.7);
-  --color-glass-border: rgba(255, 255, 255, 0.06);
 }
 
 @supports (color: oklch(from red l c h)) {

@@ -119,7 +119,7 @@ If publication succeeds but the directory cannot be synced, `output_durability_u
 - Resource IDs are exact UUID strings. There is no fuzzy project/tag name lookup.
 - For a task named in a request, use `list_tasks` with `search`, check for an exact title match and resolve its ID. Use `get_catalog` for project/tag IDs.
 - Civil dates use `YYYY-MM-DD`.
-- Today includes overdue pending tasks. For an exact day, use `due_on` with the date you want, or use the owner's `as_of_date` from a task-list response for today. `status` accepts `pending`, `completed`, `cancelled` or a comma-separated combination; omitting it adds no filter beyond the selected view. Follow `next_cursor` with the same filters and sort before mutating a set of tasks.
+- Today includes overdue pending tasks. Its response also reports `completed_today`, the number of tasks finished on the owner's `as_of_date`. For an exact day, use `due_on` with the date you want, or use the owner's `as_of_date` from a task-list response for today. `status` accepts `pending`, `completed`, `cancelled` or a comma-separated combination; omitting it adds no filter beyond the selected view. Follow `next_cursor` with the same filters and sort before mutating a set of tasks.
 - Instants use RFC 3339 with an offset or `Z`.
 
 ## Destructive confirmation

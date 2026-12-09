@@ -46,6 +46,77 @@ fn write_runtime(profile: &std::path::Path, address: SocketAddr, instance_id: &s
     .unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn capture_through_a_discovered_owner_is_read_back_by_the_cli_and_the_api() {
+    let root = unique_temp("capture");
+    let profile = root.join("profile");
+    let target = TargetOptions {
+        profile_dir: profile.clone(),
+        server: None,
+        credential_file: None,
+    };
+    let mut owner = Session::connect(target.clone()).await.unwrap();
+    assert_eq!(owner.mode(), SessionMode::TemporaryOwner);
+    let mut native = Session::connect(target).await.unwrap();
+    assert_eq!(native.mode(), SessionMode::Discovered);
+    assert_eq!(owner.instance_id(), native.instance_id());
+    let project = owner
+        .call_tool("create_project", json!({"name":"Studio","color":"#335577"}))
+        .await
+        .unwrap()
+        .value;
+    let op = uuid::Uuid::new_v4();
+    for _ in 0..2 {
+        native
+            .capture_task("Review layout +Studio #print", true, op)
+            .await
+            .unwrap();
+    }
+    let api: serde_json::Value = owner
+        .get_json_authenticated("/api/v1/tasks?view=today")
+        .await
+        .unwrap();
+    let cli = std::process::Command::new(env!("CARGO_BIN_EXE_junban"))
+        .arg("--data-dir")
+        .arg(&profile)
+        .args(["--json", "task", "list", "--view", "today"])
+        .output()
+        .unwrap();
+    assert!(cli.status.success());
+    let listed: serde_json::Value = serde_json::from_slice(&cli.stdout).unwrap();
+    let catalog: serde_json::Value = owner
+        .get_json_authenticated("/api/v1/catalog")
+        .await
+        .unwrap();
+    assert_eq!(catalog["tags"].as_array().unwrap().len(), 1);
+    assert_eq!(catalog["tags"][0]["name"], "print");
+    // Check each reader against what was captured, not against the other reader.
+    for tasks in [&api["tasks"], &listed["tasks"]] {
+        let tasks = tasks.as_array().unwrap();
+        assert_eq!(tasks.len(), 1);
+        let task = &tasks[0];
+        assert_eq!(task["title"], "Review layout");
+        assert_eq!(task["due_date"], api["as_of_date"]);
+        assert_eq!(
+            task["project_id"],
+            project["event"]["snapshot"]["project"]["id"]
+        );
+        assert_eq!(task["tag_ids"], json!([catalog["tags"][0]["id"]]));
+    }
+    native
+        .call_tool("undo_operation", json!({"source_operation_id":op}))
+        .await
+        .unwrap();
+    let empty: serde_json::Value = owner
+        .get_json_authenticated("/api/v1/tasks?view=today")
+        .await
+        .unwrap();
+    assert_eq!(empty["tasks"], json!([]));
+    native.shutdown().await;
+    owner.shutdown().await;
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn temporary_owner_status_releases_lock() {
     let root = unique_temp("temp-owner");

@@ -749,16 +749,8 @@ fn ensure_project_named(
     name: &str,
     now: Timestamp,
 ) -> Result<(ProjectId, bool), RepositoryError> {
-    let existing: Option<String> = tx
-        .query_row(
-            "SELECT id FROM projects WHERE lower(name) = lower(?1) LIMIT 1",
-            [name],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(storage_error)?;
-    if let Some(id) = existing {
-        return Ok((ProjectId::parse(&id).map_err(storage_error)?, false));
+    if let Some(id) = crate::rows::project_ids_named(tx, name)?.first() {
+        return Ok((*id, false));
     }
     let entity_name = EntityName::new(name.to_owned()).map_err(validation)?;
     let color = HexColor::new(IMPORT_DEFAULT_COLOR.to_owned()).map_err(validation)?;

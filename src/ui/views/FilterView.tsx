@@ -10,6 +10,7 @@ import { useViewTasks } from "../hooks/useViewTasks";
 import { TaskList, TaskPagination } from "../components/TaskList";
 import { useToday } from "../hooks/useToday";
 import { taskListParamsFromParsedFilter } from "../lib/filterQueryParams";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface FilterViewProps {
   filterId: string;
@@ -111,7 +112,9 @@ function SavedFilterView({
   if (!savedFilter) {
     return (
       <div>
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Filter not found</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Filter not found
+        </h1>
         <p className="mt-2 text-sm text-on-surface-muted">
           This saved filter may have been deleted.
         </p>
@@ -123,7 +126,9 @@ function SavedFilterView({
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <SlidersHorizontal size={24} className="text-accent-foreground" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">{savedFilter.name}</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          {savedFilter.name}
+        </h1>
       </div>
       <p className="text-sm text-on-surface-muted mb-4 font-mono">{savedFilter.query}</p>
 

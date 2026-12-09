@@ -68,6 +68,7 @@ import { getTask, hasStoredToken } from "../api/client";
 import { isShellBlocking, isTaskDetailLayerActive, isolateShellSiblings } from "./shellIsolation";
 import { shouldEnableAppShortcuts } from "./shortcutGate";
 import { isVisualFixture } from "../lib/visualFixture";
+import { VIEW_HEADING_ID, pageTitle } from "../lib/pageTitle";
 import { shouldApplyStartupDefaultView, startScreenFromDefaultView } from "../lib/startupView";
 import { desktop, isDesktop } from "../desktop/bridge";
 import { DesktopPluginWarning } from "../desktop/DesktopStatus";
@@ -436,6 +437,25 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
     }
     mainRef.current?.focus({ preventScroll: true });
   }, [route, native, clearSelection]);
+
+  const projectName =
+    route.name === "project" ? catalog?.projects.find((p) => p.id === route.projectId)?.name : null;
+  const filterName =
+    route.name === "saved-filter"
+      ? catalog?.saved_filters.find((f) => f.id === route.filterId)?.name
+      : null;
+  const pluginViewTitle =
+    route.name === "plugin-view"
+      ? pluginContributions.find(
+          (entry) =>
+            entry.kind === "view" &&
+            entry.pluginId === route.pluginId &&
+            entry.localId === route.surfaceId,
+        )?.title
+      : null;
+  useEffect(() => {
+    document.title = pageTitle(route, { projectName, filterName, pluginViewTitle, settingsOpen });
+  }, [route, projectName, filterName, pluginViewTitle, settingsOpen]);
 
   const handleNavigate = useCallback(
     (target: NavigateTarget) => {
@@ -1040,6 +1060,7 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
           id="main-content"
           ref={mainRef}
           tabIndex={-1}
+          aria-labelledby={VIEW_HEADING_ID}
           onKeyDown={(event) => {
             if (
               event.key === "Escape" &&
@@ -1207,13 +1228,20 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
                   <Timeblocking onSelectTask={handleSelectTask} onToggleTask={handleToggleTask} />
                 )}
                 {route.name === "ai-chat" && (
-                  <Suspense fallback={<AIChatRouteFallback />}>
-                    <AIChatRoute
-                      onOpenSettings={() => handleNavigate({ name: "settings", tab: "ai" })}
-                      onOpenVoiceSettings={() => handleNavigate({ name: "settings", tab: "voice" })}
-                      onSelectTask={handleSelectTask}
-                    />
-                  </Suspense>
+                  <>
+                    <h1 id={VIEW_HEADING_ID} className="sr-only">
+                      AI Assistant
+                    </h1>
+                    <Suspense fallback={<AIChatRouteFallback />}>
+                      <AIChatRoute
+                        onOpenSettings={() => handleNavigate({ name: "settings", tab: "ai" })}
+                        onOpenVoiceSettings={() =>
+                          handleNavigate({ name: "settings", tab: "voice" })
+                        }
+                        onSelectTask={handleSelectTask}
+                      />
+                    </Suspense>
+                  </>
                 )}
                 {route.name === "plugin-view" &&
                   (() => {
@@ -1226,7 +1254,9 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
                     if (contribution) return <PluginViewHost contribution={contribution} />;
                     return (
                       <section className="mx-auto w-full max-w-lg px-6 py-12">
-                        <h1 className="text-lg font-semibold text-on-surface">Plugin view</h1>
+                        <h1 id={VIEW_HEADING_ID} className="text-lg font-semibold text-on-surface">
+                          Plugin view
+                        </h1>
                         {pluginContributionsLoading ? (
                           <p role="status">Loading plugin view…</p>
                         ) : pluginContributionsError ? (

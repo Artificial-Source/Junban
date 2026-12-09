@@ -64,8 +64,8 @@ function WorkloadBar({
       <span
         className={
           phase6
-            ? "text-[10px] font-semibold text-on-surface-secondary"
-            : `text-[10px] font-semibold ${
+            ? "text-[0.625rem] font-semibold text-on-surface-secondary"
+            : `text-[0.625rem] font-semibold ${
                 assessment === "heavy"
                   ? "text-error"
                   : assessment === "normal"
@@ -135,7 +135,7 @@ function DayPlanCard({ data }: { data: Record<string, unknown> }) {
               >
                 <span className="flex-1 truncate text-on-surface">{t.title}</span>
                 {t.daysOverdue ? (
-                  <span className="shrink-0 text-[10px] text-error font-medium">
+                  <span className="shrink-0 text-[0.625rem] text-error font-medium">
                     {t.daysOverdue}d late
                   </span>
                 ) : null}
@@ -202,7 +202,7 @@ function DayPlanCard({ data }: { data: Record<string, unknown> }) {
               <div key={i} className="flex items-center gap-2 text-xs px-2 py-1">
                 <span className="flex-1 truncate text-on-surface">{r.title}</span>
                 {r.remindAt ? (
-                  <span className="shrink-0 text-[10px] text-on-surface-muted tabular-nums">
+                  <span className="shrink-0 text-[0.625rem] text-on-surface-muted tabular-nums">
                     {r.remindAt.slice(11, 16)}
                   </span>
                 ) : null}
@@ -213,7 +213,7 @@ function DayPlanCard({ data }: { data: Record<string, unknown> }) {
       )}
 
       {productivityContext?.insight ? (
-        <p className="text-[10px] text-on-surface-muted italic px-1">
+        <p className="text-[0.625rem] text-on-surface-muted italic px-1">
           {productivityContext.insight}
         </p>
       ) : null}
@@ -261,7 +261,7 @@ export function ChatTaskCard({
         />
       ) : null}
       {task.dueDate ? (
-        <span className="shrink-0 flex items-center gap-0.5 text-[10px] text-on-surface-muted">
+        <span className="shrink-0 flex items-center gap-0.5 text-[0.625rem] text-on-surface-muted">
           <Calendar size={9} aria-hidden="true" />
           {task.dueDate}
         </span>
@@ -372,14 +372,14 @@ export const RichToolResultCard = memo(function RichToolResultCard({
           <div className="px-3 py-2 space-y-1 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-on-surface-muted">3 tasks</span>
-              <span className="text-[10px] font-semibold text-on-surface-secondary">Light</span>
+              <span className="text-[0.625rem] font-semibold text-on-surface-secondary">Light</span>
             </div>
             <p className="font-medium text-error flex items-center gap-0">
               <AlertTriangle size={12} aria-hidden="true" />1 Overdue
             </p>
             <div className="flex items-center justify-between">
               <span className="text-on-surface">Publish plugin author guide</span>
-              <span className="text-[10px] text-error font-medium">3d late</span>
+              <span className="text-[0.625rem] text-error font-medium">3d late</span>
             </div>
             <p className="font-medium text-on-surface-secondary flex items-center gap-0">
               <Brain size={12} aria-hidden="true" />
@@ -391,7 +391,7 @@ export const RichToolResultCard = memo(function RichToolResultCard({
               Quick Wins
             </p>
             <p className="text-on-surface">Triage inbox notes</p>
-            <p className="text-[10px] text-on-surface-muted italic">
+            <p className="text-[0.625rem] text-on-surface-muted italic">
               Morning focus blocks clear the highest-priority work first.
             </p>
           </div>

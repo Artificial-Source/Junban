@@ -351,7 +351,8 @@ export function useTaskMutations() {
     async (body: BulkTasksRequest, undoLabel?: string) =>
       runMutation((opId) => bulkTasksApi(body, opId), {
         undoLabel: undoLabel ?? "Bulk action",
-        successToast: `${body.task_ids.length} tasks updated`,
+        successToast:
+          body.task_ids.length === 1 ? "1 task updated" : `${body.task_ids.length} tasks updated`,
       }),
     [runMutation],
   );

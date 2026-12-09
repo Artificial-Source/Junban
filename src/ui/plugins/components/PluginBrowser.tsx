@@ -536,12 +536,12 @@ export function PluginBrowser({
                               {plugin.name}
                             </span>
                             {showInstalledStatus && plugin.installed ? (
-                              <span className="shrink-0 rounded bg-accent-action/10 px-1.5 py-0.5 text-[10px] font-medium text-accent-foreground">
+                              <span className="shrink-0 rounded bg-accent-action/10 px-1.5 py-0.5 text-[0.625rem] font-medium text-accent-foreground">
                                 {plugin.enabled ? "Enabled" : "Installed"}
                               </span>
                             ) : null}
                             {plugin.builtin ? (
-                              <span className="shrink-0 rounded bg-surface-tertiary px-1.5 py-0.5 text-[10px] font-medium text-on-surface-muted">
+                              <span className="shrink-0 rounded bg-surface-tertiary px-1.5 py-0.5 text-[0.625rem] font-medium text-on-surface-muted">
                                 Built-in
                               </span>
                             ) : null}

@@ -128,7 +128,7 @@ test("keyboard and pointer menus duplicate independently and copy only the origi
   await original.press("Shift+F10");
   const actions = page.getByRole("menu", { name: "Task actions: Press the seams" });
   await actions.getByRole("menuitem", { name: "Duplicate", exact: true }).press("Enter");
-  const copy = page.getByRole("button", { name: "Press the seams (copy)", exact: true });
+  const copy = page.getByRole("button", { name: /^Press the seams \(copy\)\s*, priority 2$/ });
   await expect(copy).toBeVisible();
   expect(await copy.getAttribute("data-task-id")).not.toBe(id);
   await original.click({ button: "right" });
@@ -386,7 +386,7 @@ test("hidden views and chords stay out of commands without disabling task keys o
   await row.press("Enter");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("tab", { name: "Activity" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Activity", exact: true })).toHaveCount(0);
   await expect(dialog.getByLabel("Estimated minutes")).toHaveCount(0);
 });
 

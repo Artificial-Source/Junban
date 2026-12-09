@@ -2,9 +2,12 @@
  * Committed-event helpers shared by the SSE client and live-query hooks.
  */
 
+import type { components } from "./generated";
 import type { CommittedEventDto, ResourceSnapshotDto, TaskDto } from "./types";
 
-/** Plugin product events emitted by the backend. Keep guarded against the Rust authority in tests. */
+type ContractEventType = components["schemas"]["CommittedEventTypeDto"];
+
+/** Plugin product events emitted by the backend. */
 export const PLUGIN_EVENT_TYPES = [
   "plugin.installed",
   "plugin.replaced",
@@ -20,9 +23,12 @@ export const PLUGIN_EVENT_TYPES = [
   "plugin.setting_updated",
   "plugin.setting_deleted",
   "plugin.health_changed",
-] as const;
+] as const satisfies readonly ContractEventType[];
 
-/** Event types the Phase 2 server emits today. Unknown strings force a safe resync. */
+/**
+ * Every event type the server's contract lists; a test keeps the two equal. Unknown strings
+ * force a safe resync, so a missing entry costs a needless refetch of every view.
+ */
 export const KNOWN_EVENT_TYPES = new Set<string>([
   "task.created",
   "task.updated",
@@ -57,10 +63,24 @@ export const KNOWN_EVENT_TYPES = new Set<string>([
   "relation.added",
   "relation.removed",
   "operation.undone",
+  "time_block.created",
+  "time_block.updated",
+  "time_block.deleted",
+  "time_block.replanned",
+  "time_slot.created",
+  "time_slot.updated",
+  "time_slot.deleted",
+  "time_slot.membership_updated",
   "settings.updated",
+  "import.applied",
+  "ai.session.changed",
+  "ai.session.deleted",
+  "ai.memory.changed",
+  "ai.memory.deleted",
+  "ai.approval.changed",
   "sync.resync_required",
   ...PLUGIN_EVENT_TYPES,
-]);
+] satisfies ContractEventType[]);
 
 export const RESYNC_REQUIRED_TYPE = "sync.resync_required";
 

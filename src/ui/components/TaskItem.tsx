@@ -9,6 +9,7 @@ import { calendarDayKey, formatDate } from "../lib/dates";
 import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
 import { useTaskMenu } from "../hooks/useTaskMenu";
 import { ROW_ACTION_REVEAL, TaskMoreButton } from "./TaskMoreButton";
+import { prioritySuffix } from "../lib/priorityLabel";
 
 interface TaskItemProps {
   task: TaskDto;
@@ -218,6 +219,9 @@ export function TaskItem({
             >
               {task.title}
             </span>
+            {task.priority ? (
+              <span className="sr-only">{prioritySuffix(task.priority)}</span>
+            ) : null}
           </div>
           {/* Metadata row: tags + due date + project */}
           {(task.due_date || (task.tag_ids.length > 0 && tagMap) || projectName) && (

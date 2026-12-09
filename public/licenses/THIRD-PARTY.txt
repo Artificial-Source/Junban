@@ -1,5 +1,5 @@
 Junban third-party attribution
-Dependency locks SHA-256: 3b5da5651db8be57d58248c8d8d8c73d239fe91bf67e55b2744423391c8f0778
+Dependency locks SHA-256: 8edda20fc77ec4dd1d237da39afa0f51868408a3779bfbdd4ab5b887b943d554
 
 Generate: python3 scripts/desktop-package/third_party_notices.py
 Native: normal, non-proc-macro dependencies of server, CLI, MCP, plugin host and desktop
@@ -478,7 +478,7 @@ cargo chacha20@0.10.2 [other locked]
   [e8541ea93f027a6c] LICENSE-APACHE
   [1038b7737a0a04bd] LICENSE-MIT
 
-cargo chrono@0.4.45 [native]
+cargo chrono@0.4.45 [other locked]
   Declared license: MIT OR Apache-2.0
   Package: https://crates.io/api/v1/crates/chrono/0.4.45/download
   [ce4a94c006fa5d15] LICENSE.txt
@@ -1149,9 +1149,9 @@ cargo fs-set-times@0.20.3 [native]
   [2f213ec6b1355dc8] LICENSE-Apache-2.0_WITH_LLVM-exception
   [30fefc3a7d6a0041] LICENSE-MIT
 
-cargo fs4@1.1.0 [native]
+cargo fs4@1.1.1 [native]
   Declared license: MIT OR Apache-2.0
-  Package: https://crates.io/api/v1/crates/fs4/1.1.0/download
+  Package: https://crates.io/api/v1/crates/fs4/1.1.1/download
   Authors: Dan Burkert <dan@danburkert.com>, Al Liu <scygliu1@gmail.com>
   [954f335b8baf5e1a] LICENSE-APACHE
   [033a9383ff21d1e4] LICENSE-MIT
@@ -1663,9 +1663,9 @@ cargo jiff@0.2.46 [other locked]
   [154c1af2b38e25e5] LICENSE-MIT
   [ca2abdf695884c77] UNLICENSE
 
-cargo jiff@1.0.3 [native]
+cargo jiff@1.1.0 [native]
   Declared license: Unlicense OR MIT
-  Package: https://crates.io/api/v1/crates/jiff/1.0.3/download
+  Package: https://crates.io/api/v1/crates/jiff/1.1.0/download
   Authors: Andrew Gallant <jamslam@gmail.com>
   [65314a6c96683f76] COPYING
   [154c1af2b38e25e5] LICENSE-MIT
@@ -1679,9 +1679,9 @@ cargo jiff-core@0.1.8 [other locked]
   [154c1af2b38e25e5] LICENSE-MIT
   [ca2abdf695884c77] UNLICENSE
 
-cargo jiff-core@1.0.2 [native]
+cargo jiff-core@1.1.0 [native]
   Declared license: Unlicense OR MIT
-  Package: https://crates.io/api/v1/crates/jiff-core/1.0.2/download
+  Package: https://crates.io/api/v1/crates/jiff-core/1.1.0/download
   Authors: Andrew Gallant <jamslam@gmail.com>
   [65314a6c96683f76] COPYING
   [154c1af2b38e25e5] LICENSE-MIT
@@ -1695,9 +1695,9 @@ cargo jiff-static@0.2.46 [other locked]
   [154c1af2b38e25e5] LICENSE-MIT
   [ca2abdf695884c77] UNLICENSE
 
-cargo jiff-static@1.0.3 [other locked]
+cargo jiff-static@1.1.0 [other locked]
   Declared license: Unlicense OR MIT
-  Package: https://crates.io/api/v1/crates/jiff-static/1.0.3/download
+  Package: https://crates.io/api/v1/crates/jiff-static/1.1.0/download
   Authors: Andrew Gallant <jamslam@gmail.com>
   [65314a6c96683f76] COPYING
   [154c1af2b38e25e5] LICENSE-MIT
@@ -2104,7 +2104,7 @@ cargo num-conv@0.2.2 [native]
   [4bf96504d6e83ce5] LICENSE-Apache
   [4d83b119f786daf6] LICENSE-MIT
 
-cargo num-traits@0.2.19 [native]
+cargo num-traits@0.2.19 [other locked]
   Declared license: MIT OR Apache-2.0
   Package: https://crates.io/api/v1/crates/num-traits/0.2.19/download
   Authors: The Rust Project Developers
@@ -2686,14 +2686,14 @@ cargo ring@0.17.14 [native]
   [740a360e4d9c99a2] src/polyfill/once_cell/LICENSE-MIT
   [f1954d2b51ee6ac8] third_party/fiat/LICENSE
 
-cargo rmcp@3.11.0 [native]
+cargo rmcp@3.12.1 [native]
   Declared license: Apache-2.0
-  Package: https://crates.io/api/v1/crates/rmcp/3.11.0/download
+  Package: https://crates.io/api/v1/crates/rmcp/3.12.1/download
   [f5854c00454b526e] LICENSE
 
-cargo rmcp-macros@3.11.0 [other locked]
+cargo rmcp-macros@3.12.1 [other locked]
   Declared license: Apache-2.0
-  Package: https://crates.io/api/v1/crates/rmcp-macros/3.11.0/download
+  Package: https://crates.io/api/v1/crates/rmcp-macros/3.12.1/download
   [f5854c00454b526e] LICENSE
 
 cargo rusqlite@0.43.0 [native]
@@ -2880,9 +2880,9 @@ cargo semver@1.0.28 [native]
   [85ad950cce8752f7] LICENSE-APACHE
   [30fefc3a7d6a0041] LICENSE-MIT
 
-cargo serde@1.0.229 [native]
+cargo serde@1.0.230 [native]
   Declared license: MIT OR Apache-2.0
-  Package: https://crates.io/api/v1/crates/serde/1.0.229/download
+  Package: https://crates.io/api/v1/crates/serde/1.0.230/download
   Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
   [85ad950cce8752f7] LICENSE-APACHE
   [30fefc3a7d6a0041] LICENSE-MIT
@@ -2894,16 +2894,16 @@ cargo serde-untagged@0.1.9 [native]
   [85ad950cce8752f7] LICENSE-APACHE
   [30fefc3a7d6a0041] LICENSE-MIT
 
-cargo serde_core@1.0.229 [native]
+cargo serde_core@1.0.230 [native]
   Declared license: MIT OR Apache-2.0
-  Package: https://crates.io/api/v1/crates/serde_core/1.0.229/download
+  Package: https://crates.io/api/v1/crates/serde_core/1.0.230/download
   Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
   [85ad950cce8752f7] LICENSE-APACHE
   [30fefc3a7d6a0041] LICENSE-MIT
 
-cargo serde_derive@1.0.229 [other locked]
+cargo serde_derive@1.0.230 [other locked]
   Declared license: MIT OR Apache-2.0
-  Package: https://crates.io/api/v1/crates/serde_derive/1.0.229/download
+  Package: https://crates.io/api/v1/crates/serde_derive/1.0.230/download
   Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
   [85ad950cce8752f7] LICENSE-APACHE
   [30fefc3a7d6a0041] LICENSE-MIT
@@ -3096,9 +3096,9 @@ cargo soup3-sys@0.9.0 [native]
   Authors: The Gtk-rs Project Developers
   [4603441e4a5a2a38] LICENSE
 
-cargo spdx@0.13.6 [native]
+cargo spdx@0.13.8 [native]
   Declared license: Apache-2.0
-  Package: https://crates.io/api/v1/crates/spdx/0.13.6/download
+  Package: https://crates.io/api/v1/crates/spdx/0.13.8/download
   Authors: Embark <opensource@embark-studios.com>, Jake Shadle <jake.shadle@embark-studios.com>
   [7e1b38c60796dd99] LICENSE-APACHE
 
@@ -3965,14 +3965,14 @@ cargo web_atoms@0.3.0 [other locked]
   [954f335b8baf5e1a] LICENSE-APACHE
   [35af0fd883383c93] LICENSE-MIT
 
-cargo webkit2gtk@3.0.0 [native]
+cargo webkit2gtk@3.1.0 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/webkit2gtk/3.0.0/download
+  Package: https://crates.io/api/v1/crates/webkit2gtk/3.1.0/download
   [2b446734be0c9504] LICENSE
 
-cargo webkit2gtk-sys@3.0.0 [native]
+cargo webkit2gtk-sys@3.1.0 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/webkit2gtk-sys/3.0.0/download
+  Package: https://crates.io/api/v1/crates/webkit2gtk-sys/3.1.0/download
   [2d964b2478763057] LICENSE
 
 cargo webpki-root-certs@1.0.12 [other locked]
@@ -4076,6 +4076,12 @@ cargo windows-interface@0.59.3 [other locked]
   [783829b43aacb86c] license-apache-2.0
   [ff82c90f84945c60] license-mit
 
+cargo windows-link@0.101.0 [native]
+  Declared license: MIT OR Apache-2.0
+  Package: https://crates.io/api/v1/crates/windows-link/0.101.0/download
+  [783829b43aacb86c] license-apache-2.0
+  [ff82c90f84945c60] license-mit
+
 cargo windows-link@0.2.1 [native]
   Declared license: MIT OR Apache-2.0
   Package: https://crates.io/api/v1/crates/windows-link/0.2.1/download
@@ -4103,6 +4109,12 @@ cargo windows-result@0.4.1 [native]
 cargo windows-strings@0.5.1 [native]
   Declared license: MIT OR Apache-2.0
   Package: https://crates.io/api/v1/crates/windows-strings/0.5.1/download
+  [783829b43aacb86c] license-apache-2.0
+  [ff82c90f84945c60] license-mit
+
+cargo windows-sys@0.101.0 [native]
+  Declared license: MIT OR Apache-2.0
+  Package: https://crates.io/api/v1/crates/windows-sys/0.101.0/download
   [783829b43aacb86c] license-apache-2.0
   [ff82c90f84945c60] license-mit
 
@@ -4447,9 +4459,9 @@ cargo zbus@5.19.0 [native]
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
-cargo zbus@6.5.0 [native]
+cargo zbus@6.6.0 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zbus/6.5.0/download
+  Package: https://crates.io/api/v1/crates/zbus/6.6.0/download
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
@@ -4459,9 +4471,9 @@ cargo zbus_macros@5.19.0 [other locked]
   Authors: Marc-André Lureau <marcandre.lureau@redhat.com>, Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
-cargo zbus_macros@6.5.0 [other locked]
+cargo zbus_macros@6.6.0 [other locked]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zbus_macros/6.5.0/download
+  Package: https://crates.io/api/v1/crates/zbus_macros/6.6.0/download
   Authors: Marc-André Lureau <marcandre.lureau@redhat.com>, Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
@@ -4471,9 +4483,9 @@ cargo zbus_names@4.3.5 [native]
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
-cargo zbus_utils@6.1.0 [native]
+cargo zbus_utils@6.2.0 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zbus_utils/6.1.0/download
+  Package: https://crates.io/api/v1/crates/zbus_utils/6.2.0/download
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja>
   [a0e7d0739e030804] LICENSE
 

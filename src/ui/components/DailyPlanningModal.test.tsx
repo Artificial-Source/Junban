@@ -169,6 +169,23 @@ describe("DailyPlanningModal", () => {
     }
   });
 
+  it("gives an overdue task no dead control; Next leaves it as it is", async () => {
+    await renderOpen();
+    const row = Array.from(document.querySelectorAll("p")).find(
+      (entry) => entry.textContent === "Overdue one",
+    )!.parentElement!.parentElement!;
+    expect(Array.from(row.querySelectorAll("button"), (entry) => entry.textContent)).toEqual([
+      "Reschedule to today",
+    ]);
+
+    const next = Array.from(document.querySelectorAll("button")).find(
+      (entry) => entry.textContent === "Next",
+    )!;
+    await act(async () => next.click());
+    expect(document.body.textContent).toContain("Today's Focus");
+    expect(patchTask).not.toHaveBeenCalled();
+  });
+
   it("enforces max 3 focus selection and session Set Aside exclusions", async () => {
     await renderOpen();
     // Advance to Today's Focus

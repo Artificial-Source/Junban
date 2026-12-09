@@ -71,16 +71,18 @@ async function presentBrowserNotification(title: string): Promise<boolean> {
 }
 
 /**
- * Request notification permission without blocking the caller.
- * Callers must invoke this only from an explicit user gesture — never on load.
+ * Ask for notification permission if the browser has not decided yet, and report where it stands
+ * (`null` when this browser has no notifications). Browsers only show the prompt during a user
+ * gesture, so call this directly from a click — never on load.
  */
-export function requestNotificationPermissionNonBlocking(): void {
-  if (typeof Notification === "undefined") return;
-  if (Notification.permission !== "default") return;
+export async function requestNotificationPermission(): Promise<NotificationPermission | null> {
+  if (typeof Notification === "undefined") return null;
+  if (Notification.permission !== "default") return Notification.permission;
   try {
-    void Notification.requestPermission();
+    return await Notification.requestPermission();
   } catch {
-    // Ignore — toast delivery remains available when allowed.
+    // Toast delivery remains available when allowed.
+    return Notification.permission;
   }
 }
 

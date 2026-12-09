@@ -155,7 +155,7 @@ pub(crate) fn migrate_for_owner(
                 2 => apply_v2(&transaction)?,
                 3 => apply_v3(&transaction)?,
                 4 => apply_v4(&transaction)?,
-                5 => apply_v5(&transaction, desktop && starting_version == 0)?,
+                5 => apply_v5(&transaction, starting_version == 0, desktop)?,
                 6 => apply_v6(&transaction)?,
                 7 => {
                     if (3..=6).contains(&starting_version) {
@@ -1712,7 +1712,14 @@ INSERT INTO ai_quota(
 }
 
 /// Expand settings into a typed aggregate and stamp a durable event-history epoch.
-fn apply_v5(transaction: &Transaction<'_>, desktop_defaults: bool) -> rusqlite::Result<()> {
+///
+/// Only a new profile receives the new-profile defaults; an upgraded one keeps
+/// everything it already showed.
+fn apply_v5(
+    transaction: &Transaction<'_>,
+    new_profile: bool,
+    desktop: bool,
+) -> rusqlite::Result<()> {
     use junban_domain::{AppSettings, NudgeRuleKind, NudgeRuleSettings, TaskId, WorkHours};
 
     // Capture any Phase 3 allowlisted temporal keys before rebuilding the table.
@@ -1761,7 +1768,11 @@ CREATE TABLE app_settings (
         [&event_epoch],
     )?;
 
-    let mut settings = AppSettings::default_settings();
+    let mut settings = if new_profile {
+        AppSettings::default_settings()
+    } else {
+        AppSettings::everything_enabled()
+    };
 
     if let Some(raw) = legacy.get("week_start")
         && let Ok(week_start) = parse_legacy_week_start(raw)
@@ -1804,7 +1815,7 @@ CREATE TABLE app_settings (
         && let Ok(channels) = parse_legacy_channels(raw)
     {
         settings.notifications.channels = channels;
-    } else if desktop_defaults {
+    } else if new_profile && desktop {
         use junban_domain::{ReminderChannel, ReminderChannelSet};
         settings.notifications.channels = ReminderChannelSet::new(vec![
             ReminderChannel::InApp,
@@ -2188,7 +2199,7 @@ fn canonical_schema(version: i64) -> rusqlite::Result<Vec<MigrationSchemaObject>
             2 => apply_v2(&transaction)?,
             3 => apply_v3(&transaction)?,
             4 => apply_v4(&transaction)?,
-            5 => apply_v5(&transaction, false)?,
+            5 => apply_v5(&transaction, true, false)?,
             6 => apply_v6(&transaction)?,
             7 => apply_v7(&transaction)?,
             _ => return Err(unsupported_schema(version)),
@@ -3027,6 +3038,12 @@ mod tests {
                 .threshold
                 .is_none()
         );
+        assert_eq!(
+            settings.visible_views,
+            ["calendar", "completed", "stats", "someday"]
+        );
+        assert!(!settings.workflow.chords_enabled);
+        assert!(!settings.workflow.filters_enabled);
 
         let occurrence_columns: HashSet<_> = table_columns(&connection, "reminder_occurrences")
             .into_iter()
@@ -4001,6 +4018,37 @@ END;
     }
 
     #[test]
+    fn reopening_a_profile_never_rewrites_its_stored_settings() {
+        let db = TestDb::new();
+        let mut connection = db.open();
+        db.migrate(&mut connection).unwrap();
+        // What a profile stored before new profiles started simpler.
+        let everything = junban_domain::AppSettings::everything_enabled();
+        let before = serde_json::to_string(&everything).unwrap();
+        connection
+            .execute(
+                "UPDATE app_settings SET value_json = ?1 WHERE key = 'settings_json'",
+                [&before],
+            )
+            .unwrap();
+
+        db.migrate(&mut connection).unwrap();
+
+        let after: String = connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key = 'settings_json'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(after, before);
+        assert_eq!(
+            crate::settings_ops::get_settings(&connection).unwrap(),
+            everything
+        );
+    }
+
+    #[test]
     fn migrate_v4_to_v5_preserves_legacy_temporal_settings_and_stamps_epoch() {
         let db = TestDb::new();
         let mut connection = db.open();
@@ -4075,6 +4123,11 @@ INSERT INTO app_settings(key, value_json, updated_at) VALUES
             junban_domain::WeekStart::Monday
         );
         assert_eq!(settings.planning.capacity_minutes, 240);
+        // An upgraded profile keeps every view, chord, filter and nudge it had.
+        let mut expected = junban_domain::AppSettings::everything_enabled();
+        expected.date_time.week_start = junban_domain::WeekStart::Monday;
+        expected.planning.capacity_minutes = 240;
+        assert_eq!(settings, expected);
         assert_eq!(settings.notifications.volume_percent.get(), 70);
         assert_eq!(settings.appearance.theme, junban_domain::Theme::Light);
         assert_eq!(settings.appearance.accent.as_str(), "#3b82f6");
@@ -5104,7 +5157,6 @@ INSERT INTO task_activity(
 
     #[tokio::test]
     async fn schema_v1_worker_reopens_replays_backs_up_and_restores() {
-        let _restore = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
         let db = TestDb::new();
         let connection = Connection::open(&db.path).unwrap();
         connection.execute_batch(SCHEMA_V1_ORIGINAL).unwrap();
@@ -5202,7 +5254,7 @@ INSERT INTO task_activity(
                     2 => apply_v2(&tx).unwrap(),
                     3 => apply_v3(&tx).unwrap(),
                     4 => apply_v4(&tx).unwrap(),
-                    5 => apply_v5(&tx, false).unwrap(),
+                    5 => apply_v5(&tx, false, false).unwrap(),
                     6 => apply_v6(&tx).unwrap(),
                     7 => apply_v7(&tx).unwrap(),
                     _ => unreachable!(),

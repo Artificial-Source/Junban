@@ -50,15 +50,16 @@
     font-family: var(--font-heading);
   }
 
-  /* Server-confirmed appearance density / type scale (Phase 4 settings). */
+  /* Server-confirmed appearance density / type scale (Phase 4 settings).
+     Percentages scale the reader's browser font size instead of replacing it. */
   html[data-font-size="small"] {
-    font-size: 14px;
+    font-size: 87.5%;
   }
   html[data-font-size="medium"] {
-    font-size: 16px;
+    font-size: 100%;
   }
   html[data-font-size="large"] {
-    font-size: 18px;
+    font-size: 112.5%;
   }
   html[data-density="compact"] {
     --junban-row-pad-y: 0.25rem;

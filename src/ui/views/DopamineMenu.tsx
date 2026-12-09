@@ -8,6 +8,7 @@ import { TaskJar } from "../components/TaskJar";
 import { FrogCard } from "../components/EatTheFrog";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useToday } from "../hooks/useToday";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface DopamineMenuProps {
   onToggleTask: (id: string) => Promise<boolean>;
@@ -144,7 +145,9 @@ export function DopamineMenu({
       <div className="mb-4 flex items-center gap-3 md:mb-6">
         <Zap size={28} className="text-amber-400" />
         <div>
-          <h1 className="text-2xl font-bold text-on-surface md:text-3xl">Quick Wins</h1>
+          <h1 id={VIEW_HEADING_ID} className="text-2xl font-bold text-on-surface md:text-3xl">
+            Quick Wins
+          </h1>
           <p className="text-sm text-on-surface-muted">Need a quick win? Pick one!</p>
         </div>
       </div>

@@ -78,3 +78,7 @@ Retained private inputs and data: `$HOME/.cache/junban-overnight/OptDesktop/`. `
 | `x11-input.json` — command/hotkey, post-capture tree and exact saved titles | `f4db94b72c6f804398ec7f84403fec6690e6fb2540b9fe7a82986ffc2ad97b8f` |
 
 The composed branch needs its **own** final same-session base/candidate measurement after other builds stop. The scratch `final-gpu.sh` consumes independently pinned package receipts, installs both releases into new private prefixes and measures five alternating launches. It checks the two tasks in the pixels of all ten main-window-only captures as well as the authenticated accessibility controls; it cannot turn an over-budget median into a pass. See the [advisor review](review.md).
+
+## Per-stage startup
+
+[Startup stages](startup-stages.md) stamps spawn → owner record, mapped frame and first task with event-driven and native probes (the 50 ms polling above could not resolve better than about 100 ms), and attributes four proposed startup changes one at a time. None measurably helps.

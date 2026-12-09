@@ -214,8 +214,11 @@ fn render_task_list(value: &Value) -> String {
     let Some(tasks) = tasks else {
         return "no tasks".to_owned();
     };
+    let completed_today = value
+        .get("completed_today")
+        .map(|count| format!("  completed_today={count}"));
     if tasks.is_empty() {
-        return "no tasks".to_owned();
+        return format!("no tasks{}", completed_today.unwrap_or_default());
     }
     let mut lines = Vec::with_capacity(tasks.len() + 1);
     let mut header = format!("tasks ({})", tasks.len());
@@ -224,6 +227,9 @@ fn render_task_list(value: &Value) -> String {
     }
     if let Some(as_of) = string_field(value, "as_of_date") {
         header.push_str(&format!("  as_of={as_of}"));
+    }
+    if let Some(completed_today) = completed_today {
+        header.push_str(&completed_today);
     }
     lines.push(header);
     for task in tasks {
@@ -990,6 +996,18 @@ mod tests {
 
         let empty = json!({"tasks": [], "revision": 1, "as_of_date": "2030-01-10"});
         assert_eq!(render_human(&empty, HumanView::Auto).unwrap(), "no tasks");
+
+        // Today reports the day's progress even after its list has emptied.
+        let done = json!({
+            "tasks": [],
+            "revision": 1,
+            "as_of_date": "2030-01-10",
+            "completed_today": 3
+        });
+        assert_eq!(
+            render_human(&done, HumanView::Auto).unwrap(),
+            "no tasks  completed_today=3"
+        );
 
         let detail = json!({
             "id": "33333333-3333-3333-3333-333333333333",

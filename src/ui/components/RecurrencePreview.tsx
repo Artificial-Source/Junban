@@ -108,10 +108,7 @@ export function RecurrencePreview({ task, rule, date, time }: Schedule & { task:
       aria-busy={refreshing || undefined}
     >
       {!refreshing && <p>{sentence}</p>}
-      <p
-        className="flex flex-wrap gap-x-1.5"
-        aria-label={`Next possible dates: ${dates.join(" · ")}`}
-      >
+      <p className="flex flex-wrap gap-x-1.5">
         <span>Next:</span>
         {dates.map((next, i) => (
           <span key={next}>

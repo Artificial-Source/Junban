@@ -49,18 +49,10 @@ historical tests. The following command creates candidates, not approved expecta
 CAPTURE_PRODUCT_VISUAL=1 pnpm exec playwright test --project=visual-product --output "$review_dir/product"
 ```
 
-Run without `CAPTURE_PRODUCT_VISUAL` to compare the reviewed product snapshots. In addition to these
-scenes, collect the real signed starter's visible panel from the author acceptance journey. The kit's
-disposable profile and permissions are not part of the no-plugin visual seed.
-
-```bash
-JUNBAN_AUTHOR_PLUGIN_DIR="$signed_starter_dir" JUNBAN_AUTHOR_VISUAL_DIR="$review_dir" \
-  pnpm exec playwright test tests/e2e/product-plugin-author.spec.ts \
-  --project=functional -g 'operator review'
-```
-
-`extensions-starter-panel-desktop-light.png` comes from the production author acceptance once the
-real guest renders. Run these checks through the shared build wrapper where applicable.
+Run without `CAPTURE_PRODUCT_VISUAL` to compare the reviewed product snapshots. Run these checks
+through the shared build wrapper where applicable. The signed starter-panel capture
+(`extensions-starter-panel-desktop-light.png`) came from a one-off independent-author journey whose
+signed artifacts are not in the repository; that journey is no longer an automated test.
 
 ## Historical comparison triage
 

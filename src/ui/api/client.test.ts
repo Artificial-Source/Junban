@@ -998,6 +998,34 @@ describe("event stream lifecycle", () => {
     cleanup();
   });
 
+  it("hands a time block event to its views instead of resyncing every view", async () => {
+    const onEvent = vi.fn();
+    const onResync = vi.fn();
+    const blockEvent = {
+      revision: 1,
+      operation_id: "22222222-2222-4222-8222-222222222222",
+      event_type: "time_block.created",
+      occurred_at: "2026-07-28T00:00:00Z",
+      affected: { time_block_ids: ["33333333-3333-4333-8333-333333333333"] },
+      resync: { tasks: false, catalog: false, settings: false },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(streamResponse([`id: 1\ndata: ${JSON.stringify(blockEvent)}\n\n`])),
+    );
+
+    const cleanup = subscribeToEvents(onEvent, vi.fn(), vi.fn(), 0, onResync);
+
+    await vi.waitFor(() =>
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ data: blockEvent })),
+    );
+    expect(onResync).not.toHaveBeenCalled();
+    cleanup();
+  });
+
   describe("finite follower reads", () => {
     let stop: (() => void) | undefined;
     const headers = { "content-type": "text/event-stream", "x-junban-page": "end" };

@@ -84,6 +84,7 @@ use utoipa::{
 use uuid::Uuid;
 
 use crate::authz::{AuthorizationDecision, Principal, authorize, classify_request};
+use crate::credentials::{bearer_has_digest, bearer_matches};
 use crate::diagnostics::{DIAGNOSTIC_RING_CAPACITY, DiagnosticRing};
 use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
@@ -239,11 +240,11 @@ impl TokenRotationReceipt {
     }
 
     fn token_is_previous(&self, token: &str) -> bool {
-        self.previous_token_sha256 == sha256_hex(token.as_bytes())
+        bearer_has_digest(token, &self.previous_token_sha256)
     }
 
     fn token_is_issued(&self, token: &str) -> bool {
-        self.new_token_sha256 == sha256_hex(token.as_bytes())
+        bearer_has_digest(token, &self.new_token_sha256)
     }
 }
 
@@ -317,7 +318,7 @@ impl DesktopSession {
             && headers
                 .get(header::ORIGIN)
                 .is_none_or(|o| o.as_bytes() == self.origin.as_bytes())
-            && presented.as_bytes() == self.bearer.as_bytes()
+            && bearer_matches(presented, &self.bearer)
     }
 }
 
@@ -380,7 +381,7 @@ impl RecoveryState {
             return false;
         };
         let expected = self.access_token.read().expect("token lock poisoned");
-        presented.as_bytes() == expected.as_bytes()
+        bearer_matches(presented, &expected)
             || self
                 .desktop_session
                 .as_ref()
@@ -1473,32 +1474,84 @@ impl ServerState {
 }
 
 struct AuthLimiter {
-    attempts: Mutex<std::collections::VecDeque<Instant>>,
+    attempts: Mutex<AuthAttempts>,
+}
+
+#[derive(Default)]
+struct AuthAttempts {
+    recent: std::collections::VecDeque<Instant>,
+    limited: bool,
+}
+
+/// How to answer a request whose bearer was not accepted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuthRejection {
+    Unauthorized,
+    /// The limit was just reached.
+    Limited,
+    /// The limit still holds. A flood of these is answered but not recorded.
+    StillLimited,
+}
+
+impl AuthRejection {
+    fn error(self, request_id: &RequestId) -> ApiError {
+        match self {
+            Self::Unauthorized => ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "authentication_required",
+                "a valid bearer token is required",
+                false,
+                request_id,
+            ),
+            Self::Limited | Self::StillLimited => ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "auth_rate_limited",
+                "too many invalid authentication attempts",
+                true,
+                request_id,
+            ),
+        }
+    }
 }
 
 impl AuthLimiter {
     fn new() -> Self {
         Self {
-            attempts: Mutex::new(std::collections::VecDeque::with_capacity(AUTH_ATTEMPTS)),
+            attempts: Mutex::default(),
         }
     }
 
-    fn rejected_status(&self) -> StatusCode {
+    /// Count one rejected bearer. A valid bearer never comes here, so the
+    /// limit cannot lock the owner out while someone else guesses.
+    fn reject(&self) -> AuthRejection {
         let now = Instant::now();
         let mut attempts = self.attempts.lock().expect("auth limiter poisoned");
         while attempts
+            .recent
             .front()
             .is_some_and(|attempt| now.duration_since(*attempt) >= AUTH_WINDOW)
         {
-            attempts.pop_front();
+            attempts.recent.pop_front();
         }
-        if attempts.len() >= AUTH_ATTEMPTS {
-            StatusCode::TOO_MANY_REQUESTS
+        if attempts.recent.len() < AUTH_ATTEMPTS {
+            attempts.recent.push_back(now);
+            attempts.limited = false;
+            AuthRejection::Unauthorized
+        } else if std::mem::replace(&mut attempts.limited, true) {
+            AuthRejection::StillLimited
         } else {
-            attempts.push_back(now);
-            StatusCode::UNAUTHORIZED
+            AuthRejection::Limited
         }
     }
+}
+
+/// Record a request the guard refused and build its response.
+fn refuse(state: &ServerState, error: ApiError, request_id: &RequestId) -> Response {
+    let body = &error.envelope.error;
+    state
+        .diagnostics
+        .log_refused(body.code, &request_id.0, &body.message);
+    secure_response(error.into_response(), request_id)
 }
 
 #[cfg(feature = "plugin-sdk")]
@@ -2093,21 +2146,15 @@ async fn security_guard(
             .map(|generation| stream.then(|| generation.clone()))
     };
     let Some(session) = admitted else {
-        state.log_diagnostic(
-            DiagnosticSeverity::Warning,
-            "host_not_allowed",
-            Some(&request_id.0),
-            "request Host is not allowed",
-        );
-        return secure_response(
+        return refuse(
+            &state,
             ApiError::new(
                 StatusCode::MISDIRECTED_REQUEST,
                 "host_not_allowed",
                 "request Host is not allowed",
                 false,
                 &request_id,
-            )
-            .into_response(),
+            ),
             &request_id,
         );
     };
@@ -2124,21 +2171,15 @@ async fn security_guard(
                     && origin.authority().map(|value| value.as_str()) == host
             });
         if !origin_matches {
-            state.log_diagnostic(
-                DiagnosticSeverity::Warning,
-                "origin_mismatch",
-                Some(&request_id.0),
-                "request Origin does not match Host",
-            );
-            return secure_response(
+            return refuse(
+                &state,
                 ApiError::new(
                     StatusCode::FORBIDDEN,
                     "origin_mismatch",
                     "request Origin does not match Host",
                     false,
                     &request_id,
-                )
-                .into_response(),
+                ),
                 &request_id,
             );
         }
@@ -2163,30 +2204,14 @@ async fn security_guard(
         let authenticated = match resolve_principal(&state, &request, presented, session) {
             Some(authenticated) => authenticated,
             None => {
-                let status = state.auth_limiter.rejected_status();
-                let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
-                    (
-                        "auth_rate_limited",
-                        "too many invalid authentication attempts",
-                        true,
-                    )
+                let rejection = state.auth_limiter.reject();
+                let error = rejection.error(&request_id);
+                return if rejection == AuthRejection::StillLimited {
+                    state.diagnostics.count_refused(error.envelope.error.code);
+                    secure_response(error.into_response(), &request_id)
                 } else {
-                    (
-                        "authentication_required",
-                        "a valid bearer token is required",
-                        false,
-                    )
+                    refuse(&state, error, &request_id)
                 };
-                state.log_diagnostic(
-                    DiagnosticSeverity::Warning,
-                    code,
-                    Some(&request_id.0),
-                    message,
-                );
-                return secure_response(
-                    ApiError::new(status, code, message, retryable, &request_id).into_response(),
-                    &request_id,
-                );
             }
         };
 
@@ -2211,32 +2236,21 @@ async fn security_guard(
         match decision {
             AuthorizationDecision::Allow => {}
             AuthorizationDecision::DenyOperatorOnly => {
-                state.log_diagnostic(
-                    DiagnosticSeverity::Warning,
-                    "operator_required",
-                    Some(&request_id.0),
-                    "operator credential required",
-                );
-                return secure_response(
+                return refuse(
+                    &state,
                     ApiError::new(
                         StatusCode::FORBIDDEN,
                         "operator_required",
                         "this route requires the operator credential",
                         false,
                         &request_id,
-                    )
-                    .into_response(),
+                    ),
                     &request_id,
                 );
             }
             AuthorizationDecision::DenyScope(scope) => {
-                state.log_diagnostic(
-                    DiagnosticSeverity::Warning,
-                    "insufficient_scope",
-                    Some(&request_id.0),
-                    &format!("missing required scope {scope}"),
-                );
-                return secure_response(
+                return refuse(
+                    &state,
                     ApiError::new(
                         StatusCode::FORBIDDEN,
                         "insufficient_scope",
@@ -2244,8 +2258,7 @@ async fn security_guard(
                         false,
                         &request_id,
                     )
-                    .with_field("required_scope", scope.as_str())
-                    .into_response(),
+                    .with_field("required_scope", scope.as_str()),
                     &request_id,
                 );
             }
@@ -2347,7 +2360,7 @@ fn resolve_principal(
     }
     {
         let operator = state.operator.read().expect("operator authority poisoned");
-        let current = presented.as_bytes() == operator.bearer.as_bytes();
+        let current = bearer_matches(presented, &operator.bearer);
         if current && rotation {
             return Some(AuthenticatedRequest::Rotation(RotationAuthority::Fresh(
                 operator.bearer.clone(),
@@ -2449,24 +2462,8 @@ async fn recovery_security_guard(
         "/api/v1/backup/restore" | "/api/v1/maintenance/status"
     ) && !state.authenticate(request.headers())
     {
-        let status = state.auth_limiter.rejected_status();
-        let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
-            (
-                "auth_rate_limited",
-                "too many invalid authentication attempts",
-                true,
-            )
-        } else {
-            (
-                "authentication_required",
-                "a valid bearer token is required",
-                false,
-            )
-        };
-        return secure_response(
-            ApiError::new(status, code, message, retryable, &request_id).into_response(),
-            &request_id,
-        );
+        let error = state.auth_limiter.reject().error(&request_id);
+        return secure_response(error.into_response(), &request_id);
     }
 
     let api_request = request.uri().path().starts_with("/api");

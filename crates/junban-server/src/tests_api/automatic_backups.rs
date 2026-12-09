@@ -460,14 +460,18 @@ async fn turning_backups_off_keeps_the_copies_until_the_owner_deletes_them() {
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
 
+// Only a hang should fail: each backup syncs files, which takes seconds on a busy disk.
+const BACKUP_WAIT_LIMIT: Duration = Duration::from_secs(30);
+
 async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..250 {
-        if done() {
-            return;
-        }
+    let deadline = tokio::time::Instant::now() + BACKUP_WAIT_LIMIT;
+    while !done() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("timed out waiting for {what}");
 }
 
 #[tokio::test]
@@ -522,7 +526,12 @@ async fn the_running_scheduler_retries_a_failed_backup_without_a_restart() {
     assert!(kept_days(&context).is_empty());
 
     fs::remove_dir(&blocker).unwrap();
-    wait_until("the retry to succeed", || kept_days(&context) == [today]).await;
-    assert!(context.state.automatic_backups.last_failure().is_none());
+    // Today's file appears before the attempt ends: its folder is synced and old copies
+    // are rotated first. Clearing the failure is the attempt's last step, so wait for it.
+    wait_until("the retry to succeed", || {
+        context.state.automatic_backups.last_failure().is_none()
+    })
+    .await;
+    assert_eq!(kept_days(&context), [today]);
     scheduler.stop().await;
 }

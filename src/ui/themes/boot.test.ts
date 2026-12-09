@@ -1,11 +1,9 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import bootScript from "../../../public/boot.js?raw";
 import { initTheme } from "./manager";
 
 // public/boot.js runs before the app, so it cannot import the theme manager; these
 // cases keep the two resolutions identical.
-const bootScript = readFileSync(join(process.cwd(), "public/boot.js"), "utf8");
 
 function runBoot(savedTheme: string | undefined, systemDark: boolean) {
   vi.stubGlobal(

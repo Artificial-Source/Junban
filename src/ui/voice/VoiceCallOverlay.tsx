@@ -121,7 +121,7 @@ export function VoiceCallOverlay({
         className={
           phase6Fixture
             ? "flex items-center gap-2 px-4 py-2 text-sm text-on-surface rounded-full"
-            : "flex items-center gap-2 px-4 py-2 text-sm bg-error text-white rounded-full hover:bg-error/90 transition-colors"
+            : "flex items-center gap-2 px-4 py-2 text-sm bg-error text-on-error rounded-full hover:bg-error-hover transition-colors"
         }
         aria-label="End call"
         data-testid="end-call-button"

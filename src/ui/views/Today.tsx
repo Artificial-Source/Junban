@@ -15,7 +15,6 @@ import { TodayTaskList } from "./today/TodayTaskList";
 import { calendarDayKey } from "../lib/dates";
 import { useToday } from "../hooks/useToday";
 import { useViewTasks } from "../hooks/useViewTasks";
-import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useWorkspace } from "../context/WorkspaceContext";
 
 const getTodayFrog = () => getEatTheFrog({ scope: "today" });
@@ -53,7 +52,6 @@ export function Today({
   phase2DetailVisualFixture = false,
 }: TodayProps) {
   const today = useToday();
-  const { patchTask } = useTaskMutations();
   const { settings, showGettingStarted } = useWorkspace();
   const query = useViewTasks({ view: "today", status: "pending", limit: 100 });
   const { tasks, loading, error, asOfDate, nextCursor } = query;
@@ -87,14 +85,8 @@ export function Today({
     [showingPhase2DetailFixture, tasks, effectiveToday],
   );
 
-  const todayCompletedCount = useMemo(
-    () =>
-      tasks.filter((t) => {
-        if (t.status !== "completed" || !t.completed_at) return false;
-        return calendarDayKey(t.completed_at) === effectiveToday;
-      }).length,
-    [tasks, effectiveToday],
-  );
+  // The list holds pending tasks only, so the owner counts what was finished today.
+  const todayCompletedCount = query.completedToday ?? 0;
 
   const totalCount = showingPhase2DetailFixture
     ? tasks.length
@@ -109,11 +101,6 @@ export function Today({
         : todayTasks.reduce((sum, t) => sum + (t.estimated_minutes ?? 0), 0),
     [showingPhase2DetailFixture, todayTasks],
   );
-  const handleReschedule = async () => {
-    for (const task of overdueTasks) {
-      await patchTask(task.id, { due_date: effectiveToday });
-    }
-  };
 
   return (
     <div>
@@ -164,12 +151,13 @@ export function Today({
           tasks={overdueTasks}
           onToggleTask={onToggleTask}
           onSelectTask={onSelectTask}
-          onReschedule={handleReschedule}
+          today={effectiveToday}
           selectedTaskId={selectedTaskId}
         />
         <TodayTaskList
           todayTasks={todayTasks}
           overdueTasks={overdueTasks}
+          completedToday={todayCompletedCount}
           partial={Boolean(nextCursor || error)}
           firstRun={showGettingStarted}
           onToggleTask={onToggleTask}

@@ -39,7 +39,8 @@ async fn first_chat_request_includes_only_bounded_planning_fields() {
         )
         .await;
     }
-    let today = crate::routes::server_as_of_date().to_string();
+    // The assistant's workspace context reads the real clock, not the routes' pinned day.
+    let today = jiff::ZonedDateTime::now().date().to_string();
     create_block(
         &context,
         block_payload("Gallery visit", &today, "10:00:00", "11:00:00"),

@@ -26,12 +26,12 @@ Give a coding assistant the [plugin authoring guide and copy-paste prompt](docs/
 
 ## What stays on my computer?
 
-| When you use…         | What happens                                                                                                                                                                       |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tasks and settings    | The local Rust server writes one SQLite profile. Remote access is optional and connects to that server; it doesn't create offline replicas. [Architecture](docs/architecture.md)   |
-| An external assistant | Its [MCP credential](docs/mcp.md) limits what it can read or change. Data the assistant reads may go to its provider.                                                              |
-| Built-in AI or voice  | Cloud features send data to the provider you configure. Browser speech may use a vendor service; local voice needs an initial model download. [AI and voice](docs/ai-and-voice.md) |
-| A plugin              | A separate sandbox runs its component on demand. It gets only the [permissions you grant](docs/plugins.md). You don't need the plugin host to add your first task.                 |
+| When you use…         | What happens                                                                                                                                                                                                   |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tasks and settings    | The local Rust server writes one SQLite profile. Remote access is optional and connects to that server; it doesn't create offline replicas. [Architecture](docs/architecture.md)                               |
+| An external assistant | Its [MCP credential](docs/mcp.md) limits what it can read. It can change nothing until you also [turn writes on](docs/mcp.md#let-the-assistant-make-changes). Data the assistant reads may go to its provider. |
+| Built-in AI or voice  | Cloud features send data to the provider you configure. Browser speech may use a vendor service; local voice needs an initial model download. [AI and voice](docs/ai-and-voice.md)                             |
+| A plugin              | A separate sandbox runs its component on demand. It gets only the [permissions you grant](docs/plugins.md). You don't need the plugin host to add your first task.                                             |
 
 ## Resource use
 

@@ -7,6 +7,7 @@ const weekdayFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", time
 interface TodayTaskListProps {
   todayTasks: TaskDto[];
   overdueTasks: TaskDto[];
+  completedToday: number;
   partial?: boolean;
   firstRun?: boolean;
   onToggleTask: (id: string) => Promise<boolean>;
@@ -24,6 +25,7 @@ interface TodayTaskListProps {
 export function TodayTaskList({
   todayTasks,
   overdueTasks,
+  completedToday,
   partial,
   firstRun,
   onToggleTask,
@@ -53,9 +55,11 @@ export function TodayTaskList({
         emptyMessage={
           partial
             ? null
-            : overdueTasks.length === 0
-              ? "Nothing due today."
-              : "Nothing else due today."
+            : overdueTasks.length > 0
+              ? "Nothing else due today."
+              : completedToday > 0
+                ? `All done — ${completedToday} finished today`
+                : "Nothing due today."
         }
         emptyDescription={firstRun ? undefined : "Tasks dated today show up here."}
         todayKey={todayKey}

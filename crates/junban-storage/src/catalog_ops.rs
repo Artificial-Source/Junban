@@ -8,10 +8,9 @@ use junban_app::{
     TemplateDraft, TemplatePatch,
 };
 use junban_domain::{
-    EntityName, MAX_BULK_IDS, MAX_TAGS_PER_TASK, MarkdownText, OperationId, Project, ProjectId,
-    SavedFilter, SavedFilterId, Section, SectionId, Tag, TagId, TagName, Task, TaskActivityAction,
-    TaskId, TaskTitle, Template, TemplateId, TimeSlotId, ValidationError,
-    validate_project_parent_chain,
+    MAX_BULK_IDS, MAX_TAGS_PER_TASK, MarkdownText, OperationId, Project, ProjectId, SavedFilter,
+    SavedFilterId, Section, SectionId, Tag, TagId, TagName, Task, TaskActivityAction, TaskId,
+    TaskTitle, Template, TemplateId, TimeSlotId, ValidationError, validate_project_parent_chain,
 };
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -304,21 +303,6 @@ pub(crate) fn get_projects_by_ids(
         revision,
         truncated: false,
     })
-}
-
-pub(crate) fn get_project_by_name(
-    connection: &Connection,
-    name: &EntityName,
-) -> Result<Project, RepositoryError> {
-    let tx = connection.unchecked_transaction().map_err(storage_error)?;
-    let id: String = tx
-        .query_row(
-            "SELECT id FROM projects WHERE name = ?1 ORDER BY sort_order, id LIMIT 1",
-            [name.as_str()],
-            |row| row.get(0),
-        )
-        .map_err(crate::rows::map_not_found)?;
-    load_project(&tx, ProjectId::parse(&id).map_err(storage_error)?)
 }
 
 pub(crate) fn resolve_tags_by_names(
@@ -876,14 +860,24 @@ pub(crate) fn create_tag(
 ) -> Result<CommittedMutation, RepositoryError> {
     let request = canonical_json(&Req::CreateTag { draft: &draft })?;
     mutate(c, op, request, now, move |tx, _| {
-        let tag = Tag {
-            id: tag_id,
-            name: draft.name,
-            color: draft.color,
-            created_at: now,
-            updated_at: now,
-        };
-        tx.execute(
+        insert_tag_effect(tx, tag_id, draft, now)
+    })
+}
+
+pub(super) fn insert_tag_effect(
+    tx: &Connection,
+    tag_id: TagId,
+    draft: TagDraft,
+    now: Timestamp,
+) -> Result<MutationEffect, RepositoryError> {
+    let tag = Tag {
+        id: tag_id,
+        name: draft.name,
+        color: draft.color,
+        created_at: now,
+        updated_at: now,
+    };
+    tx.execute(
             "INSERT INTO tags(id,name,name_normalized,color,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
             params![
                 tag.id.to_string(),
@@ -895,17 +889,16 @@ pub(crate) fn create_tag(
             ],
         )
         .map_err(constraint_conflict)?;
-        Ok(catalog_effect(
-            EventType::TAG_CREATED,
-            ResourceRef::tag(tag.id),
-            Some(ResourceSnapshot::Tag { tag: tag.clone() }),
-            AffectedIds {
-                tag_ids: vec![tag.id],
-                ..AffectedIds::default()
-            },
-            ("tag", tag.id.to_string()),
-        ))
-    })
+    Ok(catalog_effect(
+        EventType::TAG_CREATED,
+        ResourceRef::tag(tag.id),
+        Some(ResourceSnapshot::Tag { tag: tag.clone() }),
+        AffectedIds {
+            tag_ids: vec![tag.id],
+            ..AffectedIds::default()
+        },
+        ("tag", tag.id.to_string()),
+    ))
 }
 
 pub(crate) fn patch_tag(

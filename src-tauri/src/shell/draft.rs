@@ -68,3 +68,30 @@ pub(super) async fn preserve(app: &AppHandle, session: &Session) -> Result<(), S
     }
     Ok(())
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn recovered_draft_reads_exact_text_and_clears_once() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read(dir.path()).unwrap(), None);
+        std::fs::write(dir.path().join(FILE), r#"{"text":"  buy milk\n"}"#).unwrap();
+        assert_eq!(read(dir.path()).unwrap().as_deref(), Some("  buy milk\n"));
+        clear(dir.path()).unwrap();
+        assert_eq!(read(dir.path()).unwrap(), None);
+        clear(dir.path()).unwrap();
+    }
+    #[test]
+    fn malformed_or_non_file_drafts_are_errors_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        for bad in ["not json", r#"{"text":"x","extra":1}"#, ""] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(read(dir.path()).is_err(), "{bad:?}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(read(dir.path()).is_err());
+    }
+}

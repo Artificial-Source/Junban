@@ -1,0 +1,10 @@
+PREFLIGHT software 442511 Complete task: Verify support coverage · work 000086 [43399168, 43399168]
+SAMPLE preflight software 1
+PRIVATE_X pid=443194 display=:180
+FRAME_CONTEXT pid=443194 vendor=NVIDIA Corporation renderer=NVIDIA GeForce RTX 3070/PCIe/SSE2 version=OpenGL ES 3.2 NVIDIA 595.99.02
+PREFLIGHT femtovg 443194 Complete task: Verify support coverage · work 000086 [129727488, 162098176]
+SAMPLE preflight femtovg 1
+PRIVATE_X pid=443972 display=:180
+FRAME_CONTEXT pid=443972 vendor=NVIDIA Corporation renderer=NVIDIA GeForce RTX 3070/PCIe/SSE2 version=OpenGL ES 3.2 NVIDIA 595.99.02
+PREFLIGHT skia-opengl 443972 Complete task: Verify support coverage · work 000086 [127952896, 158881792]
+SAMPLE preflight skia-opengl 1

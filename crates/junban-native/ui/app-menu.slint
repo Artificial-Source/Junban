@@ -23,13 +23,17 @@ export component AppMenu inherits FocusScope {
             activated => { root.opened = !root.opened; if root.opened { item.focus(); } }
             HorizontalLayout {
                 spacing: 8px;
-                Rectangle { width: 28px; height: 28px; background: white;
-                    border-radius: Theme.chip-radius; border-color: root.colors.border; border-width: 1px;
+                Rectangle { width: 28px; height: 28px; background: white; border-radius: Theme.chip-radius;
+                    // React's hairline is a ring outside the tile at 60% of the border colour.
+                    Rectangle { x: -1px; y: -1px; width: 30px; height: 30px; border-radius: Theme.chip-radius + 1px;
+                        border-color: root.colors.border.with-alpha(0.048); border-width: 1px; }
                     Image { width: 20px; height: 20px; source: @image-url("../../../public/images/logo.svg"); accessible-role: none; }
                 }
-                Text { text: "Junban"; font-size: Theme.section-heading; font-weight: 700; color: root.colors.ink; vertical-alignment: center; accessible-role: none; }
-                Path { width: 16px; height: 16px; viewbox-width: 24; viewbox-height: 24; fill: transparent;
-                    commands: "M6 9L12 15 18 9"; stroke: root.colors.muted; stroke-width: 2px; }
+                Text { text: "Junban"; font-size: Theme.section-heading; font-weight: 700; letter-spacing: -0.4px; color: root.colors.ink; vertical-alignment: center; accessible-role: none; }
+                Rectangle { width: 16px;
+                    Path { width: 16px; height: 16px; viewbox-width: 24; viewbox-height: 24;
+                        commands: "M6 9L12 15 18 9"; stroke: root.colors.muted; stroke-width: 1.33px; stroke-line-cap: round; stroke-line-join: round; }
+                }
             }
         }
         item := Action { visible: root.opened; text: "About Junban"; outlined: true; colors: root.colors;

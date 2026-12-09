@@ -126,7 +126,7 @@ export function CaptureWindow() {
       await hide();
     } catch (err) {
       const message = err instanceof Error ? err.message : "The task could not be saved.";
-      const locked = Boolean(attempt.current?.mustRetry(err));
+      const locked = attempt.current?.mustRetry() ?? false;
       setError({
         locked,
         message: locked ? "Save not confirmed. Retry to finish this task." : message,

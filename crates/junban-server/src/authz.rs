@@ -712,6 +712,11 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
         },
         ClassifiedRoute {
             method: "POST",
+            path: "/api/v1/tasks/capture",
+            access: RouteAccess::Scope(AutomationScope::Write),
+        },
+        ClassifiedRoute {
+            method: "POST",
             path: "/api/v1/tasks/actions",
             access: RouteAccess::Scope(AutomationScope::Write),
         },

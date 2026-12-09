@@ -7,7 +7,7 @@
     "target": "wasm32-wasip2",
     "witBindgen": "0.51.0",
     "sizeBytes": 132483,
-    "sha256": "c1811fdf9a9ebe11ca9586267db130ca6b735cf789d9a0efedab703cd9455833"
+    "sha256": "1de439bf74086776fc5c50de71ef6aa73832dc28c72f3c87047135f0c204d48f"
   },
   "typescript": {
     "jco": "1.26.1",

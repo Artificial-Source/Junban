@@ -78,7 +78,7 @@ test("a first-run preset and appearance survive reopening without enabling AI", 
   await page.getByText("Set up workspace", { exact: true }).click();
   const setup = page.getByRole("form", { name: "Workspace setup" });
   await setup.getByRole("radio", { name: "Nord", exact: true }).press("Space");
-  await setup.getByRole("radio", { name: "Accent color #10b981" }).press("Space");
+  await setup.getByRole("radio", { name: "Accent color Emerald" }).press("Space");
   await setup.getByRole("radio", { name: "Standard", exact: true }).check();
   await setup.getByRole("button", { name: "Save setup" }).click();
   await expect(setup).toHaveCount(0);
@@ -99,7 +99,7 @@ test("a first-run preset and appearance survive reopening without enabling AI", 
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Set up workspace", { exact: true }).click();
   await expect(dialog.getByRole("radio", { name: "Nord", exact: true })).toBeChecked();
-  await expect(dialog.getByRole("radio", { name: "Accent color #10b981" })).toBeChecked();
+  await expect(dialog.getByRole("radio", { name: "Accent color Emerald" })).toBeChecked();
   await dialog.getByLabel("Open AI settings when finished").check();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/ai$/);

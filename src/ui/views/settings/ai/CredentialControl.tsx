@@ -116,7 +116,7 @@ export function CredentialControl({
       {helpText && <p className="text-xs text-on-surface-muted">{helpText}</p>}
 
       {metadata?.present && metadata.kind && (
-        <p className="text-[11px] text-on-surface-muted">
+        <p className="text-[0.6875rem] text-on-surface-muted">
           Stored kind: {metadata.kind.replaceAll("_", " ")}
         </p>
       )}

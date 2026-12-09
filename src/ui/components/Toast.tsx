@@ -1,6 +1,6 @@
 /**
  * Toast notifications with live-region semantics.
- * Auto-dismiss after a configurable timeout; manual dismiss always available.
+ * Auto-dismiss after a configurable timeout, except errors; manual dismiss always available.
  * Optional action (e.g. Smart Nudge Dismiss) uses the inverted legacy surface.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -23,11 +23,18 @@ export interface ToastEntry {
   /** Optional href rendered as a link beside the message. */
   href?: string | null;
   hrefLabel?: string | null;
-  /** Auto-dismiss ms; null disables auto-dismiss. Default 4000. */
+  /**
+   * Auto-dismiss ms; null disables auto-dismiss. Default 4000, 8000 while Undo is offered, and
+   * null for errors.
+   */
   durationMs?: number | null;
   /** Inverted surface used by Smart Nudge / legacy action toasts. */
   inverted?: boolean;
 }
+
+const DEFAULT_DURATION_MS = 4000;
+// Undo has to be read and reached before it goes; touch devices have no Ctrl+Z to fall back on.
+const UNDO_DURATION_MS = 8000;
 
 let nextToastId = 0;
 
@@ -123,7 +130,16 @@ function ToastItem({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const paused = hovered || focused;
-  const remaining = useRef(toast.durationMs === undefined ? 4000 : toast.durationMs);
+  // An error stays until dismissed: nobody should lose the reason something failed to a timer.
+  const remaining = useRef(
+    toast.durationMs !== undefined
+      ? toast.durationMs
+      : toast.kind === "error"
+        ? null
+        : toast.undoOperationId
+          ? UNDO_DURATION_MS
+          : DEFAULT_DURATION_MS,
+  );
   const inverted = Boolean(toast.inverted || toast.action);
 
   useEffect(() => {

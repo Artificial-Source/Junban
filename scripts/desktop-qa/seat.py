@@ -69,11 +69,13 @@ def geometry(window):
                 output_scale=monitor['scale'], native_wayland=True, dpms_on=True)
 
 
+def row_visible(node):
+    return node.get_state_set().contains(ui.Atspi.StateType.SHOWING)
+
+
 def visible_row(title):
     found = ui.find('Complete task: ' + title, onscreen=False)
-    if not found or not found.get_state_set().contains(ui.Atspi.StateType.SHOWING):
-        return None
-    return found
+    return found if found and row_visible(found) else None
 
 
 def capture_exists(pid):

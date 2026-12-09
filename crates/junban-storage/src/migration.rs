@@ -5157,7 +5157,6 @@ INSERT INTO task_activity(
 
     #[tokio::test]
     async fn schema_v1_worker_reopens_replays_backs_up_and_restores() {
-        let _restore = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
         let db = TestDb::new();
         let connection = Connection::open(&db.path).unwrap();
         connection.execute_batch(SCHEMA_V1_ORIGINAL).unwrap();

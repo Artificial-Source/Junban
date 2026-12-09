@@ -4,6 +4,7 @@
 import { ChevronDown, ChevronUp, GripVertical, X } from "lucide-react";
 import { useState } from "react";
 import type { TaskDto, TimeSlotDto } from "../../api/client";
+import { formatCivilFullDate } from "../calendar/calendarRange";
 import {
   civilTimeToMinutes,
   formatTimeRangeLabel,
@@ -75,7 +76,7 @@ export function TimeSlotCard({
       data-testid={`time-slot-${slot.occurrence_key}`}
       data-occurrence-key={slot.occurrence_key}
       data-slot-id={slot.id}
-      aria-label={`${slot.title} slot, ${normalizeCivilTime(slot.start)} to ${normalizeCivilTime(slot.end)}${virtual ? ", recurring series" : ""}`}
+      aria-label={`${slot.title} slot, ${formatCivilFullDate(slot.date)}, ${normalizeCivilTime(slot.start)} to ${normalizeCivilTime(slot.end)}${virtual ? ", recurring series" : ""}`}
       aria-pressed={selected || undefined}
       className={`absolute left-1 right-1 z-10 overflow-hidden rounded-md border-2 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
         selected ? "ring-2 ring-accent-action" : ""
@@ -146,7 +147,7 @@ export function TimeSlotCard({
             </div>
           </div>
           {slotTasks.length > 0 && (
-            <span className="text-[10px] text-on-surface-muted flex-shrink-0">
+            <span className="text-[0.625rem] text-on-surface-muted flex-shrink-0">
               {completedCount}/{slotTasks.length}
             </span>
           )}
@@ -238,7 +239,7 @@ export function TimeSlotCard({
           {needsCollapse && (
             <button
               type="button"
-              className="text-[11px] text-accent-foreground hover:underline"
+              className="text-[0.6875rem] text-accent-foreground hover:underline"
               onClick={(event) => {
                 event.stopPropagation();
                 setExpanded((value) => !value);

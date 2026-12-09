@@ -86,7 +86,7 @@ function ConversationScene({
             <Bot size={16} className="text-accent-foreground" aria-hidden="true" />
             AI Chat
           </h3>
-          <span className="text-[10px] text-on-surface-muted">History</span>
+          <span className="text-[0.625rem] text-on-surface-muted">History</span>
         </div>
         {sessions.length > 0 && (
           <ChatHistory

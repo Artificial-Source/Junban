@@ -1,13 +1,9 @@
-/**
- * First-party Day/Week timeblocking view.
- * Uses typed time-block/slot APIs and civil-local date/time only — no UTC Date drift,
- * no drag libraries, no AI auto-schedule.
- */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
+  ListPlus,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -32,6 +28,7 @@ import {
   replanTimeBlocks,
   resizeTimeBlock,
   type MutationResponse,
+  type PatchSettingsRequest,
   type PatchTimeBlockRequest,
   type ProjectDto,
   type ReplanTimeBlocksActionDto,
@@ -42,10 +39,13 @@ import {
   type TimeSlotDto,
 } from "../api/client";
 import { ViewSkeleton } from "../components/Skeleton";
+import { TaskPagination } from "../components/TaskList";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { todayKey } from "../lib/dates";
+import { isVisualFixture } from "../lib/visualFixture";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 import { toCivilDateKey } from "./calendar/calendarRange";
 import {
   BlockEditorDialog,
@@ -55,6 +55,8 @@ import {
   type BlockEditorValues,
 } from "./timeblocking/BlockEditorDialog";
 import { ReplanBanner } from "./timeblocking/ReplanBanner";
+import { CurrentBlockFocus } from "./timeblocking/CurrentBlockFocus";
+import { ScheduleReview } from "./timeblocking/ScheduleReview";
 import { SettingsPopover } from "./timeblocking/SettingsPopover";
 import { TaskSidebar } from "./timeblocking/TaskSidebar";
 import { TimelineGrid } from "./timeblocking/TimelineGrid";
@@ -65,11 +67,9 @@ import {
   DEFAULT_GRID_INTERVAL_MINUTES,
   DEFAULT_WORK_DAY_END,
   DEFAULT_WORK_DAY_START,
-  dayCountForMode,
   formatTimeblockingRangeLabel,
   minutesToCivilTime,
   timeblockingRequestRange,
-  type TimeblockingMode,
 } from "./timeblocking/timeblockingRange";
 
 interface TimeblockingProps {
@@ -77,15 +77,25 @@ interface TimeblockingProps {
   onToggleTask?: (id: string) => Promise<boolean>;
 }
 
+const emptyRange = { from: "", to: "", blocks: [] as TimeBlockDto[], slots: [] as TimeSlotDto[] };
+
 export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) {
-  const { catalog, runMutation } = useWorkspace();
+  const {
+    catalog,
+    runMutation,
+    settings: appSettings,
+    saveSettings,
+    registerTaskEventHandler,
+    registerTaskResyncHandler,
+  } = useWorkspace();
   const { completeTask, uncompleteTask } = useTaskMutations();
   const taskQuery = useViewTasks({ status: "pending", limit: 100 });
 
-  const [mode, setMode] = useState<TimeblockingMode>("day");
+  const [preferencesPending, setPreferencesPending] = useState(false);
+  const [clipboard, setClipboard] = useState<TimeBlockDto | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(() => new Date());
-  const [blocks, setBlocks] = useState<TimeBlockDto[]>([]);
-  const [slots, setSlots] = useState<TimeSlotDto[]>([]);
+  const [loadedRange, setLoadedRange] = useState(emptyRange);
   const [replanPreview, setReplanPreview] = useState<ReplanTimeBlocksPreviewResponse | null>(null);
   const [replanUnavailable, setReplanUnavailable] = useState<string | null>(null);
   const [settings, setSettings] = useState<TemporalSettingsResponse | null>(null);
@@ -100,18 +110,68 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
   const liveRegionId = useId();
   const requestSeq = useRef(0);
   const mutationPendingRef = useRef(false);
+  const readRevision = useRef(0);
 
-  const workDayStart = DEFAULT_WORK_DAY_START;
-  const workDayEnd = DEFAULT_WORK_DAY_END;
-  const gridInterval = DEFAULT_GRID_INTERVAL_MINUTES;
-  const defaultDuration = DEFAULT_BLOCK_DURATION_MINUTES;
-  // The immutable legacy screenshot uses its original label only on the dedicated
-  // visual-fixture route. Runtime creation is manual until the AI phase.
-  const isVisualFixture =
-    new URLSearchParams(window.location.search).get("visual-fixture") === "phase-3";
-  const addBlockLabel = isVisualFixture ? "Auto-schedule" : "Add block";
+  const configuredWorkHours = appSettings?.planning.work_hours;
+  const workDayStart = configuredWorkHours
+    ? minutesToCivilTime(configuredWorkHours.start_minute)
+    : DEFAULT_WORK_DAY_START;
+  const workDayEnd = configuredWorkHours
+    ? configuredWorkHours.end_minute === 1440
+      ? "24:00"
+      : minutesToCivilTime(configuredWorkHours.end_minute)
+    : DEFAULT_WORK_DAY_END;
+  const columns = appSettings?.timeblocking?.columns ?? 1;
+  const mode = columns === 1 ? "day" : "week";
+  const gridInterval =
+    appSettings?.timeblocking?.grid_interval_minutes ?? DEFAULT_GRID_INTERVAL_MINUTES;
+  const defaultDuration =
+    appSettings?.timeblocking?.default_duration_minutes ?? DEFAULT_BLOCK_DURATION_MINUTES;
+  const phase3VisualFixture = __JUNBAN_QA__ && isVisualFixture(window.location.search, "phase-3");
 
-  const range = useMemo(() => timeblockingRequestRange(selectedDate, mode), [selectedDate, mode]);
+  const range = useMemo(
+    () => timeblockingRequestRange(selectedDate, columns),
+    [selectedDate, columns],
+  );
+  const { blocks, slots } =
+    loadedRange.from === range.from && loadedRange.to === range.to ? loadedRange : emptyRange;
+  const navigate = useCallback(
+    (direction: -1 | 0 | 1) => {
+      setSelectedKey(null);
+      setSelectedDate((date) => {
+        if (direction === 0) return new Date();
+        const next = new Date(date);
+        next.setDate(next.getDate() + direction * columns);
+        return next;
+      });
+    },
+    [columns],
+  );
+  const persist = useCallback(
+    async (patch: PatchSettingsRequest) => {
+      if (preferencesPending || !appSettings) return false;
+      setPreferencesPending(true);
+      try {
+        await saveSettings(patch);
+        setMutationError(null);
+        return true;
+      } catch (caught) {
+        setMutationError(
+          caught instanceof ApiError ? caught.message : "Could not save timeline settings.",
+        );
+        return false;
+      } finally {
+        setPreferencesPending(false);
+      }
+    },
+    [preferencesPending, appSettings, saveSettings],
+  );
+  const changeColumns = useCallback(
+    (count: number) => {
+      if (count !== columns) void persist({ timeblocking: { columns: count } });
+    },
+    [columns, persist],
+  );
 
   const projects = catalog?.projects ?? [];
   const projectsById = useMemo(() => {
@@ -137,57 +197,92 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
     return ids;
   }, [blocks, slots]);
 
-  const load = useCallback(async () => {
-    const seq = ++requestSeq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      // Blocks support inclusive from/to. Slots are single-date in the typed API,
-      // so fan out one request per civil day in the visible window.
-      const slotDates = civilDatesInRange(range.from, range.to);
-      const [blockPage, slotPages, temporal] = await Promise.all([
-        listTimeBlocks({ from: range.from, to: range.to }),
-        Promise.all(slotDates.map((date) => listTimeSlots({ date }))),
-        getTemporalSettings(),
-      ]);
-      if (seq !== requestSeq.current) return;
-      const mergedSlots = new Map<string, TimeSlotDto>();
-      for (const page of slotPages) {
-        for (const item of page.time_slots) mergedSlots.set(item.occurrence_key, item);
-      }
-      setBlocks(blockPage.time_blocks);
-      setSlots([...mergedSlots.values()]);
-      setSettings(temporal);
-
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      const seq = ++requestSeq.current;
+      setLoading(true);
+      setError(null);
       try {
-        const preview = await previewReplanTimeBlocks();
-        if (seq !== requestSeq.current) return;
-        setReplanPreview(preview);
-        setReplanUnavailable(null);
+        // Blocks support inclusive from/to. Slots are single-date in the typed API,
+        // so fan out one request per civil day in the visible window.
+        const slotDates = civilDatesInRange(range.from, range.to);
+        const [blockPage, slotPages, temporal] = await Promise.all([
+          listTimeBlocks({ from: range.from, to: range.to }),
+          Promise.all(slotDates.map((date) => listTimeSlots({ date }))),
+          getTemporalSettings(),
+        ]);
+        if (seq !== requestSeq.current || signal?.aborted) return;
+        const mergedSlots = new Map<string, TimeSlotDto>();
+        let revision = blockPage.revision;
+        for (const page of slotPages) {
+          revision = Math.min(revision, page.revision);
+          for (const item of page.time_slots) mergedSlots.set(item.occurrence_key, item);
+        }
+        readRevision.current = revision;
+        setLoadedRange({
+          from: range.from,
+          to: range.to,
+          blocks: blockPage.time_blocks,
+          slots: [...mergedSlots.values()],
+        });
+        setSettings(temporal);
+
+        try {
+          const preview = await previewReplanTimeBlocks();
+          if (seq !== requestSeq.current || signal?.aborted) return;
+          setReplanPreview(preview);
+          setReplanUnavailable(null);
+        } catch (caught) {
+          if (seq !== requestSeq.current || signal?.aborted) return;
+          setReplanPreview(null);
+          setReplanUnavailable(
+            caught instanceof ApiError && caught.status === 413
+              ? "Automatic replan is unavailable because more than 500 past blocks need attention. Review or remove some blocks first."
+              : "Automatic replan is temporarily unavailable. Your schedule is still available.",
+          );
+        }
       } catch (caught) {
-        if (seq !== requestSeq.current) return;
+        if (seq !== requestSeq.current || signal?.aborted) return;
+        setError(caught instanceof ApiError ? caught.message : "Could not load timeblocking.");
+        setLoadedRange(emptyRange);
         setReplanPreview(null);
-        setReplanUnavailable(
-          caught instanceof ApiError && caught.status === 413
-            ? "Automatic replan is unavailable because more than 500 past blocks need attention. Review or remove some blocks first."
-            : "Automatic replan is temporarily unavailable. Your schedule is still available.",
-        );
+        setReplanUnavailable(null);
+      } finally {
+        if (seq === requestSeq.current && !signal?.aborted) setLoading(false);
       }
-    } catch (caught) {
-      if (seq !== requestSeq.current) return;
-      setError(caught instanceof ApiError ? caught.message : "Could not load timeblocking.");
-      setBlocks([]);
-      setSlots([]);
-      setReplanPreview(null);
-      setReplanUnavailable(null);
-    } finally {
-      if (seq === requestSeq.current) setLoading(false);
-    }
-  }, [range.from, range.to]);
+    },
+    [range.from, range.to],
+  );
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    let changed = 0;
+    const unsubscribe = registerTaskEventHandler((event, provisional) => {
+      if (
+        provisional ||
+        (!event.affected.time_block_ids?.length && !event.affected.time_slot_ids?.length)
+      )
+        return;
+      changed = Math.max(changed, event.revision);
+      if (changed <= readRevision.current || timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (changed > readRevision.current) void load();
+      }, 100);
+    });
+    const resync = registerTaskResyncHandler(() => load());
+    return () => {
+      unsubscribe();
+      resync();
+      window.clearTimeout(timer);
+    };
+  }, [load, registerTaskEventHandler, registerTaskResyncHandler]);
 
   const runTbMutation = useCallback(
     async (
@@ -304,6 +399,7 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         return createTimeBlock(
           {
             title: values.title,
+            ...(values.timeZone && { time_zone: values.timeZone }),
             date: values.date,
             start: values.start,
             end: values.end,
@@ -444,6 +540,56 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
   const selectedBlock = blocks.find((block) => block.occurrence_key === selectedKey) ?? null;
   const selectedSlot = slots.find((slot) => slot.occurrence_key === selectedKey) ?? null;
 
+  const copy = useCallback(() => {
+    if (!selectedBlock) return;
+    setClipboard(selectedBlock);
+    setLiveMessage(`Copied ${selectedBlock.title}. Choose Paste block to set a date and time.`);
+  }, [selectedBlock]);
+  const paste = useCallback(
+    (date = toCivilDateKey(selectedDate), start = clipboard?.start) => {
+      if (!clipboard || !start) return;
+      const duration = civilTimeToMinutes(clipboard.end)! - civilTimeToMinutes(clipboard.start)!;
+      setEditor({
+        ...createDraftValues({
+          kind: "block",
+          date,
+          start,
+          end: minutesToCivilTime(civilTimeToMinutes(start)! + duration),
+          title: clipboard.title,
+          taskId: clipboard.task_id,
+        }),
+        color: clipboard.color ?? null,
+        timeZone: clipboard.time_zone,
+      });
+    },
+    [clipboard, selectedDate],
+  );
+  const duplicate = useCallback(() => {
+    if (!selectedBlock) return;
+    const start = civilTimeToMinutes(selectedBlock.end)!;
+    const end = start + start - civilTimeToMinutes(selectedBlock.start)!;
+    if (end >= 1440) {
+      setMutationError(
+        "There is not enough time left in this day. Copy and paste the block on another date.",
+      );
+      return;
+    }
+    void runTbMutation("Duplicate time block", (operationId) =>
+      createTimeBlock(
+        {
+          title: selectedBlock.title,
+          task_id: selectedBlock.task_id,
+          color: selectedBlock.color,
+          time_zone: selectedBlock.time_zone,
+          date: selectedBlock.date,
+          start: minutesToCivilTime(start),
+          end: minutesToCivilTime(end),
+        },
+        operationId,
+      ),
+    );
+  }, [selectedBlock, runTbMutation]);
+
   const nudgeSelected = useCallback(
     (deltaMinutes: number, resizeEdge: "start" | "end" | null = null) => {
       if (selectedBlock) {
@@ -523,32 +669,57 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (editor) return;
-      const target = event.target as HTMLElement | null;
+      if (editor || scheduleOpen || event.defaultPrevented) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
       if (
         target &&
-        (target.tagName === "INPUT" ||
+        (target.closest('[role="dialog"],dialog') ||
+          target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable)
       ) {
         return;
       }
+      if (
+        target &&
+        target !== document.body &&
+        !target.closest('[data-testid="timeblocking-view"]')
+      )
+        return;
+      if (event.key === "Enter" && target?.closest("button")) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+        if (
+          event.key.toLowerCase() === "c" &&
+          selectedBlock &&
+          !window.getSelection()?.toString()
+        ) {
+          event.preventDefault();
+          copy();
+        } else if (event.key.toLowerCase() === "d" && selectedBlock) {
+          event.preventDefault();
+          duplicate();
+        } else if (event.key.toLowerCase() === "v" && clipboard) {
+          event.preventDefault();
+          paste();
+        }
+        return;
+      }
+      // Plain keys act only while the schedule has focus, so a stray key elsewhere
+      // (or Backspace on a toolbar button) never changes or deletes anything.
+      if (!target?.closest('[data-testid="timeblocking-timeline"]')) return;
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && /^[1-7]$/.test(event.key)) {
+        event.preventDefault();
+        changeColumns(Number(event.key));
+        return;
+      }
       const step = gridInterval;
       if (event.key === "ArrowLeft" && !event.metaKey && !event.ctrlKey && !selectedKey) {
         event.preventDefault();
-        setSelectedDate((date) => {
-          const prev = new Date(date);
-          prev.setDate(prev.getDate() - dayCountForMode(mode));
-          return prev;
-        });
+        navigate(-1);
       } else if (event.key === "ArrowRight" && !event.metaKey && !event.ctrlKey && !selectedKey) {
         event.preventDefault();
-        setSelectedDate((date) => {
-          const next = new Date(date);
-          next.setDate(next.getDate() + dayCountForMode(mode));
-          return next;
-        });
+        navigate(1);
       } else if (event.key === "ArrowUp" && selectedKey) {
         event.preventDefault();
         nudgeSelected(-step, event.shiftKey ? "start" : null);
@@ -563,14 +734,20 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         if (selectedBlock) setEditor(blockToEditorValues(selectedBlock));
         if (selectedSlot) setEditor(slotToEditorValues(selectedSlot));
       } else if (event.key === "t" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        setSelectedDate(new Date());
+        navigate(0);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
     editor,
-    mode,
+    scheduleOpen,
+    navigate,
+    changeColumns,
+    copy,
+    duplicate,
+    paste,
+    clipboard,
     selectedKey,
     selectedBlock,
     selectedSlot,
@@ -579,20 +756,8 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
     deleteSelected,
   ]);
 
-  const periodLabel = formatTimeblockingRangeLabel(selectedDate, mode);
+  const periodLabel = formatTimeblockingRangeLabel(selectedDate, columns);
   const isToday = toCivilDateKey(selectedDate) === todayKey();
-
-  const openAddBlock = () => {
-    const date = toCivilDateKey(selectedDate);
-    setEditor(
-      createDraftValues({
-        kind: "block",
-        date,
-        start: workDayStart,
-        end: minutesToCivilTime((civilTimeToMinutes(workDayStart) ?? 9 * 60) + defaultDuration),
-      }),
-    );
-  };
 
   const openAddSlot = () => {
     const date = toCivilDateKey(selectedDate);
@@ -607,12 +772,14 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
     );
   };
 
-  const scheduleTaskNow = (taskId: string) => {
-    const task = tasksById.get(taskId);
+  const openAddBlock = (taskId?: string) => {
+    const task = taskId ? tasksById.get(taskId) : undefined;
     const date = toCivilDateKey(selectedDate);
     const duration = task?.estimated_minutes ?? defaultDuration;
     const start = workDayStart;
-    const end = minutesToCivilTime((civilTimeToMinutes(start) ?? 9 * 60) + duration);
+    const end = minutesToCivilTime(
+      Math.min(civilTimeToMinutes(workDayEnd)!, civilTimeToMinutes(start)! + duration),
+    );
     setEditor(
       createDraftValues({
         kind: "block",
@@ -631,6 +798,9 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
       aria-busy={loading || mutationPending || undefined}
       data-testid="timeblocking-view"
     >
+      <h1 id={VIEW_HEADING_ID} className="sr-only">
+        Timeblocking
+      </h1>
       {replanUnavailable && (
         <div
           className="border-b border-warning/30 bg-warning/10 px-4 py-2 text-sm text-on-surface"
@@ -649,18 +819,12 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
 
       <div
         className={`flex min-h-[68px] shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-surface px-2 sm:gap-3 ${
-          isVisualFixture ? "pt-[22px] pb-0 sm:pr-10 sm:pl-4" : "py-2 sm:px-4"
+          phase3VisualFixture ? "pt-[22px] pb-0 sm:pr-10 sm:pl-4" : "py-2 sm:px-4"
         }`}
       >
         <button
           type="button"
-          onClick={() =>
-            setSelectedDate((date) => {
-              const prev = new Date(date);
-              prev.setDate(prev.getDate() - dayCountForMode(mode));
-              return prev;
-            })
-          }
+          onClick={() => navigate(-1)}
           className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded p-1 text-on-surface-secondary hover:bg-surface-secondary sm:min-h-0 sm:min-w-0"
           aria-label="Previous"
         >
@@ -668,7 +832,7 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         </button>
         <button
           type="button"
-          onClick={() => setSelectedDate(new Date())}
+          onClick={() => navigate(0)}
           className={`min-h-[44px] rounded-md px-3 py-1 text-sm font-medium sm:min-h-0 ${
             isToday
               ? "bg-surface-secondary text-on-surface"
@@ -679,13 +843,7 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         </button>
         <button
           type="button"
-          onClick={() =>
-            setSelectedDate((date) => {
-              const next = new Date(date);
-              next.setDate(next.getDate() + dayCountForMode(mode));
-              return next;
-            })
-          }
+          onClick={() => navigate(1)}
           className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded p-1 text-on-surface-secondary hover:bg-surface-secondary sm:min-h-0 sm:min-w-0"
           aria-label="Next"
         >
@@ -699,42 +857,28 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
           {periodLabel}
         </span>
 
-        <fieldset className="sr-only">
-          <legend>Timeline range</legend>
-          <label>
-            <input
-              type="radio"
-              name="timeblocking-mode"
-              value="day"
-              checked={mode === "day"}
-              onChange={() => setMode("day")}
-            />
-            Day
-          </label>
-          <label>
-            <input
-              type="radio"
-              name="timeblocking-mode"
-              value="week"
-              checked={mode === "week"}
-              onChange={() => setMode("week")}
-            />
-            Week
-          </label>
-        </fieldset>
         <div
+          role="group"
           className="flex items-center gap-0.5 bg-surface-secondary rounded-md p-0.5"
           data-testid="view-mode-selector"
           aria-label="Timeblocking view"
         >
-          {(["Day", "3D", "5D", "Week"] as const).map((label) => {
-            const selected = label === "Day" ? mode === "day" : label === "Week" && mode === "week";
+          {(
+            [
+              ["Day", 1],
+              ["3D", 3],
+              ["5D", 5],
+              ["Week", 7],
+            ] as const
+          ).map(([label, count]) => {
+            const selected = count === columns;
             return (
               <button
                 key={label}
                 type="button"
                 aria-pressed={selected}
-                onClick={() => setMode(label === "Day" ? "day" : "week")}
+                disabled={preferencesPending || !appSettings}
+                onClick={() => changeColumns(count)}
                 className={`min-h-[44px] sm:min-h-0 px-2 sm:px-2.5 py-1 text-xs font-medium rounded transition-colors ${
                   selected
                     ? "bg-accent-action text-on-accent-action"
@@ -749,30 +893,53 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
 
         <button
           type="button"
-          onClick={openAddBlock}
-          aria-label={addBlockLabel}
-          className="min-h-[44px] sm:min-h-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+          onClick={() => setScheduleOpen(true)}
+          aria-label="Auto-schedule"
+          className="min-h-[44px] sm:min-h-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-accent-action/10 text-accent-foreground hover:bg-accent-action/15 transition-colors"
           data-testid="auto-schedule-btn"
         >
           <CalendarClock size={14} aria-hidden="true" />
           <Sparkles size={10} aria-hidden="true" />
-          <span className="hidden sm:inline">{addBlockLabel}</span>
+          <span className="hidden sm:inline">Auto-schedule</span>
         </button>
         <button
           type="button"
-          onClick={openAddBlock}
-          aria-label="Add Block"
-          className="sr-only"
+          onClick={() => openAddBlock()}
+          aria-label="Add block"
+          className="flex min-h-[44px] items-center gap-1 rounded-md px-2 py-1 text-xs font-medium hover:bg-surface-secondary sm:min-h-0"
           data-testid="add-block-btn"
         >
           <Plus size={14} aria-hidden="true" />
-          Add Block
+          <span className="hidden sm:inline">Add block</span>
         </button>
-        <button type="button" onClick={openAddSlot} className="sr-only" data-testid="add-slot-btn">
-          Add Slot
+        <button
+          type="button"
+          onClick={openAddSlot}
+          aria-label="Add slot"
+          className="flex min-h-[44px] items-center gap-1 rounded-md px-2 py-1 text-xs font-medium hover:bg-surface-secondary sm:min-h-0"
+          data-testid="add-slot-btn"
+        >
+          <ListPlus size={14} aria-hidden="true" />
+          <span className="hidden sm:inline">Add slot</span>
         </button>
 
+        <CurrentBlockFocus blocks={blocks} />
+        {clipboard && (
+          <button
+            type="button"
+            onClick={() => paste()}
+            className="rounded px-2 py-1 text-xs hover:bg-surface-secondary"
+          >
+            Paste block
+          </button>
+        )}
         <SettingsPopover
+          planning={appSettings?.planning}
+          columns={columns}
+          gridInterval={gridInterval}
+          defaultDuration={defaultDuration}
+          pending={preferencesPending}
+          onSave={persist}
           capacityMinutes={settings?.capacity_minutes ?? null}
           workDayStart={workDayStart}
           workDayEnd={workDayEnd}
@@ -814,6 +981,39 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
               <span className="ml-1 text-warning">(series)</span>
             )}
           </span>
+          {selectedBlock && (
+            <>
+              <button
+                type="button"
+                onClick={copy}
+                className="rounded border border-border px-2 py-1 hover:bg-surface"
+              >
+                Copy block
+              </button>
+              <button
+                type="button"
+                disabled={mutationPending}
+                onClick={duplicate}
+                className="rounded border border-border px-2 py-1 hover:bg-surface"
+              >
+                Duplicate block
+              </button>
+            </>
+          )}
+          {selectedSlot && (
+            <button
+              type="button"
+              disabled={mutationPending || !selectedSlot.task_ids?.length}
+              onClick={() =>
+                void runTbMutation("Clear slot tasks", (id) =>
+                  replaceTimeSlotTasks(selectedSlot.id, { task_ids: [] }, id),
+                )
+              }
+              className="rounded border border-border px-2 py-1 hover:bg-surface"
+            >
+              Clear slot tasks
+            </button>
+          )}
           <button
             type="button"
             disabled={mutationPending}
@@ -878,15 +1078,22 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {!sidebarCollapsed && (
           <div
-            className="hidden w-[min(100%,280px)] shrink-0 md:flex"
+            className="hidden w-[min(100%,280px)] shrink-0 flex-col md:flex"
             data-testid="timeblocking-sidebar-shell"
           >
-            <TaskSidebar
-              tasks={taskQuery.tasks}
-              scheduledTaskIds={scheduledTaskIds}
-              onSelectTask={onSelectTask}
-              onScheduleTask={scheduleTaskNow}
-            />
+            <div className="min-h-0 flex-1">
+              <TaskSidebar
+                tasks={taskQuery.tasks}
+                scheduledTaskIds={scheduledTaskIds}
+                onSelectTask={onSelectTask}
+                onScheduleTask={openAddBlock}
+              />
+            </div>
+            {(taskQuery.nextCursor || taskQuery.error) && (
+              <div className="border-r border-border bg-surface-secondary px-3 pb-3">
+                <TaskPagination query={taskQuery} showInitialError />
+              </div>
+            )}
           </div>
         )}
         {!sidebarCollapsed && (
@@ -905,7 +1112,9 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
           {sidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
         </button>
 
-        {loading && blocks.length === 0 && slots.length === 0 ? (
+        {/* Skeleton only before the first load: swapping the grid out on later reloads
+            would drop keyboard focus from the schedule. */}
+        {loading && settings === null ? (
           <ViewSkeleton />
         ) : (
           <TimelineGrid
@@ -922,8 +1131,9 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
             defaultDuration={defaultDuration}
             selectedKey={selectedKey}
             mutationPending={mutationPending}
-            phase3VisualFixture={isVisualFixture}
+            phase3VisualFixture={phase3VisualFixture}
             onSelect={setSelectedKey}
+            onPaste={clipboard ? paste : undefined}
             onOpenBlockEditor={(key) => {
               const block = blocks.find((item) => item.occurrence_key === key);
               if (block) setEditor(blockToEditorValues(block));
@@ -944,10 +1154,18 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         )}
       </div>
 
+      {scheduleOpen && (
+        <ScheduleReview
+          date={toCivilDateKey(selectedDate)}
+          onClose={() => setScheduleOpen(false)}
+          onChanged={load}
+        />
+      )}
       <BlockEditorDialog
         open={editor !== null}
         initial={editor}
         tasks={taskQuery.tasks}
+        taskPagination={<TaskPagination query={taskQuery} showInitialError />}
         projects={projects}
         slots={slots}
         pending={mutationPending}

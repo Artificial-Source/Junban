@@ -1,19 +1,21 @@
 /**
  * Compact recurrence picker matching the legacy control.
- * Values use the Phase 2/3 canonical grammar only.
+ * Values use the canonical grammar only.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { everyNRule, formatRecurrenceLabel, RECURRENCE_PRESETS } from "../lib/recurrence";
 
 interface RecurrencePickerProps {
   value: string | null;
+  trigger: RefObject<HTMLButtonElement | null>;
   onChange: (recurrence: string | null) => void | Promise<void>;
-  onClose: () => void;
+  onClose: (restoreFocus: boolean) => void;
   pending?: boolean;
 }
 
 export function RecurrencePicker({
   value,
+  trigger,
   onChange,
   onClose,
   pending = false,
@@ -26,24 +28,33 @@ export function RecurrencePicker({
   const ref = useRef<HTMLDivElement>(null);
   const busy = pending || localPending;
 
-  const requestClose = useCallback(() => {
-    if (!pendingRef.current) onClose();
-  }, [onClose]);
+  const requestClose = useCallback(
+    (restoreFocus: boolean) => {
+      if (!pendingRef.current) onClose(restoreFocus);
+    },
+    [onClose],
+  );
+
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+  }, []);
 
   useEffect(() => {
     const onPointer = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) requestClose();
+      if (!(event.target instanceof Node)) return;
+      if (!ref.current?.contains(event.target) && !trigger.current?.contains(event.target))
+        requestClose(false);
     };
     document.addEventListener("mousedown", onPointer);
     return () => document.removeEventListener("mousedown", onPointer);
-  }, [requestClose]);
+  }, [requestClose, trigger]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        requestClose();
+        requestClose(true);
       }
     };
     document.addEventListener("keydown", onKey, true);
@@ -57,7 +68,7 @@ export function RecurrencePicker({
     setError(null);
     try {
       await onChange(recurrence);
-      onClose();
+      onClose(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The recurrence could not be saved.");
     } finally {
@@ -81,7 +92,7 @@ export function RecurrencePicker({
             type="button"
             disabled={busy}
             onClick={() => void commit(preset.value)}
-            className={`w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
+            className={`min-h-11 w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-focus md:min-h-8 ${
               value === preset.value
                 ? "bg-accent-action/10 font-medium text-accent-foreground"
                 : "text-on-surface hover:bg-surface-secondary"
@@ -106,6 +117,11 @@ export function RecurrencePicker({
             disabled={busy}
             aria-label="Custom recurrence interval"
             onChange={(e) => setCustomN(Number.parseInt(e.target.value, 10) || 1)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void commit(everyNRule(customN, customUnit));
+            }}
             className="w-12 rounded-md border border-border bg-surface-secondary px-1.5 py-1 text-center text-xs text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
           />
           <select
@@ -135,7 +151,7 @@ export function RecurrencePicker({
         </p>
       )}
       {value && (
-        <p className="mt-2 text-[10px] text-on-surface-muted">
+        <p className="mt-2 text-[0.625rem] text-on-surface-muted">
           Current: {formatRecurrenceLabel(value)}
         </p>
       )}

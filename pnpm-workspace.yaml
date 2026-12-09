@@ -1,2 +1,27 @@
 packages:
   - "."
+
+overrides:
+  brace-expansion: 5.1.0
+  js-yaml: 4.3.2
+  "@ricky0123/vad-web>onnxruntime-web": 1.31.1
+  # This generator still uses the TypeScript 5 JavaScript compiler API.
+  "openapi-typescript@7.13.0>typescript:peer": "-"
+  sharp: 0.35.5
+  "@tailwindcss/node>source-map-js": 1.2.4
+
+packageExtensions:
+  openapi-typescript@7.13.0:
+    dependencies:
+      typescript: 5.9.3
+
+patchedDependencies:
+  "@huggingface/transformers@4.3.2": patches/@huggingface__transformers@4.3.2.patch
+  # Preserve approved glyph geometry across the v1 icon redesign.
+  lucide-react@1.80.0: patches/lucide-react@1.80.0.patch
+
+# This app uses the prebuilt packages and browser WASM, not Node inference.
+allowBuilds:
+  onnxruntime-node: false
+  protobufjs: false
+  sharp: false

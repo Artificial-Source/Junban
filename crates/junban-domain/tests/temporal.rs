@@ -1,4 +1,4 @@
-//! Phase 3 pure temporal domain coverage: recurrence matrix, reminders, blocks, planning.
+//! Pure temporal domain coverage: recurrence matrix, reminders, blocks, planning.
 
 use jiff::civil::{Date, Time, date};
 use junban_domain::{
@@ -114,6 +114,98 @@ fn no_due_uses_sampled_completion_only() {
     assert_eq!(next.monthly_anchor.map(MonthlyAnchorDay::get), Some(31));
     assert!(next.due_time.is_none());
     assert!(next.due_instant.is_none());
+}
+
+#[test]
+fn recurrence_preview_follows_the_real_anchor_and_proposed_schedule() {
+    use jiff::Timestamp;
+    use junban_domain::{Task, TaskTitle};
+
+    let mut task = Task::new(
+        TaskId::new(),
+        TaskTitle::new("Renew subscription").unwrap(),
+        Some(date(2026, 2, 28)),
+        Timestamp::UNIX_EPOCH,
+        1,
+    );
+    task.recurrence_rule = Some(rule("monthly"));
+    task.recurrence_anchor_day = Some(MonthlyAnchorDay::new(31).unwrap());
+    let as_of = date(2026, 6, 1);
+    let preview = |rule_name, due_date, due_time| {
+        task.preview_recurrence(rule(rule_name), due_date, due_time, as_of)
+            .unwrap()
+    };
+    assert_eq!(
+        preview("monthly", task.due_date, None).map(|next| next.due_date),
+        [date(2026, 3, 31), date(2026, 4, 30), date(2026, 5, 31)]
+    );
+    assert_eq!(
+        preview("monthly", Some(date(2026, 3, 29)), None).map(|next| next.due_date),
+        [date(2026, 4, 29), date(2026, 5, 29), date(2026, 6, 29)]
+    );
+    assert_eq!(
+        preview("weekly", None, None).map(|next| next.due_date),
+        [date(2026, 6, 8), date(2026, 6, 15), date(2026, 6, 22)]
+    );
+    assert_eq!(task.recurrence_anchor_day.unwrap().get(), 31);
+}
+
+#[test]
+fn recurrence_preview_carries_leap_day_and_resolves_each_dst_transition() {
+    use jiff::Timestamp;
+    use junban_domain::{Task, TaskTitle};
+
+    let mut task = Task::new(
+        TaskId::new(),
+        TaskTitle::new("Annual review").unwrap(),
+        Some(date(2025, 3, 1)),
+        Timestamp::UNIX_EPOCH,
+        1,
+    );
+    task.recurrence_rule = Some(rule("yearly"));
+    task.recurrence_anchor_day = Some(MonthlyAnchorDay::new(29).unwrap());
+    let as_of = date(2026, 6, 1);
+    let leap = task
+        .preview_recurrence(rule("yearly"), task.due_date, None, as_of)
+        .unwrap();
+    assert_eq!(
+        leap.map(|next| next.due_date),
+        [date(2026, 3, 1), date(2027, 3, 1), date(2028, 2, 29)]
+    );
+
+    for (from, hour, expected) in [
+        (
+            date(2026, 3, 7),
+            2,
+            [
+                "2026-03-08T07:30:00Z",
+                "2026-03-09T06:30:00Z",
+                "2026-03-10T06:30:00Z",
+            ],
+        ),
+        (
+            date(2026, 10, 31),
+            1,
+            [
+                "2026-11-01T05:30:00Z",
+                "2026-11-02T06:30:00Z",
+                "2026-11-03T06:30:00Z",
+            ],
+        ),
+    ] {
+        let result = task
+            .preview_recurrence(
+                rule("daily"),
+                Some(from),
+                Some(timed(hour, 30, "America/New_York")),
+                as_of,
+            )
+            .unwrap();
+        assert_eq!(
+            result.map(|next| next.due_instant.unwrap().to_string()),
+            expected
+        );
+    }
 }
 
 #[test]
@@ -242,6 +334,76 @@ fn dst_repeat_daily_across_transition_keeps_wall_clock() {
 }
 
 #[test]
+fn unrepresentable_recurrence_intervals_return_a_date_error() {
+    let start = date(2028, 2, 29);
+    for interval in ["every 4294967295 days", "every 4294967295 weeks"] {
+        assert_eq!(
+            next_occurrence(&req(interval, Some(start), None, None, start))
+                .unwrap_err()
+                .field(),
+            "due_date"
+        );
+    }
+}
+
+#[test]
+fn unshiftable_absolute_dates_identify_the_field_to_correct() {
+    let start = date(2028, 2, 29);
+    let request = req("monthly", Some(start), None, None, start);
+    let next = next_occurrence(&request).unwrap();
+    for (reminder, deadline, field) in [
+        (Some(jiff::Timestamp::MAX), None, "remind_at"),
+        (None, Some(jiff::Timestamp::MAX), "deadline"),
+    ] {
+        let error = junban_domain::shift_occurrence_absolutes(
+            &request.source,
+            &next,
+            reminder,
+            deadline,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .unwrap_err();
+        assert_eq!(error.field(), field);
+    }
+}
+
+#[test]
+fn date_only_reminders_follow_local_midnight_through_half_hour_dst() {
+    let zone = jiff::tz::TimeZone::get("Australia/Lord_Howe").unwrap();
+    // DST ends on April 5 and starts on October 4, both after midnight.
+    // Remind 15 minutes before the due day; deadline is 1 hour after its start.
+    for (start, reminder, deadline, next_reminder, next_deadline) in [
+        (
+            date(2026, 4, 5),
+            "2026-04-04T12:45:00Z",
+            "2026-04-04T14:00:00Z",
+            "2026-04-05T13:15:00Z",
+            "2026-04-05T14:30:00Z",
+        ),
+        (
+            date(2026, 10, 4),
+            "2026-10-03T13:15:00Z",
+            "2026-10-03T14:30:00Z",
+            "2026-10-04T12:45:00Z",
+            "2026-10-04T14:00:00Z",
+        ),
+    ] {
+        let request = req("daily", Some(start), None, None, start);
+        let next = next_occurrence(&request).unwrap();
+        let shifted = junban_domain::shift_occurrence_absolutes(
+            &request.source,
+            &next,
+            Some(reminder.parse().unwrap()),
+            Some(deadline.parse().unwrap()),
+            &zone,
+        )
+        .unwrap();
+        assert_eq!(shifted.remind_at, Some(next_reminder.parse().unwrap()));
+        assert_eq!(shifted.deadline, Some(next_deadline.parse().unwrap()));
+    }
+}
+
+#[test]
 fn invalid_inputs_are_rejected() {
     assert!(MonthlyAnchorDay::new(0).is_err());
     assert!(MonthlyAnchorDay::new(32).is_err());
@@ -276,6 +438,21 @@ fn invalid_inputs_are_rejected() {
     // Syntactic TimeZoneName still rejects empty/garbage before resolution.
     assert!(TimeZoneName::new("").is_err());
     assert!(TimeZoneName::new("not a zone").is_err());
+}
+
+#[test]
+fn legacy_timezone_can_be_read_but_must_resolve_to_schedule() {
+    let legacy: LocalDueTime =
+        serde_json::from_str(r#"{"time":"09:30:00","time_zone":"America/NewYork"}"#).unwrap();
+    assert_eq!(legacy.time_zone.as_str(), "America/NewYork");
+    assert_eq!(
+        legacy.time_zone.resolve().unwrap_err(),
+        ValidationError::Invalid {
+            field: "time_zone",
+            reason: "unknown IANA timezone",
+        }
+    );
+    assert!(serde_json::from_str::<TimeZoneName>(r#""not a zone""#).is_err());
 }
 
 #[test]

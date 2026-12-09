@@ -1,0 +1,443 @@
+{
+  "source": "f1f1f5e4b7f51a5cbe2365a411f87ec34ac89f43",
+  "rows": [
+    {
+      "mode": "immediate",
+      "tabs": 8,
+      "ms": 0,
+      "at": 154.3999999910593,
+      "trace": [
+        {
+          "event": "nudge-inserted",
+          "at": 90.3999999910593
+        },
+        {
+          "event": "restore-focus",
+          "at": 145.59999999403954
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        82,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 987,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "immediate",
+      "tabs": 8,
+      "ms": 250,
+      "at": 404.79999999701977,
+      "trace": [
+        {
+          "event": "nudge-inserted",
+          "at": 90.3999999910593
+        },
+        {
+          "event": "restore-focus",
+          "at": 145.59999999403954
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        82,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 987,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "immediate",
+      "tabs": 8,
+      "ms": 950,
+      "at": 1105.3999999910593,
+      "trace": [
+        {
+          "event": "nudge-inserted",
+          "at": 90.3999999910593
+        },
+        {
+          "event": "restore-focus",
+          "at": 145.59999999403954
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        82,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 987,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "immediate",
+      "tabs": 8,
+      "ms": 2100,
+      "at": 2255.3999999910593,
+      "trace": [
+        {
+          "event": "nudge-inserted",
+          "at": 90.3999999910593
+        },
+        {
+          "event": "restore-focus",
+          "at": 145.59999999403954
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        82,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 987,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "toast-mounted",
+      "tabs": 8,
+      "ms": 0,
+      "at": 149.6000000089407,
+      "trace": [
+        {
+          "event": "nudge-inserted",
+          "at": 74.5
+        },
+        {
+          "event": "restore-focus",
+          "at": 141
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        82,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 987,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "toast-mounted",
+      "tabs": 8,
+      "ms": 250,
+      "at": 399.20000000298023,
+      "trace": [
+        {
+          "event": "nudge-inserted",
+          "at": 74.5
+        },
+        {
+          "event": "restore-focus",
+          "at": 141
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        82,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 987,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "toast-mounted",
+      "tabs": 8,
+      "ms": 950,
+      "at": 1100.2000000029802,
+      "trace": [
+        {
+          "event": "nudge-inserted",
+          "at": 74.5
+        },
+        {
+          "event": "restore-focus",
+          "at": 141
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        82,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 987,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "toast-mounted",
+      "tabs": 8,
+      "ms": 2100,
+      "at": 2250.6000000089407,
+      "trace": [
+        {
+          "event": "nudge-inserted",
+          "at": 74.5
+        },
+        {
+          "event": "restore-focus",
+          "at": 141
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        82,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 987,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "delayed-real-nudge",
+      "tabs": 8,
+      "ms": 0,
+      "at": 128.79999999701977,
+      "trace": [
+        {
+          "event": "restore-focus",
+          "at": 120
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        132,
+        288,
+        44
+      ],
+      "toast": null,
+      "scrollport": [
+        0,
+        65,
+        320,
+        175
+      ],
+      "scrollTop": 937,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "delayed-real-nudge",
+      "tabs": 8,
+      "ms": 250,
+      "at": 379,
+      "trace": [
+        {
+          "event": "restore-focus",
+          "at": 120
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        132,
+        288,
+        44
+      ],
+      "toast": null,
+      "scrollport": [
+        0,
+        65,
+        320,
+        175
+      ],
+      "scrollTop": 937,
+      "centerOnButton": true,
+      "centerSurface": "BUTTON"
+    },
+    {
+      "mode": "delayed-real-nudge",
+      "tabs": 8,
+      "ms": 950,
+      "at": 1082.7999999970198,
+      "trace": [
+        {
+          "event": "restore-focus",
+          "at": 120
+        },
+        {
+          "event": "nudge-inserted",
+          "at": 487.5
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        132,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 937,
+      "centerOnButton": false,
+      "centerSurface": "DIV"
+    },
+    {
+      "mode": "delayed-real-nudge",
+      "tabs": 8,
+      "ms": 2100,
+      "at": 2230.0999999940395,
+      "trace": [
+        {
+          "event": "restore-focus",
+          "at": 120
+        },
+        {
+          "event": "nudge-inserted",
+          "at": 487.5
+        }
+      ],
+      "focus": true,
+      "button": [
+        16,
+        132,
+        288,
+        44
+      ],
+      "toast": [
+        16,
+        166,
+        288,
+        66
+      ],
+      "scrollport": [
+        0,
+        65,
+        320,
+        79
+      ],
+      "scrollTop": 937,
+      "centerOnButton": false,
+      "centerSurface": "DIV"
+    }
+  ]
+}

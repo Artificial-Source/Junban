@@ -1,19 +1,18 @@
-/**
- * Phase 2 keyboard shortcuts and chord indicator.
- * Ships only working Phase 2 commands. Later-phase commands are absent.
- * Shortcuts do not intercept focused inputs or modal focus traps.
- *
- * Config keys use the `cmd+…` spelling. That primary modifier is Meta on
- * Apple platforms and Control elsewhere (Linux/Windows).
- */
-import { useEffect, useRef, useState } from "react";
+/** Server-confirmed keyboard shortcuts and two-key chord indicator. */
+import { useLayoutEffect, useRef, useState } from "react";
+import { TWO_KEY_CHORD_TIMEOUT_MS } from "../views/settings/keyboardShortcuts";
 
 export interface ShortcutCommand {
   id: string;
   description: string;
-  defaultKey: string;
-  chord?: string;
-  action: () => void;
+  /** Platform-independent canonical binding (`cmd+k` or `g t`). */
+  binding: string;
+  action: () => void | boolean;
+}
+
+export interface PersistedShortcut {
+  action: string;
+  chord: string;
 }
 
 export interface ChordState {
@@ -32,18 +31,39 @@ export function isAppleHotkeyPlatform(
   return /Mac|iPhone|iPad|iPod/.test(haystack);
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  return target.isContentEditable;
+export { shortcutBindingFor } from "../views/settings/keyboardShortcuts";
+
+/** Present a canonical binding using the current platform's primary modifier. */
+export function formatShortcutBinding(
+  binding: string,
+  apple: boolean = isAppleHotkeyPlatform(),
+): string {
+  return binding
+    .split(" ")
+    .map((stroke) =>
+      stroke
+        .split("+")
+        .map((part) => {
+          if (part === "cmd") return apple ? "⌘" : "Ctrl";
+          if (part === "shift") return apple ? "⇧" : "Shift";
+          return part.length === 1 ? part.toUpperCase() : part;
+        })
+        .join(apple ? "" : "+"),
+    )
+    .join(" ");
 }
 
-/**
- * Normalize a keydown into the config spelling (`cmd+k`, `cmd+shift+p`, `g`, …).
- * Returns null when the event should not match shortcuts (Alt, wrong-platform
- * primary modifier, or modifier-only keydowns).
- */
+function isTypingTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      !!target.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="spinbutton"]',
+      ))
+  );
+}
+
+/** Normalize keydown input to the persisted platform-independent spelling. */
 export function normalizeKey(
   e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
   apple: boolean = isAppleHotkeyPlatform(),
@@ -52,7 +72,6 @@ export function normalizeKey(
 
   const primaryPressed = apple ? e.metaKey : e.ctrlKey;
   const wrongPrimary = apple ? e.ctrlKey && !e.metaKey : e.metaKey && !e.ctrlKey;
-  // Reject the non-primary accelerator used alone (Ctrl on macOS, Super on Linux/Windows).
   if (wrongPrimary && !primaryPressed) return null;
 
   const parts: string[] = [];
@@ -69,17 +88,22 @@ export function normalizeKey(
 }
 
 export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord: ChordState } {
-  const [pendingChord, setPendingChord] = useState<string | null>(null);
+  const [indicator, setIndicator] = useState<{ enabled: boolean; pending: string | null }>({
+    enabled,
+    pending: null,
+  });
+  if (indicator.enabled !== enabled) setIndicator({ enabled, pending: null });
   const commandsRef = useRef(commands);
   commandsRef.current = commands;
   const pendingChordRef = useRef<string | null>(null);
   const chordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return;
 
     function clearChord() {
-      setPendingChord(null);
+      if (pendingChordRef.current === null) return;
+      setIndicator({ enabled, pending: null });
       pendingChordRef.current = null;
       if (chordTimerRef.current) {
         clearTimeout(chordTimerRef.current);
@@ -88,63 +112,81 @@ export function useChord(commands: ShortcutCommand[], enabled: boolean): { chord
     }
 
     function handleKeyDown(e: KeyboardEvent) {
-      if (isTypingTarget(e.target)) return;
+      if (
+        e.key === "Escape" ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.key === "Process" ||
+        (e.target instanceof Element &&
+          !!e.target.closest(
+            'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]',
+          )) ||
+        e.composedPath().some(isTypingTarget) ||
+        window.getSelection()?.isCollapsed === false
+      ) {
+        clearChord();
+        return;
+      }
+      if (e.repeat) return;
 
       const pressed = normalizeKey(e);
       if (!pressed) return;
 
-      // Check for chord completion.
       if (pendingChordRef.current) {
         const chordCombo = `${pendingChordRef.current} ${pressed}`;
         clearChord();
-        for (const cmd of commandsRef.current) {
-          if (cmd.chord && cmd.chord.toLowerCase() === chordCombo) {
-            e.preventDefault();
-            cmd.action();
-            return;
-          }
-        }
-        // No match — fall through to single-key handling below.
-      }
-
-      // Check if this key starts any chord.
-      for (const cmd of commandsRef.current) {
-        if (cmd.chord) {
-          const firstKey = cmd.chord.toLowerCase().split(" ")[0];
-          if (firstKey === pressed) {
-            e.preventDefault();
-            setPendingChord(pressed);
-            pendingChordRef.current = pressed;
-            if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
-            chordTimerRef.current = setTimeout(clearChord, 1000);
+        for (const command of commandsRef.current) {
+          if (command.binding === chordCombo) {
+            if (command.action() !== false) e.preventDefault();
             return;
           }
         }
       }
 
-      // Single-key shortcuts.
-      for (const cmd of commandsRef.current) {
-        if (cmd.defaultKey && cmd.defaultKey.toLowerCase() === pressed) {
+      for (const command of commandsRef.current) {
+        const [first, second] = command.binding.split(" ");
+        if (second && first === pressed) {
           e.preventDefault();
-          cmd.action();
+          setIndicator({ enabled, pending: pressed });
+          pendingChordRef.current = pressed;
+          if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
+          chordTimerRef.current = setTimeout(clearChord, TWO_KEY_CHORD_TIMEOUT_MS);
+          return;
+        }
+      }
+
+      for (const command of commandsRef.current) {
+        if (!command.binding.includes(" ") && command.binding === pressed) {
+          if (command.action() !== false) e.preventDefault();
           return;
         }
       }
     }
 
+    const clearOnEditorEntry = (event: FocusEvent) => {
+      if (event.composedPath().some(isTypingTarget)) clearChord();
+    };
+    const clearOnSelection = () => {
+      if (window.getSelection()?.isCollapsed === false) clearChord();
+    };
     window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("blur", clearChord);
+    document.addEventListener("focusin", clearOnEditorEntry);
+    document.addEventListener("selectionchange", clearOnSelection);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("blur", clearChord);
+      document.removeEventListener("focusin", clearOnEditorEntry);
+      document.removeEventListener("selectionchange", clearOnSelection);
+      pendingChordRef.current = null;
       if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
+      chordTimerRef.current = null;
     };
   }, [enabled]);
 
-  return { chord: { pending: pendingChord } };
+  return { chord: { pending: enabled ? indicator.pending : null } };
 }
 
-/**
- * Chord indicator component showing pending chord state.
- */
 export function ChordIndicator({ chord }: { chord: ChordState }) {
   if (!chord.pending) return null;
 

@@ -1,0 +1,33 @@
+{
+  "basis": "Original raw series; independent application of the unchanged frozen predicates. Idle controls, if any, are taken from the separate matched disposition run.",
+  "original_report_sha256": "46860603f45d9e9214db600a78407eef1c9e24e91d942c8fbf13ae3d0339024e",
+  "separate_report_sha256": null,
+  "frozen_evaluator_sha256": "83596d5f5b17a08e7cbb9fb9d8c7d0f4f2ce81e4ba06c764a77cb598df449576",
+  "original_failed_budget_keys": [],
+  "original_accepted": true,
+  "separate_accepted": null,
+  "original_outliers": [],
+  "controls_used": 0,
+  "original_passes_without_disposition": true,
+  "evaluated_original": {
+    "decision": null,
+    "decision_allowed": false,
+    "authoritative": true,
+    "measure_memory": true,
+    "owner_delta_raw_passed": true,
+    "max_owner_delta_mib": 0.9532,
+    "idle_control_evaluations": [],
+    "failing_sample_evaluations": [],
+    "predicates": {
+      "raw_owner_delta_passed": true,
+      "owner_absolute_ceilings_passed": true,
+      "process_no_node_cleanup_ok": true
+    },
+    "owner_delta_effective_passed": true,
+    "disposition_applied": false,
+    "disposition_passed": false,
+    "warning": null,
+    "reason": "raw_owner_delta_passed"
+  },
+  "overall_automation_passed": true
+}

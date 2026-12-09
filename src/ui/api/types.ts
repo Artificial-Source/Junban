@@ -1,5 +1,5 @@
 /**
- * Concise Phase 2 DTO aliases over checked generated OpenAPI types.
+ * Concise DTO aliases over checked generated OpenAPI types.
  * Hand-written code imports from here or `client.ts`, never deep into generated paths.
  */
 
@@ -16,6 +16,7 @@ export type TaskFilterDto = Schemas["TaskFilterDto"];
 export type LocalDueTimeDto = Schemas["LocalDueTimeDto"];
 
 export type CreateTaskRequest = Schemas["CreateTaskRequest"];
+export type DuplicateTaskRequest = Schemas["DuplicateTaskRequest"];
 export type PatchTaskRequest = Schemas["PatchTaskRequest"];
 export type MoveTaskRequest = Schemas["MoveTaskRequest"];
 export type ReorderTasksRequest = Schemas["ReorderTasksRequest"];
@@ -27,6 +28,7 @@ export type OrderAnchorDto = Schemas["OrderAnchorDto"];
 
 export type CatalogResponse = Schemas["CatalogResponse"];
 export type ProjectDto = Schemas["ProjectDto"];
+export type ProjectProgressDto = Schemas["ProjectProgressDto"];
 export type SectionDto = Schemas["SectionDto"];
 export type TagDto = Schemas["TagDto"];
 export type TemplateDto = Schemas["TemplateDto"];
@@ -70,11 +72,17 @@ export type ErrorEnvelope = Schemas["ErrorEnvelope"];
 export type ErrorBody = Schemas["ErrorBody"];
 export type HealthResponse = Schemas["HealthResponse"];
 export type ProfileResponse = Schemas["ProfileResponse"];
+export type SyncStateResponse = Schemas["SyncStateResponse"];
 
 export type ParseQuickEntryRequest = Schemas["ParseQuickEntryRequest"];
 export type ParseFilterRequest = Schemas["ParseFilterRequest"];
 export type ParseTextImportRequest = Schemas["ParseTextImportRequest"];
 export type QuickEntryDto = Schemas["QuickEntryDto"];
+export type QuickEntryFieldDto = Schemas["QuickEntryFieldDto"];
+export type QuickEntryTokenDto = Schemas["QuickEntryTokenDto"];
+export type RecurrencePreviewRequest = Schemas["RecurrencePreviewRequest"];
+export type RecurrencePreviewOccurrence = Schemas["RecurrencePreviewOccurrence"];
+export type RecurrencePreviewResponse = Schemas["RecurrencePreviewResponse"];
 export type ParsedFilterResponse = Schemas["ParsedFilterResponse"];
 export type TextImportResponse = Schemas["TextImportResponse"];
 export type TextImportDraftDto = Schemas["TextImportDraftDto"];
@@ -86,7 +94,7 @@ export type TaskListParams = NonNullable<operations["list_tasks"]["parameters"][
 export type ScopeFilter = string;
 
 // ---------------------------------------------------------------------------
-// Phase 3 planning / time DTOs
+// Planning and time DTOs
 // ---------------------------------------------------------------------------
 
 export type CalendarTasksResponse = Schemas["CalendarTasksResponse"];
@@ -153,3 +161,61 @@ export type MarkOwnerLostRemindersResponse = Schemas["MarkOwnerLostRemindersResp
 export type SettleReminderDeliveredRequest = Schemas["SettleReminderDeliveredRequest"];
 export type SettleReminderFailedRequest = Schemas["SettleReminderFailedRequest"];
 export type RescheduleReminderRequest = Schemas["RescheduleReminderRequest"];
+
+// ---------------------------------------------------------------------------
+// Settings, transfer, and hosted operations
+// ---------------------------------------------------------------------------
+
+export type AppSettingsResponse = Schemas["AppSettingsResponse"];
+export type PatchSettingsRequest = Schemas["PatchSettingsRequest"];
+export type AppearanceSettingsDto = Schemas["AppearanceSettingsDto"];
+export type DateTimeSettingsDto = Schemas["DateTimeSettingsDto"];
+export type TaskDefaultsDto = Schemas["TaskDefaultsDto"];
+export type NotificationSettingsDto = Schemas["NotificationSettingsDto"];
+export type FeatureSettingsDto = Schemas["FeatureSettingsDto"];
+export type WorkflowSettingsDto = Schemas["WorkflowSettingsDto"];
+export type TimeblockingSettingsDto = Schemas["TimeblockingSettingsDto"];
+export type PlanningSettingsDto = Schemas["PlanningSettingsDto"];
+export type KeyboardShortcutDto = Schemas["KeyboardShortcutDto"];
+export type NudgeRuleSettingsDto = Schemas["NudgeRuleSettingsDto"];
+export type WorkHoursDto = Schemas["WorkHoursDto"];
+
+export type ThemeDto = Schemas["ThemeDto"];
+export type DensityDto = Schemas["DensityDto"];
+export type FontSizeDto = Schemas["FontSizeDto"];
+export type FontFamilyDto = Schemas["FontFamilyDto"];
+export type CalendarDefaultDto = Schemas["CalendarDefaultDto"];
+export type DateFormatDto = Schemas["DateFormatDto"];
+export type TimeFormatDto = Schemas["TimeFormatDto"];
+
+export type TransferFormatDto = Schemas["TransferFormatDto"];
+export type ImportPreviewRequest = Schemas["ImportPreviewRequest"];
+export type ImportApplyRequest = Schemas["ImportApplyRequest"];
+export type TransferPreviewResponse = Schemas["TransferPreviewResponse"];
+export type ImportDraftDto = Schemas["ImportDraftDto"];
+export type TransferWarningDto = Schemas["TransferWarningDto"];
+export type NameMappingDto = Schemas["NameMappingDto"];
+/** Wire query for task export. OpenAPI currently mis-labels `format` as path; runtime is query. */
+export type ExportTasksParams = {
+  format: "json" | "csv" | "markdown" | (string & {});
+};
+
+export type HostListRequest = Schemas["HostListRequest"];
+export type HostListResponse = Schemas["HostListResponse"];
+export type TokenRotationResponse = Schemas["TokenRotationResponse"];
+export type CaptureShortcutDto = Schemas["CaptureShortcutDto"];
+
+export type DiagnosticsResponse = Schemas["DiagnosticsResponse"];
+export type DiagnosticEntry = Schemas["DiagnosticEntry"];
+export type DiagnosticSeverity = Schemas["DiagnosticSeverity"];
+
+export type RestoreResponse = Schemas["RestoreResponse"];
+export type AutomaticBackupsResponse = Schemas["AutomaticBackupsResponse"];
+export type AutomaticBackupDto = Schemas["AutomaticBackupDto"];
+
+/** Downloaded binary/text artifact from export or backup endpoints. */
+export type DownloadArtifact = {
+  blob: Blob;
+  filename: string;
+  contentType: string;
+};

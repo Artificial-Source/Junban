@@ -1,75 +1,59 @@
-# Architecture
+# How Junban runs
 
-This document records the stable architecture boundaries for the Junban Rust rewrite. Implementation detail is added by the phase that owns each boundary. The live plan is [`../goals/rust-rewrite/execplan.md`](../goals/rust-rewrite/execplan.md).
+A profile has **one live owner**. A phone, a desktop window and an assistant can see the same tasks because they send requests to that owner, not because they synchronize copies of a database. Node builds and tests the frontend; it is not part of the shipped runtime.
 
-## Goals
-
-- Preserve the approved React interface while replacing the shipped runtime with Rust.
-- Deliver Tailnet/web first; desktop, CLI, and MCP share the same application core.
-- Keep optional AI, voice, and plugins off the default startup path when unused.
-
-## Repository layout
-
-```text
-crates/           Rust workspace crates (created when their phase starts)
-src/              React frontend only
-src-tauri/        Thin desktop shell (later phase)
-tests/            Cross-surface acceptance coverage
-docs/             Canonical documentation
-goals/            Live plans and evidence
+```mermaid
+flowchart LR
+  web[Browser] -->|HTTP + SSE| api[Owner: junban-server library]
+  view[Desktop webview] -->|HTTP + SSE| api
+  view -->|Native actions only| shell[Tauri shell]
+  shell -->|Hosts in-process| api
+  cli[CLI or MCP session] -->|Authenticated HTTP| api
+  api --> app[junban-app]
+  app -->|Repository port| worker[Storage worker]
+  worker --> db[(Profile SQLite)]
+  api -. optional private IPC .-> child[Plugin host child]
 ```
 
-Phases 1 and 2 implement the hosted product in `junban-domain`, `junban-app`, `junban-storage`, and `junban-server`. The React client consumes only the generated HTTP contract; later surfaces reuse these same application boundaries.
+## Who opens the database?
 
-## Crate boundaries
+- **Hosted:** the [server binary](../crates/junban-server/src/main.rs) starts a [HostedOwner](../crates/junban-server/src/hosted_owner.rs) and serves the built UI and `/api/v1` on the same listener. Binding is loopback by default. [Tailnet access](setup.md#use-over-tailnet) forwards to that owner; it is not another deployment of the data.
+- **Desktop:** the [Tauri shell](../src-tauri/src/shell.rs) starts that same owner **inside the desktop process**. Its main and Quick Capture webviews use HTTP for workspace data; the [native bridge](../src/ui/desktop/bridge.ts) is for OS/window operations. Closing the window can leave the owner running in the tray. Quit shuts it down.
+- **CLI and MCP:** the [session](../crates/junban-cli/src/session.rs) either uses an explicit server and credential file, or discovers the local owner using private `runtime.json`. Local discovery verifies loopback identity and the owner's per-start TLS key **before** sending the bearer. A health response alone is not proof. If no owner is available, the client can start an API-only owner in its process, but only after obtaining the same exclusive profile lock. A busy profile is not permission to open a parallel writer. CLI releases its temporary owner when the command ends; MCP retains its session until shutdown.
 
-| Crate                | Responsibility                                                                |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `junban-domain`      | Pure task entities, UUID IDs, title validation, civil dates and UTC instants  |
-| `junban-storage`     | SQLite schema/migrations, profile lock, receipts, activity and durable events |
-| `junban-app`         | Framework-free task use cases and application-owned repository/event ports    |
-| `junban-server`      | Axum composition, HTTP DTO/OpenAPI authority, auth, static serving and SSE    |
-| `junban-cli`         | Native CLI                                                                    |
-| `junban-mcp`         | Native MCP adapter                                                            |
-| `junban-ai`          | Optional provider clients and orchestration                                   |
-| `junban-plugin-sdk`  | WIT contract and package types                                                |
-| `junban-plugin-host` | Optional Wasmtime runtime after a measured spike                              |
+The [storage owner](../crates/junban-storage/src/lib.rs) takes `profile.lock` before opening `junban.sqlite3`. Normal operation uses a bounded command queue and a dedicated thread with one SQLite connection (WAL, foreign keys); async HTTP handlers do not run SQL themselves. Recovery mode keeps the lock but offers a restricted router, not a second live workspace.
 
-Rules:
+## Where the boundaries are
 
-- `junban-domain` depends on none of HTTP, SQLite, Tauri, Wasmtime, AI vendors, or frontend tooling.
-- HTTP, CLI, MCP, desktop, AI tools, and plugins invoke the same application use cases.
-- Avoid a generic “shared” crate. A type belongs to the layer that owns its meaning.
-- Transport DTOs are not domain entities.
+| Source                                                        | Owns                                                                                                                          | Keep out                                                       |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| [junban-domain](../crates/junban-domain/src/lib.rs)           | Validated values, tasks, calendar/recurrence, planning, capture and filter rules                                              | HTTP, SQL, async orchestration                                 |
+| [junban-app](../crates/junban-app/src/lib.rs)                 | Use cases, repository port, mutation receipts and event types                                                                 | Transport or driver code                                       |
+| [junban-storage](../crates/junban-storage/src/lib.rs)         | Owner lock, command worker, migrations, queries, atomic changes, backup and restore                                           | Presentation policy                                            |
+| [junban-server](../crates/junban-server/src/lib.rs)           | Owner composition, Host/origin and principal checks, routes, OpenAPI, live updates, reminder coordination, plugin supervision | Native window controls, Wasmtime engine                        |
+| [junban-cli](../crates/junban-cli/src/lib.rs)                 | Discovery, HTTP session, automation catalog and terminal output                                                               | A second path to SQLite                                        |
+| [junban-mcp](../crates/junban-mcp/src/lib.rs)                 | Stdio tools, resources and prompts over that session                                                                          | Operator-only tools and logs on stdout                         |
+| [junban-ai](../crates/junban-ai/src/lib.rs)                   | Lazy provider clients, chat/speech adapters, bounded streams and cancellation                                                 | Workspace mutation or secret persistence                       |
+| [junban-plugin-sdk](../crates/junban-plugin-sdk/src/lib.rs)   | Typed plugin interfaces (WIT), signed package inspection, grants and private protocol                                         | Guest execution                                                |
+| [junban-plugin-host](../crates/junban-plugin-host/src/lib.rs) | On-demand child process with bounded Wasmtime stores and typed callbacks                                                      | Database, bearer or policy authority; the parent checks grants |
+| [junban-desktop](../src-tauri/src/main.rs)                    | Owner lifecycle, windows, tray, clipboard, shortcuts, updates and native reminders                                            | Task mutation via Tauri commands                               |
+| [React](../src/App.tsx)                                       | Drafts, views, user feedback, presentation of confirmed state; optional browser speech                                        | SQL or a separate application server                           |
 
-## Runtime ownership
+## Follow one click: add a task
 
-At any moment, one process owns a profile’s SQLite authority. `fs4` acquires an exclusive profile lock before SQLite opens. The lock remains attached to every repository clone, so it cannot release while a connection is still usable.
+1. [TaskInput](../src/ui/components/TaskInput.tsx) previews quick entry, resolves its project/tags and freezes the submitted draft. [useTaskMutations](../src/ui/hooks/useTaskMutations.ts) gives the task write a stable operation ID. New tags, when needed, have their own writes.
+2. [The renderer API client](../src/ui/api/client.ts) sends `POST /api/v1/tasks` with an `Idempotency-Key`. [Server middleware](../crates/junban-server/src/lib.rs) checks Host, origin, principal and [route access](../crates/junban-server/src/authz.rs). The [handler](../crates/junban-server/src/routes.rs) converts the wire request to a domain draft and calls [the application service](../crates/junban-app/src/service.rs).
+3. The service supplies a task identity and timestamp to its repository. On the worker, [task creation](../crates/junban-storage/src/task_ops.rs) and the [transaction helpers](../crates/junban-storage/src/tx.rs) commit the write, receipt, activity, revision and event together. Exact replay returns the original result; reusing a key with different input conflicts.
+4. **After commit**, the worker notifies subscribers even if the original HTTP client disconnected. The submitter can learn the outcome from its receipt or the committed event. [WorkspaceContext](../src/ui/context/WorkspaceContext.tsx) coordinates view refresh and Undo. Other windows catch up through [SSE](../crates/junban-server/src/sse.rs); an event outside retained history requires a fresh snapshot. A dropped response is not proof the save failed.
 
-One long-lived OS thread owns one bundled `rusqlite` connection. Async callers send typed commands over a standard channel and await Tokio one-shot replies; SQLite work never blocks a Tokio executor thread. The connection uses WAL, foreign keys, a 2.5-second busy timeout, `NORMAL` synchronization, and a 250-page (~1 MiB) WAL auto-checkpoint bound (below SQLite's 1000-page default) so commit-path checkpoints stay small. There is no pool.
+The desktop Quick Capture window has no preview, so it sends the typed text and one operation ID to `POST /api/v1/tasks/capture` instead. The owner reads the text and saves the task in a single transaction, using the same task creation as above:
 
-Schema v2 stores complete tasks plus projects, sections, tags, templates, comments, directed relations and saved filters. A single global revision orders task activity and bounded durable events. Each mutation uses one immediate transaction for its complete effect, canonical-request receipt, activity summary, revision and event; bulk and cascade work is capped at 500 affected tasks. The application publishes only the newly committed event returned by storage. Replayed operations return the original bytes and generated IDs exactly; reusing an operation ID for another canonical request conflicts. Supported task operations carry bounded before/post material for conflict-safe undo.
+- **Dates** are relative to the owner's clock when the task is first saved. A caller can set `today_default` to put an otherwise unscheduled task on the owner's current day; Quick Capture does not.
+- **A project** is matched by name, ignoring case and surrounding spaces ([one rule](../crates/junban-storage/src/rows.rs) for capture, filters and imports). Capture must match exactly one project; an unknown or shared name is rejected with a sentence the window shows as written, and nothing is saved.
+- **A new tag** is created in the same transaction, so a rejected capture leaves no tag behind.
+- **A retry** with the same operation ID and text returns the original task and tags, even after midnight or a rename, because the receipt is checked before the text is read again. A definite rejection of that retry therefore proves nothing was saved, and the window unlocks the draft.
+- **Undo** removes the task. A tag created with it stays in the catalog.
 
-## HTTP contract and live updates
+The main-window task input still previews, resolves names and creates tags in TypeScript before `POST /api/v1/tasks`.
 
-Transport DTOs live in `junban-server`, not the domain. Utoipa derives the deterministic checked contract at `openapi/junban-v1.json`; `openapi-typescript` generates `src/ui/api/generated.ts`. `pnpm contract:generate` updates both and `pnpm contract:check` regenerates into a temporary directory without mutating the checkout.
-
-SSE clients subscribe before durable catch-up. Revision IDs deduplicate queued/live overlap, and a lagged in-process receiver catches up from SQLite again. Catch-up pages are bounded to 100 events and 2 MiB; retained history is bounded to 2,048 events and 64 MiB, with an explicit resync signal when a client falls behind retained history. This makes SQLite—not the broadcast queue—the live-change authority. Each forwarder selects on client disconnect, process shutdown cancellation, and broadcast work so dropped responses and SIGINT/SIGTERM both release the task promptly. Concurrent SSE connections are hard-capped per process.
-
-Reminder delivery adds one process-global Tokio wake coordinator (started only from `main`, cancelled with the same shutdown token) and an authenticated ephemeral `GET /api/v1/reminders/events` stream. The coordinator sleeps until `next_reminder_wake_at`, broadcasts a content-free `reminders_due` signal with a process-local sequence, and recomputes on `Notify` after committed user mutations and successful reminder control-plane routes. Overdue wakes throttle at 30 seconds unless notified. These wakes are not committed task events and never increment the global revision. They share the same 64-connection SSE cap as `/api/v1/events`.
-
-## Frontend boundary
-
-- `src/` is React/Vite/Tailwind only.
-- Node and pnpm build and test the frontend; they are not shipped runtimes.
-- The production UI is static assets served by the Rust server (Phase 1+).
-- Components should not import backend, storage, or Node APIs.
-
-## Plugin direction
-
-Portable, capability-limited packages on the Wasmtime Component Model with WASI P2. TypeScript authoring compiles ahead of time and does not imply a resident Node plugin process. Declarative host-rendered UI replaces arbitrary plugin React execution.
-
-## Dependency policy
-
-- Prefer the smallest complete dependency set for the current phase.
-- `cargo-audit` and `cargo-deny` are mandatory CI checks for the production Rust dependency graph. CI installs pinned prebuilt tool binaries rather than compiling those tools from source on every run.
+Continue with [the data model and change recipes](changing-junban.md), [testing and debugging](../CONTRIBUTING.md), or the [glossary](glossary.md).

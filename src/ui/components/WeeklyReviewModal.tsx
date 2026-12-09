@@ -92,7 +92,7 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
   return createPortal(
     <div
       ref={backdropRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      className="fixed inset-x-0 bottom-0 top-[var(--desktop-titlebar-height,0px)] z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === backdropRef.current) onClose();
       }}
@@ -103,7 +103,7 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="weekly-review-title"
-        className="mx-3 flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-surface shadow-2xl animate-scale-fade-in sm:mx-auto"
+        className="mx-3 flex max-h-[var(--desktop-weekly-review-max-height,90vh)] w-full max-w-2xl flex-col rounded-xl border border-border bg-surface shadow-2xl animate-scale-fade-in sm:mx-auto"
       >
         <div className="flex items-center justify-between px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
           <div>
@@ -198,7 +198,7 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
                     const name = civilDayName(day.date);
                     return (
                       <div key={day.date} className="flex flex-1 flex-col items-center gap-1">
-                        <span className="text-[10px] tabular-nums text-on-surface-muted">
+                        <span className="text-[0.625rem] tabular-nums text-on-surface-muted">
                           {day.completed}
                         </span>
                         <div className="flex w-full items-end" style={{ height: "80px" }}>
@@ -210,7 +210,7 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
                             }}
                           />
                         </div>
-                        <span className="text-[10px] text-on-surface-muted">{name}</span>
+                        <span className="text-[0.625rem] text-on-surface-muted">{name}</span>
                       </div>
                     );
                   })}
@@ -327,7 +327,7 @@ function TaskRow({ task, showCheck = false }: { task: TaskDto; showCheck?: boole
       <span className="flex-1 truncate text-sm text-on-surface">{task.title}</span>
       {task.priority != null && task.priority >= 1 && task.priority <= 4 && (
         <span
-          className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${PRIORITY_COLORS[task.priority]}`}
+          className={`shrink-0 rounded px-1.5 py-0.5 text-[0.5625rem] font-bold ${PRIORITY_COLORS[task.priority]}`}
         >
           {PRIORITY_LABELS[task.priority]}
         </span>
@@ -349,7 +349,9 @@ function StatCard({
     <div className="flex flex-col items-center gap-1 rounded-xl bg-surface-secondary p-2.5 sm:p-3">
       {icon}
       <span className="text-xl font-bold tabular-nums text-on-surface">{value}</span>
-      <span className="text-[10px] uppercase tracking-wider text-on-surface-muted">{label}</span>
+      <span className="text-[0.625rem] uppercase tracking-wider text-on-surface-muted">
+        {label}
+      </span>
     </div>
   );
 }

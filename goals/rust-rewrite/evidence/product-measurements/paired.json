@@ -1,0 +1,3021 @@
+{
+  "date_utc": "2026-12-03T04:25:52.629Z",
+  "evidence_status": "matched_observation",
+  "host": {
+    "os": "Linux",
+    "kernel": "7.0.0-44-generic",
+    "arch": "x64",
+    "logical_cpus": 20,
+    "cpu": "Intel(R) Core(TM) i9-10850K CPU @ 3.60GHz"
+  },
+  "tools": {
+    "node": "v26.13.1",
+    "pnpm": "12.23.0",
+    "chromium": "159.0.8154.6"
+  },
+  "config": {
+    "samples_per_revision": 3,
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "locale": "en-US",
+    "timezone": "UTC",
+    "device_scale_factor": 1,
+    "browser_cache": "fresh contexts; HTTP cache disabled for transfer checkpoints",
+    "observation_after_ready_ms": 1000,
+    "seed": {
+      "today_tasks": 3,
+      "project_tasks": 201,
+      "task_page_size": 100
+    },
+    "mcp": {
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "protocol": "2025-11-25",
+      "list_requests_per_process": 11
+    }
+  },
+  "base": {
+    "provenance": {
+      "revision": "729cffe0c1c8685cf2cb8bf97a3522cc20c8c010",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+      "cargo_lock_sha256": "d8d5fa2a58a87444376f0abf7b0da63fc2bbecca9954d29086e9fa1b183d262f",
+      "pnpm_lock_sha256": "8b259a00dac757df2c0cf684a586a0fdfddda87522c9e118a09dc40fd9344eb3",
+      "release_binary_sha256": {
+        "server": "0504b272a9d4d0e91599254b26b32113a11cf6c4f5ccf8d180e1c8734480d69f",
+        "mcp": "7fc59a2770b6ac706a835be76fe49f0f96d2a57519a7c5016d35c604e27fc999"
+      }
+    },
+    "graph": {
+      "manifest_sha256": "03baded4537047bb0a5b57183db33c3af03a35af0921c8b295426e6933c00a4a",
+      "initial": {
+        "raw_bytes": 859194,
+        "gzip_bytes": 215895,
+        "artifacts": [
+          {
+            "file": "assets/main-Cbh5vCog.js",
+            "raw_bytes": 500755,
+            "gzip_bytes": 119955
+          },
+          {
+            "file": "assets/rolldown-runtime-COiEfhsA.js",
+            "raw_bytes": 1116,
+            "gzip_bytes": 627
+          },
+          {
+            "file": "assets/src-BTXrwTZi.css",
+            "raw_bytes": 103586,
+            "gzip_bytes": 16738
+          },
+          {
+            "file": "assets/src-iehfmP49.js",
+            "raw_bytes": 252778,
+            "gzip_bytes": 78122
+          },
+          {
+            "file": "index.html",
+            "raw_bytes": 959,
+            "gzip_bytes": 453
+          }
+        ]
+      },
+      "optional": {
+        "raw_bytes": 53224936,
+        "gzip_bytes": 19943893,
+        "artifacts": [
+          {
+            "file": "assets/AIChatRoute-CqHRAHXX.js",
+            "raw_bytes": 115486,
+            "gzip_bytes": 32700
+          },
+          {
+            "file": "assets/AiTab-dD6MXVwH.js",
+            "raw_bytes": 16677,
+            "gzip_bytes": 4873
+          },
+          {
+            "file": "assets/MarkdownPreview-DUsOGMdh.js",
+            "raw_bytes": 2375,
+            "gzip_bytes": 939
+          },
+          {
+            "file": "assets/PluginBrowser-AC27Z_C0.js",
+            "raw_bytes": 14758,
+            "gzip_bytes": 4498
+          },
+          {
+            "file": "assets/PluginsTab-DdE_mTaO.js",
+            "raw_bytes": 26950,
+            "gzip_bytes": 7311
+          },
+          {
+            "file": "assets/VoiceTab-1obd90TZ.js",
+            "raw_bytes": 25122,
+            "gzip_bytes": 6907
+          },
+          {
+            "file": "assets/__vite-browser-external-wwA6K3d-.js",
+            "raw_bytes": 94,
+            "gzip_bytes": 108
+          },
+          {
+            "file": "assets/configure-transformers-BejVRECB.js",
+            "raw_bytes": 463,
+            "gzip_bytes": 320
+          },
+          {
+            "file": "assets/core-CwBWH9_g.js",
+            "raw_bytes": 2876,
+            "gzip_bytes": 1137
+          },
+          {
+            "file": "assets/dist-CIBWLyqC.js",
+            "raw_bytes": 434501,
+            "gzip_bytes": 116114
+          },
+          {
+            "file": "assets/download-Cxx86how.js",
+            "raw_bytes": 259,
+            "gzip_bytes": 208
+          },
+          {
+            "file": "assets/event-BPUXyo88.js",
+            "raw_bytes": 1064,
+            "gzip_bytes": 559
+          },
+          {
+            "file": "assets/kokoro-b8stq_qQ.js",
+            "raw_bytes": 1329920,
+            "gzip_bytes": 685761
+          },
+          {
+            "file": "assets/kokoro.worker-DRje1oc2.js",
+            "raw_bytes": 4227,
+            "gzip_bytes": 1614
+          },
+          {
+            "file": "assets/lib-BZdI0fdB.js",
+            "raw_bytes": 153654,
+            "gzip_bytes": 45230
+          },
+          {
+            "file": "assets/load-kokoro-Bj_JBipU.js",
+            "raw_bytes": 2841,
+            "gzip_bytes": 1318
+          },
+          {
+            "file": "assets/load-piper-B4ekere2.js",
+            "raw_bytes": 2501,
+            "gzip_bytes": 1160
+          },
+          {
+            "file": "assets/load-vad-GoTHP7qB.js",
+            "raw_bytes": 688,
+            "gzip_bytes": 377
+          },
+          {
+            "file": "assets/load-whisper-CWY0NZtW.js",
+            "raw_bytes": 1721,
+            "gzip_bytes": 862
+          },
+          {
+            "file": "assets/local-BUuEibQM.js",
+            "raw_bytes": 11419,
+            "gzip_bytes": 3928
+          },
+          {
+            "file": "assets/local-adapters-6VpZ4bCh.js",
+            "raw_bytes": 9594,
+            "gzip_bytes": 3150
+          },
+          {
+            "file": "assets/manifest--hslZIxP.js",
+            "raw_bytes": 8168,
+            "gzip_bytes": 3159
+          },
+          {
+            "file": "assets/microphone-CkhsfgPt.js",
+            "raw_bytes": 4144,
+            "gzip_bytes": 1597
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-4byDm7i3.wasm",
+            "raw_bytes": 14264838,
+            "gzip_bytes": 3695787
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-BQJNh0bu.mjs",
+            "raw_bytes": 24381,
+            "gzip_bytes": 9124
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-Cb7Av1V2.js",
+            "raw_bytes": 74,
+            "gzip_bytes": 92
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-CvumRTxy.js",
+            "raw_bytes": 73,
+            "gzip_bytes": 93
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-DN_1uOdW.mjs",
+            "raw_bytes": 24738,
+            "gzip_bytes": 9216
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-DnY7SSyJ.js",
+            "raw_bytes": 74,
+            "gzip_bytes": 92
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-HPx9Fdz-.js",
+            "raw_bytes": 73,
+            "gzip_bytes": 93
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-qh98TCA_.wasm",
+            "raw_bytes": 14848852,
+            "gzip_bytes": 3827372
+          },
+          {
+            "file": "assets/ort.wasm.bundle.min-BP9ctMzq.js",
+            "raw_bytes": 74322,
+            "gzip_bytes": 24185
+          },
+          {
+            "file": "assets/piper-o91UDS6e-J5iYteIH.js",
+            "raw_bytes": 87976,
+            "gzip_bytes": 23954
+          },
+          {
+            "file": "assets/piper-tts-web-0MWruBpN.js",
+            "raw_bytes": 15649,
+            "gzip_bytes": 5010
+          },
+          {
+            "file": "assets/piper.worker-CElM_A7A.js",
+            "raw_bytes": 4181,
+            "gzip_bytes": 1610
+          },
+          {
+            "file": "assets/piper_phonemize-BLiv7uAp.js",
+            "raw_bytes": 67,
+            "gzip_bytes": 87
+          },
+          {
+            "file": "assets/piper_phonemize-CobbV0n5.data",
+            "raw_bytes": 18077249,
+            "gzip_bytes": 9067873
+          },
+          {
+            "file": "assets/piper_phonemize-DXOsfxfN.js",
+            "raw_bytes": 67,
+            "gzip_bytes": 87
+          },
+          {
+            "file": "assets/piper_phonemize-DqQsg3fG.wasm",
+            "raw_bytes": 635212,
+            "gzip_bytes": 222810
+          },
+          {
+            "file": "assets/protocol-CUPqTxHG.js",
+            "raw_bytes": 15700,
+            "gzip_bytes": 5614
+          },
+          {
+            "file": "assets/same-origin-assets-Cl_OAojW.js",
+            "raw_bytes": 1242,
+            "gzip_bytes": 452
+          },
+          {
+            "file": "assets/silero_vad_v5-DTO5FgpV.js",
+            "raw_bytes": 65,
+            "gzip_bytes": 85
+          },
+          {
+            "file": "assets/silero_vad_v5-Dt9-bTDn.onnx",
+            "raw_bytes": 2327524,
+            "gzip_bytes": 1942510
+          },
+          {
+            "file": "assets/transformers.web-CRVo2NTj.js",
+            "raw_bytes": 521785,
+            "gzip_bytes": 145817
+          },
+          {
+            "file": "assets/transport-BzW96DIx.js",
+            "raw_bytes": 18044,
+            "gzip_bytes": 5027
+          },
+          {
+            "file": "assets/useAiConfigController-Dj70QF35.js",
+            "raw_bytes": 8107,
+            "gzip_bytes": 3036
+          },
+          {
+            "file": "assets/vad-loader-G3Zx8HPs.js",
+            "raw_bytes": 817,
+            "gzip_bytes": 478
+          },
+          {
+            "file": "assets/vad.worklet.bundle.min-Dwb7F8gx.js",
+            "raw_bytes": 3366,
+            "gzip_bytes": 1773
+          },
+          {
+            "file": "assets/voices_static-D_OtJDHM-B3vNA43t.js",
+            "raw_bytes": 96825,
+            "gzip_bytes": 26203
+          },
+          {
+            "file": "assets/whisper.worker-DOeGeCPD.js",
+            "raw_bytes": 4133,
+            "gzip_bytes": 1583
+          }
+        ]
+      },
+      "voice": {
+        "raw_bytes": 54825513,
+        "gzip_bytes": 20712740,
+        "artifacts": [
+          {
+            "file": "assets/configure-transformers-BejVRECB.js",
+            "raw_bytes": 463,
+            "gzip_bytes": 320
+          },
+          {
+            "file": "assets/kokoro-B-PNQoaf.js",
+            "raw_bytes": 1330122,
+            "gzip_bytes": 685805
+          },
+          {
+            "file": "assets/kokoro-b8stq_qQ.js",
+            "raw_bytes": 1329920,
+            "gzip_bytes": 685761
+          },
+          {
+            "file": "assets/kokoro.worker-DRje1oc2.js",
+            "raw_bytes": 4227,
+            "gzip_bytes": 1614
+          },
+          {
+            "file": "assets/load-kokoro-Bj_JBipU.js",
+            "raw_bytes": 2841,
+            "gzip_bytes": 1318
+          },
+          {
+            "file": "assets/load-kokoro-cYnwNlCq.js",
+            "raw_bytes": 17150,
+            "gzip_bytes": 6655
+          },
+          {
+            "file": "assets/load-piper-B4ekere2.js",
+            "raw_bytes": 2501,
+            "gzip_bytes": 1160
+          },
+          {
+            "file": "assets/load-piper-CJu0_FfM.js",
+            "raw_bytes": 15456,
+            "gzip_bytes": 6021
+          },
+          {
+            "file": "assets/load-vad-GoTHP7qB.js",
+            "raw_bytes": 688,
+            "gzip_bytes": 377
+          },
+          {
+            "file": "assets/load-whisper-CWY0NZtW.js",
+            "raw_bytes": 1721,
+            "gzip_bytes": 862
+          },
+          {
+            "file": "assets/load-whisper-CqnTfNxj.js",
+            "raw_bytes": 16144,
+            "gzip_bytes": 6386
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-4byDm7i3.wasm",
+            "raw_bytes": 14264838,
+            "gzip_bytes": 3695787
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-BQJNh0bu.mjs",
+            "raw_bytes": 24381,
+            "gzip_bytes": 9124
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-Cb7Av1V2.js",
+            "raw_bytes": 74,
+            "gzip_bytes": 92
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-CvumRTxy.js",
+            "raw_bytes": 73,
+            "gzip_bytes": 93
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-DN_1uOdW.mjs",
+            "raw_bytes": 24738,
+            "gzip_bytes": 9216
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-DnY7SSyJ.js",
+            "raw_bytes": 74,
+            "gzip_bytes": 92
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-HPx9Fdz-.js",
+            "raw_bytes": 73,
+            "gzip_bytes": 93
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-qh98TCA_.wasm",
+            "raw_bytes": 14848852,
+            "gzip_bytes": 3827372
+          },
+          {
+            "file": "assets/ort.wasm.bundle.min-BP9ctMzq.js",
+            "raw_bytes": 74322,
+            "gzip_bytes": 24185
+          },
+          {
+            "file": "assets/ort.wasm.bundle.min-BksmZ1-t.js",
+            "raw_bytes": 74752,
+            "gzip_bytes": 24341
+          },
+          {
+            "file": "assets/piper-o91UDS6e-B38A6Qtd.js",
+            "raw_bytes": 88080,
+            "gzip_bytes": 24007
+          },
+          {
+            "file": "assets/piper-o91UDS6e-J5iYteIH.js",
+            "raw_bytes": 87976,
+            "gzip_bytes": 23954
+          },
+          {
+            "file": "assets/piper-tts-web-0MWruBpN.js",
+            "raw_bytes": 15649,
+            "gzip_bytes": 5010
+          },
+          {
+            "file": "assets/piper-tts-web-v_nXYUsY.js",
+            "raw_bytes": 15398,
+            "gzip_bytes": 4858
+          },
+          {
+            "file": "assets/piper.worker-CElM_A7A.js",
+            "raw_bytes": 4181,
+            "gzip_bytes": 1610
+          },
+          {
+            "file": "assets/piper_phonemize-BLiv7uAp.js",
+            "raw_bytes": 67,
+            "gzip_bytes": 87
+          },
+          {
+            "file": "assets/piper_phonemize-CobbV0n5.data",
+            "raw_bytes": 18077249,
+            "gzip_bytes": 9067873
+          },
+          {
+            "file": "assets/piper_phonemize-DXOsfxfN.js",
+            "raw_bytes": 67,
+            "gzip_bytes": 87
+          },
+          {
+            "file": "assets/piper_phonemize-DqQsg3fG.wasm",
+            "raw_bytes": 635212,
+            "gzip_bytes": 222810
+          },
+          {
+            "file": "assets/silero_vad_v5-DTO5FgpV.js",
+            "raw_bytes": 65,
+            "gzip_bytes": 85
+          },
+          {
+            "file": "assets/silero_vad_v5-Dt9-bTDn.onnx",
+            "raw_bytes": 2327524,
+            "gzip_bytes": 1942510
+          },
+          {
+            "file": "assets/transformers.web-B2eQ_X8O.js",
+            "raw_bytes": 524428,
+            "gzip_bytes": 146307
+          },
+          {
+            "file": "assets/transformers.web-CRVo2NTj.js",
+            "raw_bytes": 521785,
+            "gzip_bytes": 145817
+          },
+          {
+            "file": "assets/transformers.web-CqJE59x5.js",
+            "raw_bytes": 486106,
+            "gzip_bytes": 137217
+          },
+          {
+            "file": "assets/vad-loader-G3Zx8HPs.js",
+            "raw_bytes": 817,
+            "gzip_bytes": 478
+          },
+          {
+            "file": "assets/vad.worklet.bundle.min-Dwb7F8gx.js",
+            "raw_bytes": 3366,
+            "gzip_bytes": 1773
+          },
+          {
+            "file": "assets/whisper.worker-DOeGeCPD.js",
+            "raw_bytes": 4133,
+            "gzip_bytes": 1583
+          }
+        ]
+      }
+    },
+    "samples": [
+      {
+        "as_of_date": "2026-12-03",
+        "frontend": {
+          "connection": {
+            "total_completed_encoded_bytes": 864008,
+            "same_origin_static_encoded_bytes": 864008,
+            "same_origin_api_encoded_bytes": 0,
+            "static_assets": [
+              [
+                "/",
+                1669
+              ],
+              [
+                "/assets/main-Cbh5vCog.js",
+                501456
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-iehfmP49.js",
+                253479
+              ],
+              [
+                "/assets/src-BTXrwTZi.css",
+                104280
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {},
+            "open_event_streams": 0,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "today": {
+            "total_completed_encoded_bytes": 879937,
+            "same_origin_static_encoded_bytes": 863990,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-Cbh5vCog.js",
+                501456
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-iehfmP49.js",
+                253479
+              ],
+              [
+                "/assets/src-BTXrwTZi.css",
+                104280
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_cumulative": {
+            "total_completed_encoded_bytes": 879937,
+            "same_origin_static_encoded_bytes": 863990,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-Cbh5vCog.js",
+                501456
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-iehfmP49.js",
+                253479
+              ],
+              [
+                "/assets/src-BTXrwTZi.css",
+                104280
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_increment": {
+            "total_completed_encoded_bytes": 0,
+            "same_origin_static_encoded_bytes": 0,
+            "same_origin_api_encoded_bytes": 0
+          },
+          "row_dom": {
+            "one_page": {
+              "rows": 100,
+              "row_elements": 700,
+              "main_elements": 2423,
+              "document_elements": 2598
+            },
+            "two_pages": {
+              "rows": 200,
+              "row_elements": 1400,
+              "main_elements": 4823,
+              "document_elements": 4998
+            }
+          }
+        },
+        "mcp": {
+          "initialize": {
+            "stdout_bytes": 397,
+            "pid_rss_bytes": 13115392
+          },
+          "first_list": {
+            "stdout_bytes": 573795,
+            "pid_rss_bytes": 35799040
+          },
+          "repeated_list": [
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36282368
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36278272
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36278272
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36282368
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36282368
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36282368
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36282368
+            },
+            {
+              "stdout_bytes": 573796,
+              "pid_rss_bytes": 36282368
+            },
+            {
+              "stdout_bytes": 573796,
+              "pid_rss_bytes": 36282368
+            },
+            {
+              "stdout_bytes": 573796,
+              "pid_rss_bytes": 36282368
+            }
+          ],
+          "tools": [
+            "add_relation",
+            "append_time_slot_task",
+            "apply_import",
+            "apply_template",
+            "bulk_tasks",
+            "calendar_tasks",
+            "cancel_task",
+            "complete_task",
+            "create_comment",
+            "create_project",
+            "create_saved_filter",
+            "create_section",
+            "create_tag",
+            "create_task",
+            "create_template",
+            "create_time_block",
+            "create_time_slot",
+            "delete_comment",
+            "delete_project",
+            "delete_saved_filter",
+            "delete_section",
+            "delete_tag",
+            "delete_task",
+            "delete_template",
+            "delete_time_block",
+            "delete_time_slot",
+            "dismiss_reminder",
+            "get_catalog",
+            "get_profile",
+            "get_settings",
+            "get_sync_state",
+            "get_task",
+            "get_temporal_settings",
+            "list_comments",
+            "list_relations",
+            "list_task_activity",
+            "list_task_reminders",
+            "list_tasks",
+            "list_time_blocks",
+            "list_time_slots",
+            "motivation_dopamine_menu",
+            "motivation_eat_the_frog",
+            "motivation_task_jar",
+            "move_task",
+            "move_time_block",
+            "nudges",
+            "parse_filter",
+            "parse_quick_entry",
+            "parse_text_import",
+            "patch_comment",
+            "patch_project",
+            "patch_saved_filter",
+            "patch_section",
+            "patch_settings",
+            "patch_tag",
+            "patch_task",
+            "patch_template",
+            "patch_time_block",
+            "patch_time_slot",
+            "planning_daily",
+            "planning_end_of_day",
+            "planning_weekly",
+            "preview_import",
+            "preview_replan_time_blocks",
+            "remove_relation",
+            "remove_time_slot_task",
+            "reopen_task",
+            "reorder_tasks",
+            "replace_time_slot_tasks",
+            "replan_time_blocks",
+            "reschedule_reminder",
+            "resize_time_block",
+            "stats",
+            "uncomplete_task",
+            "undo_operation"
+          ]
+        }
+      },
+      {
+        "as_of_date": "2026-12-03",
+        "frontend": {
+          "connection": {
+            "total_completed_encoded_bytes": 864008,
+            "same_origin_static_encoded_bytes": 864008,
+            "same_origin_api_encoded_bytes": 0,
+            "static_assets": [
+              [
+                "/",
+                1669
+              ],
+              [
+                "/assets/main-Cbh5vCog.js",
+                501456
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-iehfmP49.js",
+                253479
+              ],
+              [
+                "/assets/src-BTXrwTZi.css",
+                104280
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {},
+            "open_event_streams": 0,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "today": {
+            "total_completed_encoded_bytes": 879937,
+            "same_origin_static_encoded_bytes": 863990,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-Cbh5vCog.js",
+                501456
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-iehfmP49.js",
+                253479
+              ],
+              [
+                "/assets/src-BTXrwTZi.css",
+                104280
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_cumulative": {
+            "total_completed_encoded_bytes": 879937,
+            "same_origin_static_encoded_bytes": 863990,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-Cbh5vCog.js",
+                501456
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-iehfmP49.js",
+                253479
+              ],
+              [
+                "/assets/src-BTXrwTZi.css",
+                104280
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_increment": {
+            "total_completed_encoded_bytes": 0,
+            "same_origin_static_encoded_bytes": 0,
+            "same_origin_api_encoded_bytes": 0
+          },
+          "row_dom": {
+            "one_page": {
+              "rows": 100,
+              "row_elements": 700,
+              "main_elements": 2423,
+              "document_elements": 2598
+            },
+            "two_pages": {
+              "rows": 200,
+              "row_elements": 1400,
+              "main_elements": 4823,
+              "document_elements": 4998
+            }
+          }
+        },
+        "mcp": {
+          "initialize": {
+            "stdout_bytes": 397,
+            "pid_rss_bytes": 12963840
+          },
+          "first_list": {
+            "stdout_bytes": 573795,
+            "pid_rss_bytes": 36036608
+          },
+          "repeated_list": [
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36519936
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36515840
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36515840
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36519936
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36519936
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36519936
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36519936
+            },
+            {
+              "stdout_bytes": 573796,
+              "pid_rss_bytes": 36519936
+            },
+            {
+              "stdout_bytes": 573796,
+              "pid_rss_bytes": 36519936
+            },
+            {
+              "stdout_bytes": 573796,
+              "pid_rss_bytes": 36519936
+            }
+          ],
+          "tools": [
+            "add_relation",
+            "append_time_slot_task",
+            "apply_import",
+            "apply_template",
+            "bulk_tasks",
+            "calendar_tasks",
+            "cancel_task",
+            "complete_task",
+            "create_comment",
+            "create_project",
+            "create_saved_filter",
+            "create_section",
+            "create_tag",
+            "create_task",
+            "create_template",
+            "create_time_block",
+            "create_time_slot",
+            "delete_comment",
+            "delete_project",
+            "delete_saved_filter",
+            "delete_section",
+            "delete_tag",
+            "delete_task",
+            "delete_template",
+            "delete_time_block",
+            "delete_time_slot",
+            "dismiss_reminder",
+            "get_catalog",
+            "get_profile",
+            "get_settings",
+            "get_sync_state",
+            "get_task",
+            "get_temporal_settings",
+            "list_comments",
+            "list_relations",
+            "list_task_activity",
+            "list_task_reminders",
+            "list_tasks",
+            "list_time_blocks",
+            "list_time_slots",
+            "motivation_dopamine_menu",
+            "motivation_eat_the_frog",
+            "motivation_task_jar",
+            "move_task",
+            "move_time_block",
+            "nudges",
+            "parse_filter",
+            "parse_quick_entry",
+            "parse_text_import",
+            "patch_comment",
+            "patch_project",
+            "patch_saved_filter",
+            "patch_section",
+            "patch_settings",
+            "patch_tag",
+            "patch_task",
+            "patch_template",
+            "patch_time_block",
+            "patch_time_slot",
+            "planning_daily",
+            "planning_end_of_day",
+            "planning_weekly",
+            "preview_import",
+            "preview_replan_time_blocks",
+            "remove_relation",
+            "remove_time_slot_task",
+            "reopen_task",
+            "reorder_tasks",
+            "replace_time_slot_tasks",
+            "replan_time_blocks",
+            "reschedule_reminder",
+            "resize_time_block",
+            "stats",
+            "uncomplete_task",
+            "undo_operation"
+          ]
+        }
+      },
+      {
+        "as_of_date": "2026-12-03",
+        "frontend": {
+          "connection": {
+            "total_completed_encoded_bytes": 864008,
+            "same_origin_static_encoded_bytes": 864008,
+            "same_origin_api_encoded_bytes": 0,
+            "static_assets": [
+              [
+                "/",
+                1669
+              ],
+              [
+                "/assets/main-Cbh5vCog.js",
+                501456
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-iehfmP49.js",
+                253479
+              ],
+              [
+                "/assets/src-BTXrwTZi.css",
+                104280
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {},
+            "open_event_streams": 0,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "today": {
+            "total_completed_encoded_bytes": 879933,
+            "same_origin_static_encoded_bytes": 863990,
+            "same_origin_api_encoded_bytes": 15943,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-Cbh5vCog.js",
+                501456
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-iehfmP49.js",
+                253479
+              ],
+              [
+                "/assets/src-BTXrwTZi.css",
+                104280
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_cumulative": {
+            "total_completed_encoded_bytes": 879933,
+            "same_origin_static_encoded_bytes": 863990,
+            "same_origin_api_encoded_bytes": 15943,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-Cbh5vCog.js",
+                501456
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-iehfmP49.js",
+                253479
+              ],
+              [
+                "/assets/src-BTXrwTZi.css",
+                104280
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_increment": {
+            "total_completed_encoded_bytes": 0,
+            "same_origin_static_encoded_bytes": 0,
+            "same_origin_api_encoded_bytes": 0
+          },
+          "row_dom": {
+            "one_page": {
+              "rows": 100,
+              "row_elements": 700,
+              "main_elements": 2423,
+              "document_elements": 2598
+            },
+            "two_pages": {
+              "rows": 200,
+              "row_elements": 1400,
+              "main_elements": 4823,
+              "document_elements": 4998
+            }
+          }
+        },
+        "mcp": {
+          "initialize": {
+            "stdout_bytes": 397,
+            "pid_rss_bytes": 12746752
+          },
+          "first_list": {
+            "stdout_bytes": 573795,
+            "pid_rss_bytes": 35823616
+          },
+          "repeated_list": [
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36306944
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36302848
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36302848
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36306944
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36306944
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36306944
+            },
+            {
+              "stdout_bytes": 573795,
+              "pid_rss_bytes": 36306944
+            },
+            {
+              "stdout_bytes": 573796,
+              "pid_rss_bytes": 36306944
+            },
+            {
+              "stdout_bytes": 573796,
+              "pid_rss_bytes": 36306944
+            },
+            {
+              "stdout_bytes": 573796,
+              "pid_rss_bytes": 36306944
+            }
+          ],
+          "tools": [
+            "add_relation",
+            "append_time_slot_task",
+            "apply_import",
+            "apply_template",
+            "bulk_tasks",
+            "calendar_tasks",
+            "cancel_task",
+            "complete_task",
+            "create_comment",
+            "create_project",
+            "create_saved_filter",
+            "create_section",
+            "create_tag",
+            "create_task",
+            "create_template",
+            "create_time_block",
+            "create_time_slot",
+            "delete_comment",
+            "delete_project",
+            "delete_saved_filter",
+            "delete_section",
+            "delete_tag",
+            "delete_task",
+            "delete_template",
+            "delete_time_block",
+            "delete_time_slot",
+            "dismiss_reminder",
+            "get_catalog",
+            "get_profile",
+            "get_settings",
+            "get_sync_state",
+            "get_task",
+            "get_temporal_settings",
+            "list_comments",
+            "list_relations",
+            "list_task_activity",
+            "list_task_reminders",
+            "list_tasks",
+            "list_time_blocks",
+            "list_time_slots",
+            "motivation_dopamine_menu",
+            "motivation_eat_the_frog",
+            "motivation_task_jar",
+            "move_task",
+            "move_time_block",
+            "nudges",
+            "parse_filter",
+            "parse_quick_entry",
+            "parse_text_import",
+            "patch_comment",
+            "patch_project",
+            "patch_saved_filter",
+            "patch_section",
+            "patch_settings",
+            "patch_tag",
+            "patch_task",
+            "patch_template",
+            "patch_time_block",
+            "patch_time_slot",
+            "planning_daily",
+            "planning_end_of_day",
+            "planning_weekly",
+            "preview_import",
+            "preview_replan_time_blocks",
+            "remove_relation",
+            "remove_time_slot_task",
+            "reopen_task",
+            "reorder_tasks",
+            "replace_time_slot_tasks",
+            "replan_time_blocks",
+            "reschedule_reminder",
+            "resize_time_block",
+            "stats",
+            "uncomplete_task",
+            "undo_operation"
+          ]
+        }
+      }
+    ]
+  },
+  "candidate": {
+    "provenance": {
+      "revision": "9bd37c97e4eae92624556ead349010d2833d78e3",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+      "cargo_lock_sha256": "3ac2250d3fe22af644d1d3e5c940693940a7049dc28c4116571985bb8d9c4a7a",
+      "pnpm_lock_sha256": "8b259a00dac757df2c0cf684a586a0fdfddda87522c9e118a09dc40fd9344eb3",
+      "release_binary_sha256": {
+        "server": "18138ccec7154cf1d69a8f6b192fd0b5eea4b63752edd059e7114e38bf6203f8",
+        "mcp": "69ab1da06ab3bddf9cd00d1a6945cddf13b79de046934fecda7dfa7fb09f2565"
+      }
+    },
+    "graph": {
+      "manifest_sha256": "a77733ef6e3fbe85848861ac4e30061b5b22d333f16af0120bbfe8195d283653",
+      "initial": {
+        "raw_bytes": 905428,
+        "gzip_bytes": 231282,
+        "artifacts": [
+          {
+            "file": "assets/main-DELFdO33.js",
+            "raw_bytes": 542422,
+            "gzip_bytes": 134354
+          },
+          {
+            "file": "assets/rolldown-runtime-COiEfhsA.js",
+            "raw_bytes": 1116,
+            "gzip_bytes": 627
+          },
+          {
+            "file": "assets/src-CPSb3tZ9.js",
+            "raw_bytes": 253621,
+            "gzip_bytes": 78387
+          },
+          {
+            "file": "assets/src-DxJp-6t4.css",
+            "raw_bytes": 107310,
+            "gzip_bytes": 17459
+          },
+          {
+            "file": "index.html",
+            "raw_bytes": 959,
+            "gzip_bytes": 455
+          }
+        ]
+      },
+      "optional": {
+        "raw_bytes": 53225997,
+        "gzip_bytes": 19944491,
+        "artifacts": [
+          {
+            "file": "assets/AIChatRoute-BDK11Tnv.js",
+            "raw_bytes": 114912,
+            "gzip_bytes": 32516
+          },
+          {
+            "file": "assets/AiTab-pjsKCNQz.js",
+            "raw_bytes": 16677,
+            "gzip_bytes": 4874
+          },
+          {
+            "file": "assets/MarkdownPreview-CzrIn3D2.js",
+            "raw_bytes": 2375,
+            "gzip_bytes": 941
+          },
+          {
+            "file": "assets/PluginBrowser-CV2q93nP.js",
+            "raw_bytes": 14799,
+            "gzip_bytes": 4513
+          },
+          {
+            "file": "assets/PluginsTab-CXWVgzEB.js",
+            "raw_bytes": 28351,
+            "gzip_bytes": 7861
+          },
+          {
+            "file": "assets/VoiceTab-Dr5gUMzy.js",
+            "raw_bytes": 25123,
+            "gzip_bytes": 6914
+          },
+          {
+            "file": "assets/__vite-browser-external-wwA6K3d-.js",
+            "raw_bytes": 94,
+            "gzip_bytes": 108
+          },
+          {
+            "file": "assets/configure-transformers-DEf_crXH.js",
+            "raw_bytes": 463,
+            "gzip_bytes": 322
+          },
+          {
+            "file": "assets/core-CwBWH9_g.js",
+            "raw_bytes": 2876,
+            "gzip_bytes": 1137
+          },
+          {
+            "file": "assets/dist-CIBWLyqC.js",
+            "raw_bytes": 434501,
+            "gzip_bytes": 116114
+          },
+          {
+            "file": "assets/download-DRUnhY1d.js",
+            "raw_bytes": 259,
+            "gzip_bytes": 213
+          },
+          {
+            "file": "assets/event-BPUXyo88.js",
+            "raw_bytes": 1064,
+            "gzip_bytes": 559
+          },
+          {
+            "file": "assets/kokoro-b8stq_qQ.js",
+            "raw_bytes": 1329920,
+            "gzip_bytes": 685761
+          },
+          {
+            "file": "assets/kokoro.worker-DRje1oc2.js",
+            "raw_bytes": 4227,
+            "gzip_bytes": 1614
+          },
+          {
+            "file": "assets/lib-B7ZL_odj.js",
+            "raw_bytes": 153654,
+            "gzip_bytes": 45231
+          },
+          {
+            "file": "assets/load-kokoro-BgfHZyHN.js",
+            "raw_bytes": 2841,
+            "gzip_bytes": 1319
+          },
+          {
+            "file": "assets/load-piper-w7swBvIQ.js",
+            "raw_bytes": 2501,
+            "gzip_bytes": 1163
+          },
+          {
+            "file": "assets/load-vad-BKezUEUj.js",
+            "raw_bytes": 688,
+            "gzip_bytes": 379
+          },
+          {
+            "file": "assets/load-whisper-Cem0N0UJ.js",
+            "raw_bytes": 1721,
+            "gzip_bytes": 865
+          },
+          {
+            "file": "assets/loader-circle-DyPtG3fN.js",
+            "raw_bytes": 192,
+            "gzip_bytes": 182
+          },
+          {
+            "file": "assets/local-DuI5TkAm.js",
+            "raw_bytes": 11419,
+            "gzip_bytes": 3931
+          },
+          {
+            "file": "assets/local-adapters-Bo04QGV1.js",
+            "raw_bytes": 9594,
+            "gzip_bytes": 3147
+          },
+          {
+            "file": "assets/manifest--hslZIxP.js",
+            "raw_bytes": 8168,
+            "gzip_bytes": 3159
+          },
+          {
+            "file": "assets/microphone-BpIVlhcY.js",
+            "raw_bytes": 4144,
+            "gzip_bytes": 1599
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-4byDm7i3.wasm",
+            "raw_bytes": 14264838,
+            "gzip_bytes": 3695787
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-BQJNh0bu.mjs",
+            "raw_bytes": 24381,
+            "gzip_bytes": 9124
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-Cb7Av1V2.js",
+            "raw_bytes": 74,
+            "gzip_bytes": 92
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-CvumRTxy.js",
+            "raw_bytes": 73,
+            "gzip_bytes": 93
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-DN_1uOdW.mjs",
+            "raw_bytes": 24738,
+            "gzip_bytes": 9216
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-DnY7SSyJ.js",
+            "raw_bytes": 74,
+            "gzip_bytes": 92
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-HPx9Fdz-.js",
+            "raw_bytes": 73,
+            "gzip_bytes": 93
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-qh98TCA_.wasm",
+            "raw_bytes": 14848852,
+            "gzip_bytes": 3827372
+          },
+          {
+            "file": "assets/ort.wasm.bundle.min-BP9ctMzq.js",
+            "raw_bytes": 74322,
+            "gzip_bytes": 24185
+          },
+          {
+            "file": "assets/piper-o91UDS6e-J5iYteIH.js",
+            "raw_bytes": 87976,
+            "gzip_bytes": 23954
+          },
+          {
+            "file": "assets/piper-tts-web-CXQW_Qqy.js",
+            "raw_bytes": 15649,
+            "gzip_bytes": 5011
+          },
+          {
+            "file": "assets/piper.worker-CElM_A7A.js",
+            "raw_bytes": 4181,
+            "gzip_bytes": 1610
+          },
+          {
+            "file": "assets/piper_phonemize-BLiv7uAp.js",
+            "raw_bytes": 67,
+            "gzip_bytes": 87
+          },
+          {
+            "file": "assets/piper_phonemize-CobbV0n5.data",
+            "raw_bytes": 18077249,
+            "gzip_bytes": 9067873
+          },
+          {
+            "file": "assets/piper_phonemize-DXOsfxfN.js",
+            "raw_bytes": 67,
+            "gzip_bytes": 87
+          },
+          {
+            "file": "assets/piper_phonemize-DqQsg3fG.wasm",
+            "raw_bytes": 635212,
+            "gzip_bytes": 222810
+          },
+          {
+            "file": "assets/protocol-CUPqTxHG.js",
+            "raw_bytes": 15700,
+            "gzip_bytes": 5614
+          },
+          {
+            "file": "assets/same-origin-assets-ztFSxkbR.js",
+            "raw_bytes": 1242,
+            "gzip_bytes": 453
+          },
+          {
+            "file": "assets/silero_vad_v5-DTO5FgpV.js",
+            "raw_bytes": 65,
+            "gzip_bytes": 85
+          },
+          {
+            "file": "assets/silero_vad_v5-Dt9-bTDn.onnx",
+            "raw_bytes": 2327524,
+            "gzip_bytes": 1942510
+          },
+          {
+            "file": "assets/transformers.web-CRVo2NTj.js",
+            "raw_bytes": 521785,
+            "gzip_bytes": 145817
+          },
+          {
+            "file": "assets/transport-BoCyBHsV.js",
+            "raw_bytes": 18044,
+            "gzip_bytes": 5030
+          },
+          {
+            "file": "assets/useAiConfigController-BYvQXEL1.js",
+            "raw_bytes": 8107,
+            "gzip_bytes": 3035
+          },
+          {
+            "file": "assets/vad-loader-JYVqOl_B.js",
+            "raw_bytes": 817,
+            "gzip_bytes": 480
+          },
+          {
+            "file": "assets/vad.worklet.bundle.min-Dwb7F8gx.js",
+            "raw_bytes": 3366,
+            "gzip_bytes": 1773
+          },
+          {
+            "file": "assets/voices_static-D_OtJDHM-B3vNA43t.js",
+            "raw_bytes": 96825,
+            "gzip_bytes": 26203
+          },
+          {
+            "file": "assets/whisper.worker-DOeGeCPD.js",
+            "raw_bytes": 4133,
+            "gzip_bytes": 1583
+          }
+        ]
+      },
+      "voice": {
+        "raw_bytes": 54825513,
+        "gzip_bytes": 20712754,
+        "artifacts": [
+          {
+            "file": "assets/configure-transformers-DEf_crXH.js",
+            "raw_bytes": 463,
+            "gzip_bytes": 322
+          },
+          {
+            "file": "assets/kokoro-B-PNQoaf.js",
+            "raw_bytes": 1330122,
+            "gzip_bytes": 685805
+          },
+          {
+            "file": "assets/kokoro-b8stq_qQ.js",
+            "raw_bytes": 1329920,
+            "gzip_bytes": 685761
+          },
+          {
+            "file": "assets/kokoro.worker-DRje1oc2.js",
+            "raw_bytes": 4227,
+            "gzip_bytes": 1614
+          },
+          {
+            "file": "assets/load-kokoro-BgfHZyHN.js",
+            "raw_bytes": 2841,
+            "gzip_bytes": 1319
+          },
+          {
+            "file": "assets/load-kokoro-cYnwNlCq.js",
+            "raw_bytes": 17150,
+            "gzip_bytes": 6655
+          },
+          {
+            "file": "assets/load-piper-CJu0_FfM.js",
+            "raw_bytes": 15456,
+            "gzip_bytes": 6021
+          },
+          {
+            "file": "assets/load-piper-w7swBvIQ.js",
+            "raw_bytes": 2501,
+            "gzip_bytes": 1163
+          },
+          {
+            "file": "assets/load-vad-BKezUEUj.js",
+            "raw_bytes": 688,
+            "gzip_bytes": 379
+          },
+          {
+            "file": "assets/load-whisper-Cem0N0UJ.js",
+            "raw_bytes": 1721,
+            "gzip_bytes": 865
+          },
+          {
+            "file": "assets/load-whisper-CqnTfNxj.js",
+            "raw_bytes": 16144,
+            "gzip_bytes": 6386
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-4byDm7i3.wasm",
+            "raw_bytes": 14264838,
+            "gzip_bytes": 3695787
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-BQJNh0bu.mjs",
+            "raw_bytes": 24381,
+            "gzip_bytes": 9124
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-Cb7Av1V2.js",
+            "raw_bytes": 74,
+            "gzip_bytes": 92
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-CvumRTxy.js",
+            "raw_bytes": 73,
+            "gzip_bytes": 93
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-DN_1uOdW.mjs",
+            "raw_bytes": 24738,
+            "gzip_bytes": 9216
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-DnY7SSyJ.js",
+            "raw_bytes": 74,
+            "gzip_bytes": 92
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-HPx9Fdz-.js",
+            "raw_bytes": 73,
+            "gzip_bytes": 93
+          },
+          {
+            "file": "assets/ort-wasm-simd-threaded-qh98TCA_.wasm",
+            "raw_bytes": 14848852,
+            "gzip_bytes": 3827372
+          },
+          {
+            "file": "assets/ort.wasm.bundle.min-BP9ctMzq.js",
+            "raw_bytes": 74322,
+            "gzip_bytes": 24185
+          },
+          {
+            "file": "assets/ort.wasm.bundle.min-BksmZ1-t.js",
+            "raw_bytes": 74752,
+            "gzip_bytes": 24341
+          },
+          {
+            "file": "assets/piper-o91UDS6e-B38A6Qtd.js",
+            "raw_bytes": 88080,
+            "gzip_bytes": 24007
+          },
+          {
+            "file": "assets/piper-o91UDS6e-J5iYteIH.js",
+            "raw_bytes": 87976,
+            "gzip_bytes": 23954
+          },
+          {
+            "file": "assets/piper-tts-web-CXQW_Qqy.js",
+            "raw_bytes": 15649,
+            "gzip_bytes": 5011
+          },
+          {
+            "file": "assets/piper-tts-web-v_nXYUsY.js",
+            "raw_bytes": 15398,
+            "gzip_bytes": 4858
+          },
+          {
+            "file": "assets/piper.worker-CElM_A7A.js",
+            "raw_bytes": 4181,
+            "gzip_bytes": 1610
+          },
+          {
+            "file": "assets/piper_phonemize-BLiv7uAp.js",
+            "raw_bytes": 67,
+            "gzip_bytes": 87
+          },
+          {
+            "file": "assets/piper_phonemize-CobbV0n5.data",
+            "raw_bytes": 18077249,
+            "gzip_bytes": 9067873
+          },
+          {
+            "file": "assets/piper_phonemize-DXOsfxfN.js",
+            "raw_bytes": 67,
+            "gzip_bytes": 87
+          },
+          {
+            "file": "assets/piper_phonemize-DqQsg3fG.wasm",
+            "raw_bytes": 635212,
+            "gzip_bytes": 222810
+          },
+          {
+            "file": "assets/silero_vad_v5-DTO5FgpV.js",
+            "raw_bytes": 65,
+            "gzip_bytes": 85
+          },
+          {
+            "file": "assets/silero_vad_v5-Dt9-bTDn.onnx",
+            "raw_bytes": 2327524,
+            "gzip_bytes": 1942510
+          },
+          {
+            "file": "assets/transformers.web-B2eQ_X8O.js",
+            "raw_bytes": 524428,
+            "gzip_bytes": 146307
+          },
+          {
+            "file": "assets/transformers.web-CRVo2NTj.js",
+            "raw_bytes": 521785,
+            "gzip_bytes": 145817
+          },
+          {
+            "file": "assets/transformers.web-CqJE59x5.js",
+            "raw_bytes": 486106,
+            "gzip_bytes": 137217
+          },
+          {
+            "file": "assets/vad-loader-JYVqOl_B.js",
+            "raw_bytes": 817,
+            "gzip_bytes": 480
+          },
+          {
+            "file": "assets/vad.worklet.bundle.min-Dwb7F8gx.js",
+            "raw_bytes": 3366,
+            "gzip_bytes": 1773
+          },
+          {
+            "file": "assets/whisper.worker-DOeGeCPD.js",
+            "raw_bytes": 4133,
+            "gzip_bytes": 1583
+          }
+        ]
+      }
+    },
+    "samples": [
+      {
+        "as_of_date": "2026-12-03",
+        "frontend": {
+          "connection": {
+            "total_completed_encoded_bytes": 910242,
+            "same_origin_static_encoded_bytes": 910242,
+            "same_origin_api_encoded_bytes": 0,
+            "static_assets": [
+              [
+                "/",
+                1669
+              ],
+              [
+                "/assets/main-DELFdO33.js",
+                543123
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-CPSb3tZ9.js",
+                254322
+              ],
+              [
+                "/assets/src-DxJp-6t4.css",
+                108004
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {},
+            "open_event_streams": 0,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "today": {
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-DELFdO33.js",
+                543123
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-CPSb3tZ9.js",
+                254322
+              ],
+              [
+                "/assets/src-DxJp-6t4.css",
+                108004
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_cumulative": {
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-DELFdO33.js",
+                543123
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-CPSb3tZ9.js",
+                254322
+              ],
+              [
+                "/assets/src-DxJp-6t4.css",
+                108004
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_increment": {
+            "total_completed_encoded_bytes": 0,
+            "same_origin_static_encoded_bytes": 0,
+            "same_origin_api_encoded_bytes": 0
+          },
+          "row_dom": {
+            "one_page": {
+              "rows": 100,
+              "row_elements": 700,
+              "main_elements": 2425,
+              "document_elements": 2651
+            },
+            "two_pages": {
+              "rows": 200,
+              "row_elements": 1400,
+              "main_elements": 4825,
+              "document_elements": 5051
+            }
+          }
+        },
+        "mcp": {
+          "initialize": {
+            "stdout_bytes": 397,
+            "pid_rss_bytes": 10539008
+          },
+          "first_list": {
+            "stdout_bytes": 579314,
+            "pid_rss_bytes": 33480704
+          },
+          "repeated_list": [
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34017280
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34017280
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34017280
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34021376
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34021376
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34021376
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34021376
+            },
+            {
+              "stdout_bytes": 579315,
+              "pid_rss_bytes": 34021376
+            },
+            {
+              "stdout_bytes": 579315,
+              "pid_rss_bytes": 34021376
+            },
+            {
+              "stdout_bytes": 579315,
+              "pid_rss_bytes": 34021376
+            }
+          ],
+          "tools": [
+            "add_relation",
+            "append_time_slot_task",
+            "apply_import",
+            "apply_template",
+            "bulk_tasks",
+            "calendar_tasks",
+            "cancel_task",
+            "complete_task",
+            "create_comment",
+            "create_project",
+            "create_saved_filter",
+            "create_section",
+            "create_tag",
+            "create_task",
+            "create_template",
+            "create_time_block",
+            "create_time_slot",
+            "delete_comment",
+            "delete_project",
+            "delete_saved_filter",
+            "delete_section",
+            "delete_tag",
+            "delete_task",
+            "delete_template",
+            "delete_time_block",
+            "delete_time_slot",
+            "dismiss_reminder",
+            "get_catalog",
+            "get_profile",
+            "get_settings",
+            "get_sync_state",
+            "get_task",
+            "get_temporal_settings",
+            "list_comments",
+            "list_relations",
+            "list_task_activity",
+            "list_task_reminders",
+            "list_tasks",
+            "list_time_blocks",
+            "list_time_slots",
+            "motivation_dopamine_menu",
+            "motivation_eat_the_frog",
+            "motivation_task_jar",
+            "move_task",
+            "move_time_block",
+            "nudges",
+            "parse_filter",
+            "parse_quick_entry",
+            "parse_text_import",
+            "patch_comment",
+            "patch_project",
+            "patch_saved_filter",
+            "patch_section",
+            "patch_settings",
+            "patch_tag",
+            "patch_task",
+            "patch_template",
+            "patch_time_block",
+            "patch_time_slot",
+            "planning_daily",
+            "planning_end_of_day",
+            "planning_weekly",
+            "preview_import",
+            "preview_replan_time_blocks",
+            "remove_relation",
+            "remove_time_slot_task",
+            "reopen_task",
+            "reorder_tasks",
+            "replace_time_slot_tasks",
+            "replan_time_blocks",
+            "reschedule_reminder",
+            "resize_time_block",
+            "stats",
+            "uncomplete_task",
+            "undo_operation"
+          ]
+        }
+      },
+      {
+        "as_of_date": "2026-12-03",
+        "frontend": {
+          "connection": {
+            "total_completed_encoded_bytes": 910242,
+            "same_origin_static_encoded_bytes": 910242,
+            "same_origin_api_encoded_bytes": 0,
+            "static_assets": [
+              [
+                "/",
+                1669
+              ],
+              [
+                "/assets/main-DELFdO33.js",
+                543123
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-CPSb3tZ9.js",
+                254322
+              ],
+              [
+                "/assets/src-DxJp-6t4.css",
+                108004
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {},
+            "open_event_streams": 0,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "today": {
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-DELFdO33.js",
+                543123
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-CPSb3tZ9.js",
+                254322
+              ],
+              [
+                "/assets/src-DxJp-6t4.css",
+                108004
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_cumulative": {
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-DELFdO33.js",
+                543123
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-CPSb3tZ9.js",
+                254322
+              ],
+              [
+                "/assets/src-DxJp-6t4.css",
+                108004
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_increment": {
+            "total_completed_encoded_bytes": 0,
+            "same_origin_static_encoded_bytes": 0,
+            "same_origin_api_encoded_bytes": 0
+          },
+          "row_dom": {
+            "one_page": {
+              "rows": 100,
+              "row_elements": 700,
+              "main_elements": 2425,
+              "document_elements": 2651
+            },
+            "two_pages": {
+              "rows": 200,
+              "row_elements": 1400,
+              "main_elements": 4825,
+              "document_elements": 5051
+            }
+          }
+        },
+        "mcp": {
+          "initialize": {
+            "stdout_bytes": 397,
+            "pid_rss_bytes": 10579968
+          },
+          "first_list": {
+            "stdout_bytes": 579314,
+            "pid_rss_bytes": 33476608
+          },
+          "repeated_list": [
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34025472
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34025472
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34025472
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34029568
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34029568
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34029568
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34029568
+            },
+            {
+              "stdout_bytes": 579315,
+              "pid_rss_bytes": 34029568
+            },
+            {
+              "stdout_bytes": 579315,
+              "pid_rss_bytes": 34029568
+            },
+            {
+              "stdout_bytes": 579315,
+              "pid_rss_bytes": 34029568
+            }
+          ],
+          "tools": [
+            "add_relation",
+            "append_time_slot_task",
+            "apply_import",
+            "apply_template",
+            "bulk_tasks",
+            "calendar_tasks",
+            "cancel_task",
+            "complete_task",
+            "create_comment",
+            "create_project",
+            "create_saved_filter",
+            "create_section",
+            "create_tag",
+            "create_task",
+            "create_template",
+            "create_time_block",
+            "create_time_slot",
+            "delete_comment",
+            "delete_project",
+            "delete_saved_filter",
+            "delete_section",
+            "delete_tag",
+            "delete_task",
+            "delete_template",
+            "delete_time_block",
+            "delete_time_slot",
+            "dismiss_reminder",
+            "get_catalog",
+            "get_profile",
+            "get_settings",
+            "get_sync_state",
+            "get_task",
+            "get_temporal_settings",
+            "list_comments",
+            "list_relations",
+            "list_task_activity",
+            "list_task_reminders",
+            "list_tasks",
+            "list_time_blocks",
+            "list_time_slots",
+            "motivation_dopamine_menu",
+            "motivation_eat_the_frog",
+            "motivation_task_jar",
+            "move_task",
+            "move_time_block",
+            "nudges",
+            "parse_filter",
+            "parse_quick_entry",
+            "parse_text_import",
+            "patch_comment",
+            "patch_project",
+            "patch_saved_filter",
+            "patch_section",
+            "patch_settings",
+            "patch_tag",
+            "patch_task",
+            "patch_template",
+            "patch_time_block",
+            "patch_time_slot",
+            "planning_daily",
+            "planning_end_of_day",
+            "planning_weekly",
+            "preview_import",
+            "preview_replan_time_blocks",
+            "remove_relation",
+            "remove_time_slot_task",
+            "reopen_task",
+            "reorder_tasks",
+            "replace_time_slot_tasks",
+            "replan_time_blocks",
+            "reschedule_reminder",
+            "resize_time_block",
+            "stats",
+            "uncomplete_task",
+            "undo_operation"
+          ]
+        }
+      },
+      {
+        "as_of_date": "2026-12-03",
+        "frontend": {
+          "connection": {
+            "total_completed_encoded_bytes": 910242,
+            "same_origin_static_encoded_bytes": 910242,
+            "same_origin_api_encoded_bytes": 0,
+            "static_assets": [
+              [
+                "/",
+                1669
+              ],
+              [
+                "/assets/main-DELFdO33.js",
+                543123
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-CPSb3tZ9.js",
+                254322
+              ],
+              [
+                "/assets/src-DxJp-6t4.css",
+                108004
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {},
+            "open_event_streams": 0,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "today": {
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-DELFdO33.js",
+                543123
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-CPSb3tZ9.js",
+                254322
+              ],
+              [
+                "/assets/src-DxJp-6t4.css",
+                108004
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_cumulative": {
+            "total_completed_encoded_bytes": 926171,
+            "same_origin_static_encoded_bytes": 910224,
+            "same_origin_api_encoded_bytes": 15947,
+            "static_assets": [
+              [
+                "/today",
+                1651
+              ],
+              [
+                "/assets/main-DELFdO33.js",
+                543123
+              ],
+              [
+                "/assets/rolldown-runtime-COiEfhsA.js",
+                1815
+              ],
+              [
+                "/assets/src-CPSb3tZ9.js",
+                254322
+              ],
+              [
+                "/assets/src-DxJp-6t4.css",
+                108004
+              ],
+              [
+                "/images/logo.svg",
+                1309
+              ]
+            ],
+            "api_requests": {
+              "GET /api/v1/tasks": 2,
+              "GET /api/v1/settings/temporal": 2,
+              "GET /api/v1/plugins/contributions": 1,
+              "GET /api/v1/catalog": 2,
+              "GET /api/v1/settings": 2,
+              "GET /api/v1/sync-state": 1,
+              "GET /api/v1/nudges": 2,
+              "GET /api/v1/events": 1,
+              "GET /api/v1/reminders/events": 1,
+              "POST /api/v1/reminders/lease": 1,
+              "POST /api/v1/reminders/owner-lost": 1,
+              "POST /api/v1/reminders/claim": 1
+            },
+            "open_event_streams": 2,
+            "off_origin_requests": 0,
+            "optional_ai_voice_ui_requests": 0,
+            "voice_asset_requests": 0,
+            "ai_voice_or_plugin_execution_requests": 0,
+            "worker_starts": 0,
+            "owner_direct_children": 0
+          },
+          "quick_add_increment": {
+            "total_completed_encoded_bytes": 0,
+            "same_origin_static_encoded_bytes": 0,
+            "same_origin_api_encoded_bytes": 0
+          },
+          "row_dom": {
+            "one_page": {
+              "rows": 100,
+              "row_elements": 700,
+              "main_elements": 2425,
+              "document_elements": 2651
+            },
+            "two_pages": {
+              "rows": 200,
+              "row_elements": 1400,
+              "main_elements": 4825,
+              "document_elements": 5051
+            }
+          }
+        },
+        "mcp": {
+          "initialize": {
+            "stdout_bytes": 397,
+            "pid_rss_bytes": 10612736
+          },
+          "first_list": {
+            "stdout_bytes": 579314,
+            "pid_rss_bytes": 33525760
+          },
+          "repeated_list": [
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34066432
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34066432
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34066432
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34070528
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34070528
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34070528
+            },
+            {
+              "stdout_bytes": 579314,
+              "pid_rss_bytes": 34070528
+            },
+            {
+              "stdout_bytes": 579315,
+              "pid_rss_bytes": 34070528
+            },
+            {
+              "stdout_bytes": 579315,
+              "pid_rss_bytes": 34070528
+            },
+            {
+              "stdout_bytes": 579315,
+              "pid_rss_bytes": 34070528
+            }
+          ],
+          "tools": [
+            "add_relation",
+            "append_time_slot_task",
+            "apply_import",
+            "apply_template",
+            "bulk_tasks",
+            "calendar_tasks",
+            "cancel_task",
+            "complete_task",
+            "create_comment",
+            "create_project",
+            "create_saved_filter",
+            "create_section",
+            "create_tag",
+            "create_task",
+            "create_template",
+            "create_time_block",
+            "create_time_slot",
+            "delete_comment",
+            "delete_project",
+            "delete_saved_filter",
+            "delete_section",
+            "delete_tag",
+            "delete_task",
+            "delete_template",
+            "delete_time_block",
+            "delete_time_slot",
+            "dismiss_reminder",
+            "get_catalog",
+            "get_profile",
+            "get_settings",
+            "get_sync_state",
+            "get_task",
+            "get_temporal_settings",
+            "list_comments",
+            "list_relations",
+            "list_task_activity",
+            "list_task_reminders",
+            "list_tasks",
+            "list_time_blocks",
+            "list_time_slots",
+            "motivation_dopamine_menu",
+            "motivation_eat_the_frog",
+            "motivation_task_jar",
+            "move_task",
+            "move_time_block",
+            "nudges",
+            "parse_filter",
+            "parse_quick_entry",
+            "parse_text_import",
+            "patch_comment",
+            "patch_project",
+            "patch_saved_filter",
+            "patch_section",
+            "patch_settings",
+            "patch_tag",
+            "patch_task",
+            "patch_template",
+            "patch_time_block",
+            "patch_time_slot",
+            "planning_daily",
+            "planning_end_of_day",
+            "planning_weekly",
+            "preview_import",
+            "preview_replan_time_blocks",
+            "remove_relation",
+            "remove_time_slot_task",
+            "reopen_task",
+            "reorder_tasks",
+            "replace_time_slot_tasks",
+            "replan_time_blocks",
+            "reschedule_reminder",
+            "resize_time_block",
+            "stats",
+            "uncomplete_task",
+            "undo_operation"
+          ]
+        }
+      }
+    ]
+  },
+  "median_and_delta": {
+    "graph": {
+      "initial": {
+        "raw_bytes": {
+          "base": 859194,
+          "candidate": 905428,
+          "delta": 46234
+        },
+        "gzip_bytes": {
+          "base": 215895,
+          "candidate": 231282,
+          "delta": 15387
+        }
+      },
+      "optional": {
+        "raw_bytes": {
+          "base": 53224936,
+          "candidate": 53225997,
+          "delta": 1061
+        },
+        "gzip_bytes": {
+          "base": 19943893,
+          "candidate": 19944491,
+          "delta": 598
+        }
+      },
+      "voice": {
+        "raw_bytes": {
+          "base": 54825513,
+          "candidate": 54825513,
+          "delta": 0
+        },
+        "gzip_bytes": {
+          "base": 20712740,
+          "candidate": 20712754,
+          "delta": 14
+        }
+      }
+    },
+    "browser": {
+      "connection": {
+        "total_completed_encoded_bytes": {
+          "base": 864008,
+          "candidate": 910242,
+          "delta": 46234
+        },
+        "same_origin_static_encoded_bytes": {
+          "base": 864008,
+          "candidate": 910242,
+          "delta": 46234
+        },
+        "same_origin_api_encoded_bytes": {
+          "base": 0,
+          "candidate": 0,
+          "delta": 0
+        }
+      },
+      "today": {
+        "total_completed_encoded_bytes": {
+          "base": 879937,
+          "candidate": 926171,
+          "delta": 46234
+        },
+        "same_origin_static_encoded_bytes": {
+          "base": 863990,
+          "candidate": 910224,
+          "delta": 46234
+        },
+        "same_origin_api_encoded_bytes": {
+          "base": 15947,
+          "candidate": 15947,
+          "delta": 0
+        }
+      },
+      "quick_add_cumulative": {
+        "total_completed_encoded_bytes": {
+          "base": 879937,
+          "candidate": 926171,
+          "delta": 46234
+        },
+        "same_origin_static_encoded_bytes": {
+          "base": 863990,
+          "candidate": 910224,
+          "delta": 46234
+        },
+        "same_origin_api_encoded_bytes": {
+          "base": 15947,
+          "candidate": 15947,
+          "delta": 0
+        }
+      },
+      "quick_add_increment": {
+        "total_completed_encoded_bytes": {
+          "base": 0,
+          "candidate": 0,
+          "delta": 0
+        },
+        "same_origin_static_encoded_bytes": {
+          "base": 0,
+          "candidate": 0,
+          "delta": 0
+        },
+        "same_origin_api_encoded_bytes": {
+          "base": 0,
+          "candidate": 0,
+          "delta": 0
+        }
+      }
+    },
+    "row_dom": {
+      "one_page": {
+        "rows": {
+          "base": 100,
+          "candidate": 100,
+          "delta": 0
+        },
+        "row_elements": {
+          "base": 700,
+          "candidate": 700,
+          "delta": 0
+        },
+        "main_elements": {
+          "base": 2423,
+          "candidate": 2425,
+          "delta": 2
+        },
+        "document_elements": {
+          "base": 2598,
+          "candidate": 2651,
+          "delta": 53
+        }
+      },
+      "two_pages": {
+        "rows": {
+          "base": 200,
+          "candidate": 200,
+          "delta": 0
+        },
+        "row_elements": {
+          "base": 1400,
+          "candidate": 1400,
+          "delta": 0
+        },
+        "main_elements": {
+          "base": 4823,
+          "candidate": 4825,
+          "delta": 2
+        },
+        "document_elements": {
+          "base": 4998,
+          "candidate": 5051,
+          "delta": 53
+        }
+      }
+    },
+    "mcp": {
+      "initialize": {
+        "stdout_bytes": {
+          "base": 397,
+          "candidate": 397,
+          "delta": 0
+        },
+        "pid_rss_bytes": {
+          "base": 12963840,
+          "candidate": 10579968,
+          "delta": -2383872
+        }
+      },
+      "first_list": {
+        "stdout_bytes": {
+          "base": 573795,
+          "candidate": 579314,
+          "delta": 5519
+        },
+        "pid_rss_bytes": {
+          "base": 35823616,
+          "candidate": 33480704,
+          "delta": -2342912
+        }
+      },
+      "repeated_list": {
+        "stdout_bytes": {
+          "base": 573795,
+          "candidate": 579314,
+          "delta": 5519
+        },
+        "pid_rss_bytes": {
+          "base": 36306944,
+          "candidate": 34029568,
+          "delta": -2277376
+        }
+      },
+      "tool_count": {
+        "base": 75,
+        "candidate": 75,
+        "delta": 0
+      }
+    }
+  }
+}

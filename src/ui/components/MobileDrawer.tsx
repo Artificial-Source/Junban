@@ -32,13 +32,14 @@ export function MobileDrawer({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
     };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
+    const panel = panelRef.current;
+    panel?.addEventListener("keydown", onKeyDown);
+    return () => panel?.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
   // Make sibling app chrome inert so background content is not operable.
@@ -81,7 +82,7 @@ export function MobileDrawer({
       <aside
         ref={panelRef}
         id={drawerId}
-        className={`absolute inset-y-0 left-0 flex h-dvh max-h-dvh w-[min(17.5rem,100%)] flex-col overflow-hidden bg-surface-secondary shadow-xl transition-transform duration-300 ease-out motion-reduce:transition-none ${
+        className={`absolute inset-y-0 left-0 flex h-dvh max-h-dvh w-[min(17.5rem,100%)] flex-col overflow-hidden overscroll-contain bg-surface-secondary shadow-xl transition-transform duration-300 ease-out motion-reduce:transition-none ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
         role="dialog"

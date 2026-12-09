@@ -271,16 +271,6 @@ export function DailyPlanningModal({ open, onClose }: DailyPlanningModalProps) {
                       >
                         Reschedule to today
                       </button>
-                      <button
-                        type="button"
-                        disabled={pending}
-                        onClick={() => {
-                          /* leave as-is */
-                        }}
-                        className="min-h-6 rounded px-2 py-1 text-xs text-on-surface-muted transition-colors hover:bg-surface-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                      >
-                        Skip
-                      </button>
                     </div>
                   </div>
                 ))}
@@ -415,7 +405,7 @@ export function DailyPlanningModal({ open, onClose }: DailyPlanningModalProps) {
   return createPortal(
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/40 p-2 backdrop-blur-sm sm:p-4"
+      className="fixed inset-x-0 bottom-0 top-[var(--desktop-titlebar-height,0px)] z-40 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/40 p-2 backdrop-blur-sm sm:p-4"
       onClick={(event) => {
         if (event.target === overlayRef.current) requestDismiss();
       }}
@@ -427,7 +417,7 @@ export function DailyPlanningModal({ open, onClose }: DailyPlanningModalProps) {
         aria-modal="true"
         aria-labelledby="daily-planning-title"
         aria-busy={pending || loading || undefined}
-        className="max-h-[calc(100dvh-1rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-3 shadow-2xl animate-scale-fade-in sm:p-6"
+        className="max-h-[calc(100dvh_-_1rem_-_var(--desktop-titlebar-height,0px))] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-3 shadow-2xl animate-scale-fade-in sm:p-6"
       >
         <div aria-hidden="true" className="mb-3 flex justify-center gap-2 sm:mb-6">
           {STEPS.map((_, index) => (

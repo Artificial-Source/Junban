@@ -1,0 +1,98 @@
+{
+  "scope": "Renderer voice runtime, English pronunciation dictionary and packaged detector model; separate historical TypeScript reference guest. See NOTICE.txt.",
+  "notices": [
+    "NOTICE.txt",
+    "THIRD-PARTY.txt",
+    "Apache-2.0.txt",
+    "ONNX-Runtime-MIT.txt",
+    "ONNX-Runtime-ThirdPartyNotices.txt",
+    "VAD-and-Silero.txt",
+    "StarlingMonkey.txt",
+    "MPL-2.0.txt",
+    "CMUdict.txt"
+  ],
+  "assetDigests": {
+    "assets/cmudict-en-us-*.txt": [
+      "52e3476f051fc312151c41a14f73bd0be7614f4c5cd5cce41d275169e19b096d"
+    ],
+    "assets/*.wasm": [
+      "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+      "06ba057753da3847e4c24f02d91ab133455b0817c69a44993a9a53a2146df9e3"
+    ],
+    "assets/*.data": [],
+    "assets/*.onnx": ["2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f"],
+    "assets/ort-wasm-simd-threaded-*.mjs": [
+      "30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3",
+      "c57ca56328877353a575e51bbca6f18450027d6c9bf2307a2cb2c41363b4de9f"
+    ]
+  },
+  "archives": {
+    "cmudict.dict": {
+      "url": "https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict",
+      "sha256": "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22"
+    },
+    "CMUdict-LICENSE": {
+      "url": "https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/LICENSE",
+      "sha256": "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a"
+    }
+  },
+  "components": [
+    {
+      "name": "Carnegie Mellon Pronouncing Dictionary (American English)",
+      "license": "BSD-2-Clause; copyright and funding acknowledgement in CMUdict.txt",
+      "source": "https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict",
+      "licenseSource": "https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/LICENSE",
+      "recipe": "python3 scripts/build-cmu-lexicon.py cmudict.dict; primary entries only, mapped from ARPAbet to Kokoro symbols. English normalization and unknown-word rules are Junban MIT code.",
+      "derivedLexiconSha256": "52e3476f051fc312151c41a14f73bd0be7614f4c5cd5cce41d275169e19b096d"
+    },
+    {
+      "name": "onnxruntime-web@1.31.1 (VAD) and 1.31.0-dev.20260914-8d85527a0 (Whisper/Kokoro)",
+      "license": "MIT plus upstream third-party notices",
+      "object": "Two independent ort-wasm-simd-threaded.wasm/.mjs pairs. Stable WASM SHA starts 4b884c20; dev starts 06ba0577. Their companion .mjs digests start 30ed0b5c and c57ca563 respectively. JS API code is also bundled.",
+      "sourceStable": "https://github.com/ROCm/onnxruntime/tree/41d4d61f14b9c1dd0b2ccda1e9b85dd415fd0496",
+      "sourceDev": "https://github.com/ROCm/onnxruntime/tree/8d85527a010e294a26b274749f74294b2a32cec5",
+      "recipe": "https://onnxruntime.ai/docs/build/web.html",
+      "sourceStatus": "Both upstream commits identified by ORT Build Info strings inside shipped WASM; commit trees/versions/notices verified via ROCm fork of Microsoft/onnxruntime. Release SIMD/pthreads Emscripten build and js/web bundling; independent rebuild not performed."
+    },
+    {
+      "name": "@huggingface/transformers@4.3.2",
+      "license": "Apache-2.0",
+      "object": "Whisper/Kokoro transformers.web JS chunks; separate from the two ONNX WASM objects and from optional weights.",
+      "source": "https://github.com/huggingface/transformers.js/tree/028721487d55aac3c7f6bad8d87d1b3511a1027c",
+      "recipe": "Upstream 4.3.2 package.json: node scripts/build.mjs && pnpm typegen; Junban applies patches/@huggingface__transformers@4.3.2.patch and Vite bundles the browser build.",
+      "sourceStatus": "Release tag and license identified; renderer consumes patched npm JS, not a new upstream build."
+    },
+    {
+      "name": "@ricky0123/vad-web@0.0.31 / Silero VAD v5",
+      "license": "ISC (VAD JS/worklet); MIT (Silero model)",
+      "object": "VAD worklet JS (data URL) and one emitted ONNX model: silero_vad_v5, 2327524 bytes. Identical to snakers4/silero-vad tag v5.1 model; v5.0 differs. The same model bytes occur in multiple tags.",
+      "source": "https://github.com/snakers4/silero-vad/blob/84768cefdf5a3852400e9d8237f7315d14b64a08/src/silero_vad/data/silero_vad.onnx",
+      "recipe": "https://github.com/ricky0123/vad/blob/de9b3ff83fd44cd7a2b3e07e9454e6b6f0bc249d/packages/web/scripts/build.sh",
+      "sourceStatus": "Model file matched by hash to tagged upstream weights, not a claim to have the training corpus or a retraining recipe. VAD build copies model files and compiles TS/worklet; Junban selects only v5."
+    },
+    {
+      "name": "Historical import-typescript@0.1.0 reference guest (bundled registry)",
+      "license": "StarlingMonkey Apache-2.0 WITH LLVM-exception; Mozilla JSContext.cpp MPL-2.0",
+      "object": "plugins/reference/import-typescript/artifacts/import-typescript.wasm SHA-256 9cc84add66d2f6371af013724bee0bbc93ef0c2958b37bc81471b8835ac3f132; identical bytes in plugins/registry/sha256/69daf8a5346a7d9e213f8d4e49aaa11f12014ebfa1252082750e1597d1805085.jbp. This signed archive is embedded in server, CLI, MCP and desktop executables; not a dist voice asset or part of the sibling plugin host.",
+      "componentize": "https://github.com/bytecodealliance/ComponentizeJS/tree/4b8d6eb465b5cded6b97c67aaf6fdaa8b62001e2",
+      "starling": "https://github.com/bytecodealliance/StarlingMonkey/blob/9dda8ba7fcda2e17c6795d402f0478cf4c1f7f37/cmake/spidermonkey.cmake",
+      "mozilla": "https://github.com/bytecodealliance/firefox/tree/9dab3d6f643e926a340c391ea30968e940390dec",
+      "recipe": "plugins/reference/import-typescript/build.mjs; original component-provenance.json: Node 24.13.1, npm 11.18.0, TypeScript 6.0.3, jco 1.26.1, ComponentizeJS 0.22.0, WASI disabled-all.",
+      "sourceStatus": "Engine chain and Firefox tag FIREFOX_147_0_4_RELEASE_STARLING identified. Retained provenance is structural, not byte-reproducible. Not a blanket license clearance for every linked guest file or the current starter."
+    }
+  ],
+  "optionalModelDownloads": {
+    "scope": "NOT in dist or the native packages. Terms below are those recorded in Junban's per-file verification manifest; not a general license for a voice catalog.",
+    "kokoro-82m-v1-q8-and-af_heart": {
+      "source": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+      "license": "Apache-2.0",
+      "cardSha256": "b8fd888b4782f4d4ae85e2f1587cafd727037f4f138f72429ef1bd5908c0e9d8",
+      "card": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/raw/1939ad2a8e416c0acfeecc08a694d14ef25f2231/README.md",
+      "inference": "The pinned model card documents the input_ids, style and speed inputs and 24 kHz waveform. Junban runs the model directly with its existing Transformers.js runtime. No upstream JS speech wrapper is distributed."
+    },
+    "whisper-tiny.en-q4": {
+      "source": "https://huggingface.co/onnx-community/whisper-tiny.en/tree/2575352d61be1bf7225cf8f8b268a4678025fc58",
+      "license": "OpenAI Whisper MIT"
+    }
+  }
+}

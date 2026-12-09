@@ -1,6 +1,6 @@
 //! Conflict-safe undo with post-image validation and redo receipts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use junban_app::{
@@ -8,11 +8,13 @@ use junban_app::{
     ResyncScope,
 };
 use junban_domain::{
-    CommentId, OperationId, SortOrder, TaskActivityAction, TaskId, TimeBlockId, TimeSlotId,
+    CommentId, OperationId, Project, ProjectId, SortOrder, Tag, TagId, Task, TaskActivityAction,
+    TaskId, TimeBlockId, TimeSlotId,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
+use crate::detail_ops::{blocks_relation_exists, insert_blocks_relation};
 use crate::helpers::{diff_task_fields, validate_task_refs};
 use crate::ops_types::{
     ClosureBlockLink, ClosureSlotMembership, Inverse, PostImage, TaskClosure,
@@ -20,11 +22,12 @@ use crate::ops_types::{
 };
 use crate::reminder_ops::{
     load_reminder_occurrence, load_reminder_snapshot, reminders_into_post,
-    replace_reminders_for_tasks, upsert_reminder_occurrence,
+    replace_reminders_for_tasks, restore_reminder_occurrence,
 };
 use crate::rows::{
-    activity_action_str, delete_task_row, field_activity, insert_task, load_blocks_edges,
-    load_comment, load_task, revision_to_i64, storage_error, task_exists, update_task_row,
+    activity_action_str, delete_task_row, field_activity, insert_new_task, load_comment,
+    load_project, load_tag, load_task, reserve_task_sort_order, revision_to_i64, storage_error,
+    task_exists, task_scope_changed, update_task_row,
 };
 use crate::timeblock_ops::{
     detach_planning_links_for_tasks, load_time_block, load_time_slot, restore_planning_links,
@@ -44,95 +47,181 @@ fn missing_as_conflict(error: RepositoryError) -> RepositoryError {
     }
 }
 
-fn validate_generated_task_references(
-    tx: &rusqlite::Transaction<'_>,
-    generated_ids: &[TaskId],
+fn validate_deleted_task_references(
+    tx: &Connection,
+    deleted_ids: &[TaskId],
     post: &PostImage,
 ) -> Result<(), RepositoryError> {
-    if generated_ids.is_empty() {
+    if deleted_ids.is_empty() {
         return Ok(());
     }
+    let mut expected: HashMap<_, [i64; 8]> = HashMap::with_capacity(deleted_ids.len());
+    for id in deleted_ids {
+        if !post.tasks.contains_key(&id.to_string()) {
+            return Err(RepositoryError::Conflict);
+        }
+        expected.insert(*id, [0; 8]);
+    }
+    let mut count = |id: TaskId, column: usize| {
+        if let Some(counts) = expected.get_mut(&id) {
+            counts[column] += 1;
+        }
+    };
+    for task in post.tasks.values() {
+        if let Some(parent) = task.parent_id {
+            count(parent, 0);
+        }
+        if let Some(source) = task.recurrence_source_id {
+            count(source, 1);
+        }
+    }
+    for comment in post.comments.values() {
+        count(comment.task_id, 2);
+    }
+    for relation in &post.relations_present {
+        count(relation.from_task_id, 3);
+        count(relation.to_task_id, 4);
+    }
+    for block in post.time_blocks.values() {
+        if let Some(task_id) = block.task_id {
+            count(task_id, 5);
+        }
+    }
+    for slot in post.time_slots.values() {
+        for id in &slot.task_ids {
+            count(*id, 6);
+        }
+    }
+    for reminder in post.reminders.values() {
+        count(reminder.task_id, 7);
+    }
 
-    let placeholders = vec!["?"; generated_ids.len()].join(",");
-    let sql = format!(
-        "SELECT
-            (SELECT COUNT(*) FROM tasks WHERE parent_id IN ({placeholders})),
-            (SELECT COUNT(*) FROM tasks WHERE recurrence_source_id IN ({placeholders})),
-            (SELECT COUNT(*) FROM comments WHERE task_id IN ({placeholders})),
-            (SELECT COUNT(*) FROM task_relations WHERE from_task_id IN ({placeholders})),
-            (SELECT COUNT(*) FROM task_relations WHERE to_task_id IN ({placeholders})),
-            (SELECT COUNT(*) FROM time_blocks WHERE task_id IN ({placeholders})),
-            (SELECT COUNT(*) FROM time_slot_tasks WHERE task_id IN ({placeholders})),
-            (SELECT COUNT(*) FROM reminder_occurrences WHERE task_id IN ({placeholders}))"
-    );
-    let params: Vec<String> = (0..8)
-        .flat_map(|_| generated_ids.iter().map(ToString::to_string))
-        .collect();
-    let actual: [i64; 8] = tx
-        .query_row(&sql, rusqlite::params_from_iter(&params), |row| {
-            Ok([
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-                row.get(7)?,
-            ])
-        })
+    // The post-image rows have already been checked by identity. Any extra reference
+    // would be dropped or cleared by this inverse, and is not owned by its receipt.
+    let mut statement = tx
+        .prepare_cached(
+            "SELECT
+                (SELECT COUNT(*) FROM tasks WHERE parent_id = ?1),
+                (SELECT COUNT(*) FROM tasks WHERE recurrence_source_id = ?1),
+                (SELECT COUNT(*) FROM comments WHERE task_id = ?1),
+                (SELECT COUNT(*) FROM task_relations WHERE from_task_id = ?1),
+                (SELECT COUNT(*) FROM task_relations WHERE to_task_id = ?1),
+                (SELECT COUNT(*) FROM time_blocks WHERE task_id = ?1),
+                (SELECT COUNT(*) FROM time_slot_tasks WHERE task_id = ?1),
+                (SELECT COUNT(*) FROM reminder_occurrences WHERE task_id = ?1)",
+        )
         .map_err(storage_error)?;
-
-    let generated = |id: TaskId| generated_ids.contains(&id);
-    let expected = [
-        post.tasks
-            .values()
-            .filter(|task| task.parent_id.is_some_and(generated))
-            .count(),
-        post.tasks
-            .values()
-            .filter(|task| task.recurrence_source_id.is_some_and(generated))
-            .count(),
-        post.comments
-            .values()
-            .filter(|comment| generated(comment.task_id))
-            .count(),
-        post.relations_present
-            .iter()
-            .filter(|relation| generated(relation.from_task_id))
-            .count(),
-        post.relations_present
-            .iter()
-            .filter(|relation| generated(relation.to_task_id))
-            .count(),
-        post.time_blocks
-            .values()
-            .filter(|block| block.task_id.is_some_and(generated))
-            .count(),
-        post.time_slots
-            .values()
-            .map(|slot| {
-                slot.task_ids
-                    .iter()
-                    .filter(|task_id| generated(**task_id))
-                    .count()
+    for (id, counts) in expected {
+        let actual: [i64; 8] = statement
+            .query_row([id.to_string()], |row| {
+                Ok([
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                ])
             })
-            .sum(),
-        post.reminders
-            .values()
-            .filter(|reminder| generated(reminder.task_id))
-            .count(),
-    ]
-    .map(|count| i64::try_from(count).unwrap_or(i64::MAX));
-
-    if actual != expected {
-        return Err(RepositoryError::Conflict);
+            .map_err(storage_error)?;
+        if actual != counts {
+            return Err(RepositoryError::Conflict);
+        }
     }
     Ok(())
 }
 
+type CompensationVersions = HashMap<u64, HashMap<TaskId, u64>>;
+
+fn task_version_origin(
+    tx: &Connection,
+    versions: &mut CompensationVersions,
+    task_id: TaskId,
+    mut revision: u64,
+) -> Result<u64, RepositoryError> {
+    // A compensating revision is proven by the durable undo link, and only by the
+    // full task version that its source inverse actually restored. An ordinary
+    // write of identical content is not a continuation of the earlier version.
+    while revision > 0 {
+        let restored = match versions.entry(revision) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let inverse_json: Option<String> = tx
+                    .prepare_cached(
+                        "SELECT source.inverse_json
+                         FROM operation_undo AS compensation
+                         JOIN operation_undo AS source
+                           ON source.undone_by_operation_id = compensation.source_operation_id
+                         WHERE compensation.source_revision = ?1
+                           AND source.source_revision < compensation.source_revision",
+                    )
+                    .map_err(storage_error)?
+                    .query_row([revision_to_i64(revision)?], |row| row.get(0))
+                    .optional()
+                    .map_err(storage_error)?;
+                let tasks = match inverse_json {
+                    Some(json) => match serde_json::from_str(&json).map_err(storage_error)? {
+                        Inverse::RestoreClosure { closure } => closure.tasks,
+                        Inverse::RestoreTasks { tasks, .. }
+                        | Inverse::RestoreImport { tasks, .. } => tasks,
+                        Inverse::ReverseCompletion { sources, .. } => sources,
+                        _ => Vec::new(),
+                    },
+                    None => Vec::new(),
+                };
+                entry.insert(
+                    tasks
+                        .into_iter()
+                        .map(|task| (task.id, task.revision))
+                        .collect(),
+                )
+            }
+        };
+        match restored.get(&task_id).copied() {
+            Some(previous) if previous < revision => revision = previous,
+            _ => break,
+        }
+    }
+    Ok(revision)
+}
+
+fn task_matches_post(
+    tx: &Connection,
+    versions: &mut CompensationVersions,
+    mut actual: Task,
+    expected: &Task,
+) -> Result<bool, RepositoryError> {
+    if actual.revision <= expected.revision {
+        return Ok(&actual == expected);
+    }
+    let actual_revision = actual.revision;
+    actual.revision = expected.revision;
+    actual.updated_at = expected.updated_at;
+    if &actual != expected {
+        return Ok(false);
+    }
+    Ok(
+        task_version_origin(tx, versions, actual.id, actual_revision)?
+            == task_version_origin(tx, versions, expected.id, expected.revision)?,
+    )
+}
+
+fn restore_relation(
+    tx: &Connection,
+    relation: &junban_domain::TaskRelation,
+) -> Result<(), RepositoryError> {
+    insert_blocks_relation(tx, relation.from_task_id, relation.to_task_id)
+        .map(|_| ())
+        .map_err(|error| match error {
+            RepositoryError::NotFound | RepositoryError::Validation(_) => RepositoryError::Conflict,
+            other => other,
+        })
+}
+
 pub(crate) fn validate_inverse_post_image(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     inverse: &Inverse,
     post: &PostImage,
 ) -> Result<(), RepositoryError> {
@@ -141,12 +230,47 @@ pub(crate) fn validate_inverse_post_image(
             return Err(RepositoryError::Conflict);
         }
     }
+    let mut versions = CompensationVersions::new();
     for (id, expected) in &post.tasks {
         let task_id = TaskId::parse(id).map_err(storage_error)?;
         let actual = load_task(tx, task_id).map_err(missing_as_conflict)?;
-        if &actual != expected {
+        if !task_matches_post(tx, &mut versions, actual, expected)? {
             return Err(RepositoryError::Conflict);
         }
+    }
+    for id in &post.absent_project_ids {
+        match load_project(tx, *id) {
+            Ok(_) => return Err(RepositoryError::Conflict),
+            Err(RepositoryError::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    for (id, expected) in &post.projects {
+        let project_id = ProjectId::parse(id).map_err(storage_error)?;
+        if load_project(tx, project_id).map_err(missing_as_conflict)? != *expected {
+            return Err(RepositoryError::Conflict);
+        }
+    }
+    for id in &post.absent_tag_ids {
+        match load_tag(tx, *id) {
+            Ok(_) => return Err(RepositoryError::Conflict),
+            Err(RepositoryError::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    for (id, expected) in &post.tags {
+        let tag_id = TagId::parse(id).map_err(storage_error)?;
+        if load_tag(tx, tag_id).map_err(missing_as_conflict)? != *expected {
+            return Err(RepositoryError::Conflict);
+        }
+    }
+    if let Inverse::DeleteImport {
+        task_ids,
+        projects,
+        tags,
+    } = inverse
+    {
+        validate_import_catalog_ownership(tx, task_ids, projects, tags)?;
     }
     for id in &post.absent_comment_ids {
         match load_comment(tx, *id) {
@@ -162,20 +286,13 @@ pub(crate) fn validate_inverse_post_image(
             return Err(RepositoryError::Conflict);
         }
     }
-    let edges = load_blocks_edges(tx)?;
     for relation in &post.relations_present {
-        if !edges
-            .iter()
-            .any(|(f, t)| *f == relation.from_task_id && *t == relation.to_task_id)
-        {
+        if !blocks_relation_exists(tx, relation)? {
             return Err(RepositoryError::Conflict);
         }
     }
     for relation in &post.relations_absent {
-        if edges
-            .iter()
-            .any(|(f, t)| *f == relation.from_task_id && *t == relation.to_task_id)
-        {
+        if blocks_relation_exists(tx, relation)? {
             return Err(RepositoryError::Conflict);
         }
     }
@@ -209,30 +326,29 @@ pub(crate) fn validate_inverse_post_image(
             return Err(RepositoryError::Conflict);
         }
     }
-    if let Inverse::ReverseCompletion { generated_ids, .. } = inverse {
-        validate_generated_task_references(tx, generated_ids, post)?;
-    }
-    Ok(())
+    let deleted_ids = match inverse {
+        Inverse::DeleteTasks { task_ids } | Inverse::DeleteImport { task_ids, .. } => task_ids,
+        Inverse::ReverseCompletion { generated_ids, .. } => generated_ids,
+        _ => return Ok(()),
+    };
+    validate_deleted_task_references(tx, deleted_ids, post)
 }
 
 fn restore_closure(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     closure: &TaskClosure,
     now: Timestamp,
     revision: u64,
 ) -> Result<(Vec<TimeSlotId>, Vec<TimeBlockId>), RepositoryError> {
-    let mut remaining: HashMap<_, _> = closure
-        .tasks
-        .iter()
-        .map(|task| (task.id, task.clone()))
-        .collect();
+    let mut remaining: HashMap<_, _> = closure.tasks.iter().map(|task| (task.id, task)).collect();
     while !remaining.is_empty() {
         let ready: Vec<TaskId> = remaining
             .values()
             .filter(|task| {
-                task.parent_id
-                    .map(|parent| !remaining.contains_key(&parent))
-                    .unwrap_or(true)
+                [task.parent_id, task.recurrence_source_id]
+                    .into_iter()
+                    .flatten()
+                    .all(|dependency| !remaining.contains_key(&dependency))
             })
             .map(|task| task.id)
             .collect();
@@ -240,7 +356,9 @@ fn restore_closure(
             return Err(RepositoryError::Conflict);
         }
         for id in ready {
-            let task = remaining.remove(&id).expect("ready");
+            let mut task = remaining.remove(&id).expect("ready").clone();
+            task.revision = revision;
+            task.updated_at = now;
             if let Some(parent) = task.parent_id
                 && !task_exists(tx, parent)?
             {
@@ -255,7 +373,7 @@ fn restore_closure(
             if task_exists(tx, task.id)? {
                 return Err(RepositoryError::Conflict);
             }
-            insert_task(tx, &task)?;
+            insert_new_task(tx, &mut task)?;
         }
     }
     for comment in &closure.comments {
@@ -272,17 +390,7 @@ fn restore_closure(
         .map_err(|_| RepositoryError::Conflict)?;
     }
     for relation in &closure.relations {
-        if !task_exists(tx, relation.from_task_id)? || !task_exists(tx, relation.to_task_id)? {
-            return Err(RepositoryError::Conflict);
-        }
-        tx.execute(
-            "INSERT OR IGNORE INTO task_relations(from_task_id, to_task_id, kind) VALUES (?1,?2,'blocks')",
-            params![
-                relation.from_task_id.to_string(),
-                relation.to_task_id.to_string()
-            ],
-        )
-        .map_err(storage_error)?;
+        restore_relation(tx, relation)?;
     }
     for activity in &closure.activity {
         tx.execute(
@@ -304,7 +412,7 @@ fn restore_closure(
         .map_err(storage_error)?;
     }
     for reminder in &closure.reminders {
-        upsert_reminder_occurrence(tx, reminder)?;
+        restore_reminder_occurrence(tx, reminder, None, now)?;
     }
     restore_planning_links(
         tx,
@@ -331,8 +439,115 @@ pub(crate) struct InverseApply {
     pub detached: DetachedPlanning,
 }
 
+fn validate_import_catalog_ownership(
+    tx: &rusqlite::Connection,
+    task_ids: &[TaskId],
+    projects: &[Project],
+    tags: &[Tag],
+) -> Result<(), RepositoryError> {
+    let owned_tasks = task_ids.iter().copied().collect::<HashSet<_>>();
+    for project in projects {
+        let mut statement = tx
+            .prepare("SELECT id FROM tasks WHERE project_id = ?1")
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map([project.id.to_string()], |row| row.get::<_, String>(0))
+            .map_err(storage_error)?;
+        for row in rows {
+            let id = TaskId::parse(&row.map_err(storage_error)?).map_err(storage_error)?;
+            if !owned_tasks.contains(&id) {
+                return Err(RepositoryError::Conflict);
+            }
+        }
+        let external_refs: i64 = tx
+            .query_row(
+                "SELECT
+                    (SELECT COUNT(*) FROM sections WHERE project_id = ?1) +
+                    (SELECT COUNT(*) FROM projects WHERE parent_id = ?1) +
+                    (SELECT COUNT(*) FROM templates WHERE project_id = ?1) +
+                    (SELECT COUNT(*) FROM time_slots WHERE project_id = ?1)",
+                [project.id.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(storage_error)?;
+        if external_refs != 0 {
+            return Err(RepositoryError::Conflict);
+        }
+    }
+    for tag in tags {
+        let mut statement = tx
+            .prepare("SELECT task_id FROM task_tags WHERE tag_id = ?1")
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map([tag.id.to_string()], |row| row.get::<_, String>(0))
+            .map_err(storage_error)?;
+        for row in rows {
+            let id = TaskId::parse(&row.map_err(storage_error)?).map_err(storage_error)?;
+            if !owned_tasks.contains(&id) {
+                return Err(RepositoryError::Conflict);
+            }
+        }
+        let template_refs: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM template_tags WHERE tag_id = ?1",
+                [tag.id.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(storage_error)?;
+        if template_refs != 0 {
+            return Err(RepositoryError::Conflict);
+        }
+    }
+    Ok(())
+}
+
+fn insert_import_project(
+    tx: &rusqlite::Connection,
+    project: &Project,
+) -> Result<(), RepositoryError> {
+    tx.execute(
+        "INSERT INTO projects(id,name,color,icon,parent_id,favorite,archived,view_style,sort_order,created_at,updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![
+            project.id.to_string(),
+            project.name.as_str(),
+            project.color.as_str(),
+            project.icon.as_ref().map(ToString::to_string),
+            project.parent_id.map(|id| id.to_string()),
+            i64::from(project.favorite),
+            i64::from(project.archived),
+            match project.view {
+                junban_domain::ProjectView::List => "list",
+                junban_domain::ProjectView::Board => "board",
+                junban_domain::ProjectView::Calendar => "calendar",
+            },
+            project.sort_order.get(),
+            project.created_at.to_string(),
+            project.updated_at.to_string(),
+        ],
+    )
+    .map_err(|_| RepositoryError::Conflict)?;
+    Ok(())
+}
+
+fn insert_import_tag(tx: &rusqlite::Connection, tag: &Tag) -> Result<(), RepositoryError> {
+    tx.execute(
+        "INSERT INTO tags(id,name,name_normalized,color,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![
+            tag.id.to_string(),
+            tag.name.as_str(),
+            crate::rows::normalize_tag_name(tag.name.as_str()),
+            tag.color.as_str(),
+            tag.created_at.to_string(),
+            tag.updated_at.to_string(),
+        ],
+    )
+    .map_err(|_| RepositoryError::Conflict)?;
+    Ok(())
+}
+
 pub(crate) fn apply_inverse(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     inverse: &Inverse,
     now: Timestamp,
     revision: u64,
@@ -380,6 +595,106 @@ pub(crate) fn apply_inverse(
                 snapshot: None,
                 resync: ResyncScope::TASKS,
                 detached,
+            })
+        }
+        Inverse::DeleteImport {
+            task_ids,
+            projects,
+            tags,
+        } => {
+            let mut affected = Vec::with_capacity(task_ids.len());
+            for id in task_ids {
+                if task_exists(tx, *id)? {
+                    affected.push(*id);
+                }
+            }
+            let planning = detach_planning_links_for_tasks(tx, &affected, now, revision)?;
+            let detached = DetachedPlanning {
+                slot_memberships: planning.slot_memberships,
+                block_links: planning.block_links,
+            };
+            let mut activity = Vec::with_capacity(affected.len());
+            for (index, id) in affected.iter().enumerate() {
+                delete_task_row(tx, *id)?;
+                activity.push(field_activity(
+                    revision,
+                    u32::try_from(index).unwrap_or(u32::MAX),
+                    operation_id,
+                    *id,
+                    TaskActivityAction::Deleted,
+                    None,
+                    None,
+                    None,
+                    now,
+                ));
+            }
+            for tag in tags {
+                tx.execute("DELETE FROM tags WHERE id = ?1", [tag.id.to_string()])
+                    .map_err(storage_error)?;
+            }
+            for project in projects {
+                tx.execute(
+                    "DELETE FROM projects WHERE id = ?1",
+                    [project.id.to_string()],
+                )
+                .map_err(storage_error)?;
+            }
+            Ok(InverseApply {
+                affected: AffectedIds {
+                    task_ids: affected,
+                    project_ids: projects.iter().map(|item| item.id).collect(),
+                    tag_ids: tags.iter().map(|item| item.id).collect(),
+                    time_slot_ids: planning.time_slot_ids,
+                    time_block_ids: planning.time_block_ids,
+                    ..AffectedIds::default()
+                },
+                activity,
+                snapshot: None,
+                resync: ResyncScope::BOTH,
+                detached,
+            })
+        }
+        Inverse::RestoreImport {
+            tasks,
+            projects,
+            tags,
+        } => {
+            for project in projects {
+                insert_import_project(tx, project)?;
+            }
+            for tag in tags {
+                insert_import_tag(tx, tag)?;
+            }
+            let mut activity = Vec::with_capacity(tasks.len());
+            for (index, task) in tasks.iter().enumerate() {
+                let mut restored = task.clone();
+                restored.revision = revision;
+                restored.updated_at = now;
+                validate_task_refs(tx, &restored).map_err(missing_as_conflict)?;
+                insert_new_task(tx, &mut restored)?;
+                activity.push(field_activity(
+                    revision,
+                    u32::try_from(index).unwrap_or(u32::MAX),
+                    operation_id,
+                    restored.id,
+                    TaskActivityAction::Restored,
+                    None,
+                    None,
+                    None,
+                    now,
+                ));
+            }
+            Ok(InverseApply {
+                affected: AffectedIds {
+                    task_ids: tasks.iter().map(|item| item.id).collect(),
+                    project_ids: projects.iter().map(|item| item.id).collect(),
+                    tag_ids: tags.iter().map(|item| item.id).collect(),
+                    ..AffectedIds::default()
+                },
+                activity,
+                snapshot: None,
+                resync: ResyncScope::BOTH,
+                detached: DetachedPlanning::default(),
             })
         }
         Inverse::RestoreClosure { closure } => {
@@ -458,7 +773,7 @@ pub(crate) fn apply_inverse(
                 affected.push(restored.id);
                 source_ids.push(restored.id);
             }
-            replace_reminders_for_tasks(tx, &source_ids, source_reminders)?;
+            replace_reminders_for_tasks(tx, &source_ids, source_reminders, now)?;
             Ok(InverseApply {
                 affected: AffectedIds {
                     task_ids: affected,
@@ -493,10 +808,13 @@ pub(crate) fn apply_inverse(
                 }
                 restored.revision = revision;
                 restored.updated_at = now;
-                if before.is_some() {
+                if let Some(before) = &before {
+                    if task_scope_changed(before, &restored) {
+                        reserve_task_sort_order(tx, &mut restored)?;
+                    }
                     update_task_row(tx, &restored)?;
                 } else {
-                    insert_task(tx, &restored)?;
+                    insert_new_task(tx, &mut restored)?;
                 }
                 if let Some(before) = before {
                     let diffs =
@@ -523,7 +841,7 @@ pub(crate) fn apply_inverse(
                 }
             }
             let task_ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
-            replace_reminders_for_tasks(tx, &task_ids, reminders)?;
+            replace_reminders_for_tasks(tx, &task_ids, reminders, now)?;
             // Reattach receipt-owned planning links after task rows exist again.
             let (time_slot_ids, time_block_ids) =
                 restore_planning_links(tx, slot_memberships, block_links, now, revision)?;
@@ -659,19 +977,7 @@ pub(crate) fn apply_inverse(
         },
         Inverse::RestoreRelation { relation, present } => {
             if *present {
-                if !task_exists(tx, relation.from_task_id)?
-                    || !task_exists(tx, relation.to_task_id)?
-                {
-                    return Err(RepositoryError::Conflict);
-                }
-                tx.execute(
-                    "INSERT OR IGNORE INTO task_relations(from_task_id, to_task_id, kind) VALUES (?1,?2,'blocks')",
-                    params![
-                        relation.from_task_id.to_string(),
-                        relation.to_task_id.to_string()
-                    ],
-                )
-                .map_err(storage_error)?;
+                restore_relation(tx, relation)?;
             } else {
                 tx.execute(
                     "DELETE FROM task_relations WHERE from_task_id=?1 AND to_task_id=?2 AND kind='blocks'",
@@ -707,8 +1013,9 @@ pub(crate) fn apply_inverse(
 }
 
 fn capture_redo_post(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     affected: &AffectedIds,
+    inverse: &Inverse,
     now: Timestamp,
 ) -> Result<PostImage, RepositoryError> {
     let mut redo_post = PostImage::default();
@@ -720,6 +1027,20 @@ fn capture_redo_post(
             redo_post.tasks.insert(task.id.to_string(), task);
         } else {
             redo_post.absent_task_ids.push(*id);
+        }
+    }
+    for id in &affected.project_ids {
+        if let Ok(project) = load_project(tx, *id) {
+            redo_post.projects.insert(project.id.to_string(), project);
+        } else {
+            redo_post.absent_project_ids.push(*id);
+        }
+    }
+    for id in &affected.tag_ids {
+        if let Ok(tag) = load_tag(tx, *id) {
+            redo_post.tags.insert(tag.id.to_string(), tag);
+        } else {
+            redo_post.absent_tag_ids.push(*id);
         }
     }
     for id in &affected.comment_ids {
@@ -753,6 +1074,26 @@ fn capture_redo_post(
             );
         }
     }
+    match inverse {
+        Inverse::RestoreClosure { closure } => {
+            // These are the exact rows just inserted, not arbitrary dependents found later.
+            redo_post.comments.extend(
+                closure
+                    .comments
+                    .iter()
+                    .map(|comment| (comment.id.to_string(), comment.clone())),
+            );
+            redo_post.relations_present.clone_from(&closure.relations);
+        }
+        Inverse::RestoreRelation { relation, present } => {
+            if *present {
+                redo_post.relations_present.push(relation.clone());
+            } else {
+                redo_post.relations_absent.push(relation.clone());
+            }
+        }
+        _ => {}
+    }
     Ok(redo_post)
 }
 
@@ -763,12 +1104,44 @@ fn redo_inverse_for(
     detached: DetachedPlanning,
 ) -> Inverse {
     match inverse {
+        Inverse::DeleteTasks { .. }
+            if post.tasks.len() > 1
+                || !post.comments.is_empty()
+                || !post.relations_present.is_empty() =>
+        {
+            Inverse::RestoreClosure {
+                closure: TaskClosure {
+                    tasks: post.tasks.values().cloned().collect(),
+                    comments: post.comments.values().cloned().collect(),
+                    relations: post.relations_present.clone(),
+                    // Activity survives a task deletion; it has no cascading FK.
+                    activity: Vec::new(),
+                    reminders: post.reminders.values().cloned().collect(),
+                    slot_memberships: detached.slot_memberships,
+                    block_links: detached.block_links,
+                },
+            }
+        }
         Inverse::DeleteTasks { .. } => restore_tasks_with_planning(
             post.tasks.values().cloned().collect(),
             post.reminders.values().cloned().collect(),
             detached.slot_memberships,
             detached.block_links,
         ),
+        Inverse::DeleteImport { projects, tags, .. } => Inverse::RestoreImport {
+            tasks: post.tasks.values().cloned().collect(),
+            projects: projects.clone(),
+            tags: tags.clone(),
+        },
+        Inverse::RestoreImport {
+            tasks,
+            projects,
+            tags,
+        } => Inverse::DeleteImport {
+            task_ids: tasks.iter().map(|item| item.id).collect(),
+            projects: projects.clone(),
+            tags: tags.clone(),
+        },
         Inverse::RestoreClosure { .. } => Inverse::DeleteTasks {
             task_ids: affected.task_ids.clone(),
         },
@@ -860,33 +1233,26 @@ pub(crate) fn undo(
             let post: PostImage = serde_json::from_str(&post_image_json).map_err(storage_error)?;
             validate_inverse_post_image(tx, &inverse, &post)?;
             let applied = apply_inverse(tx, &inverse, now, revision, new_operation_id)?;
-            let redo_post = capture_redo_post(tx, &applied.affected, now)?;
-            // For undo of create/delete, use original post image as redo target when tasks vanished.
-            let redo_source_post = if redo_post.tasks.is_empty() && !post.tasks.is_empty() {
-                // We deleted tasks; redo should restore post.
-                post.clone()
-            } else {
-                redo_post
-            };
+            let redo_post = capture_redo_post(tx, &applied.affected, &inverse, now)?;
             let redo_inverse =
                 redo_inverse_for(&inverse, &post, &applied.affected, applied.detached);
-            // Prefer using original post as the expected state after redo of this undo when
-            // inverse restored prior state from post.
-            let undo = undo_pair(&redo_inverse, &{
-                // After applying inverse, current state is redo_source_post for conflict checks
-                // on a subsequent undo (redo).
-                let mut current = capture_redo_post(tx, &applied.affected, now)?;
-                if current.tasks.is_empty() && current.absent_task_ids.is_empty() {
-                    current = redo_source_post;
-                }
-                current
-            })?;
+            let undo = undo_pair(&redo_inverse, &redo_post)?;
+
+            let mut affected = applied.affected;
+            if matches!(
+                inverse,
+                Inverse::DeleteImport { .. } | Inverse::RestoreImport { .. }
+            ) {
+                // Redo retains every owned catalog ID; only the bounded event can omit tags.
+                affected.tag_ids =
+                    crate::transfer_ops::import_event_tag_ids(affected.tag_ids.into_iter());
+            }
 
             Ok(MutationEffect {
                 event_type: EventType::new(EventType::OPERATION_UNDONE),
                 primary: Some(ResourceRef::operation(source_operation_id)),
                 snapshot: applied.snapshot,
-                affected: applied.affected,
+                affected,
                 resync: applied.resync,
                 task_activity: applied.activity,
                 summary_subject: Some(("operation".into(), source_operation_id.to_string())),
@@ -896,4 +1262,262 @@ pub(crate) fn undo(
             })
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detail_ops::tests::{TestProfile, create, operation};
+    use crate::{ProfileOwner, SqliteRepository};
+    use junban_app::{Repository, TaskPatch};
+    use junban_domain::{CommentBody, RelationKind, TaskRelation, TaskTitle};
+
+    async fn rename(
+        repo: &SqliteRepository,
+        id: TaskId,
+        title: &str,
+        now: Timestamp,
+    ) -> OperationId {
+        let op = operation();
+        repo.patch_task(
+            op,
+            id,
+            TaskPatch {
+                title: Some(TaskTitle::new(title).unwrap()),
+                ..TaskPatch::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        op
+    }
+
+    #[tokio::test]
+    async fn undo_and_redo_two_task_edits_follow_compensating_versions() {
+        let profile = TestProfile::new();
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        let now = Timestamp::now();
+        let task = create(&repo, operation(), "Original", None, now).await;
+        let first = rename(&repo, task, "First", now).await;
+        let second = rename(&repo, task, "Second", now).await;
+        let undo_second = operation();
+        let undo_first = operation();
+        for (source, compensating, title) in [
+            (second, undo_second, "First"),
+            (first, undo_first, "Original"),
+            (undo_first, operation(), "First"),
+            (undo_second, operation(), "Second"),
+        ] {
+            let committed = repo.undo(source, compensating, now).await.unwrap();
+            let actual = repo.get_task(task).await.unwrap();
+            assert_eq!(actual.title.as_str(), title);
+            assert_eq!(actual.revision, committed.event.revision);
+        }
+    }
+
+    #[tokio::test]
+    async fn undo_conflicts_with_independent_task_versions_even_if_title_returns() {
+        let profile = TestProfile::new();
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        let now = Timestamp::now();
+        let task = create(&repo, operation(), "Original", None, now).await;
+        let edit = rename(&repo, task, "First edit", now).await;
+        rename(&repo, task, "Other writer", now).await;
+        let newer = repo.get_task(task).await.unwrap();
+        assert_eq!(
+            repo.undo(edit, operation(), now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(repo.get_task(task).await.unwrap(), newer);
+
+        rename(&repo, task, "First edit", now).await;
+        let independently_restored = repo.get_task(task).await.unwrap();
+        // Even an undo of a later edit cannot confer authority over that independent write.
+        let later = rename(&repo, task, "Later edit", now).await;
+        repo.undo(later, operation(), now).await.unwrap();
+        let newer = repo.get_task(task).await.unwrap();
+        assert_eq!(newer.title, independently_restored.title);
+        assert_eq!(
+            repo.undo(edit, operation(), now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(repo.get_task(task).await.unwrap(), newer);
+        assert_eq!(
+            repo.diagnostics().await.unwrap().revision,
+            i64::try_from(newer.revision).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn undo_create_preserves_each_uncaptured_comment_child_and_relation() {
+        let profile = TestProfile::new();
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        let writer = owner.repository();
+        let now = Timestamp::now();
+        let comment_create = operation();
+        let child_create = operation();
+        let relation_create = operation();
+        let commented = create(&repo, comment_create, "Commented", None, now).await;
+        let parent = create(&repo, child_create, "Parent", None, now).await;
+        let related = create(&repo, relation_create, "Related", None, now).await;
+        let other = create(&writer, operation(), "Other", None, now).await;
+        let comment = CommentId::new();
+        writer
+            .create_comment(
+                operation(),
+                comment,
+                commented,
+                CommentBody::new("Keep my comment").unwrap(),
+                now,
+            )
+            .await
+            .unwrap();
+        let child = create(&writer, operation(), "Keep my child", Some(parent), now).await;
+        writer
+            .add_relation(operation(), other, related, RelationKind::Blocks, now)
+            .await
+            .unwrap();
+        let revision = repo.diagnostics().await.unwrap().revision;
+
+        for source in [comment_create, child_create, relation_create] {
+            assert_eq!(
+                repo.undo(source, operation(), now).await.unwrap_err(),
+                RepositoryError::Conflict
+            );
+        }
+        assert_eq!(repo.diagnostics().await.unwrap().revision, revision);
+        assert_eq!(repo.list_comments(commented).await.unwrap()[0].id, comment);
+        assert_eq!(repo.get_task(child).await.unwrap().parent_id, Some(parent));
+        assert_eq!(
+            repo.list_relations(related).await.unwrap(),
+            [TaskRelation::blocks(other, related).unwrap()]
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_undo_redo_preserves_captured_closure_without_owning_later_edits() {
+        let profile = TestProfile::new();
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        let now = Timestamp::now();
+        let parent = create(&repo, operation(), "Parent", None, now).await;
+        let child = create(&repo, operation(), "Child", Some(parent), now).await;
+        let other = create(&repo, operation(), "Other", None, now).await;
+        let comment = CommentId::new();
+        repo.create_comment(
+            operation(),
+            comment,
+            child,
+            CommentBody::new("Captured").unwrap(),
+            now,
+        )
+        .await
+        .unwrap();
+        repo.add_relation(operation(), other, child, RelationKind::Blocks, now)
+            .await
+            .unwrap();
+
+        let delete = operation();
+        let undo = operation();
+        let redo = operation();
+        let restored = operation();
+        repo.delete_task(delete, parent, now).await.unwrap();
+        repo.undo(delete, undo, now).await.unwrap();
+        repo.undo(undo, redo, now).await.unwrap();
+        assert_eq!(
+            repo.get_task(child).await.unwrap_err(),
+            RepositoryError::NotFound
+        );
+        repo.undo(redo, restored, now).await.unwrap();
+        assert_eq!(repo.get_task(child).await.unwrap().parent_id, Some(parent));
+        assert_eq!(repo.list_comments(child).await.unwrap()[0].id, comment);
+        assert_eq!(
+            repo.list_relations(child).await.unwrap(),
+            [TaskRelation::blocks(other, child).unwrap()]
+        );
+
+        let new_comment = CommentId::new();
+        let independent = repo
+            .create_comment(
+                operation(),
+                new_comment,
+                child,
+                CommentBody::new("Keep this too").unwrap(),
+                now,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            repo.undo(restored, operation(), now).await.unwrap_err(),
+            RepositoryError::Conflict
+        );
+        assert_eq!(
+            repo.diagnostics().await.unwrap().revision,
+            i64::try_from(independent.event.revision).unwrap()
+        );
+        assert_eq!(repo.get_task(child).await.unwrap().parent_id, Some(parent));
+        assert!(
+            repo.list_comments(child)
+                .await
+                .unwrap()
+                .iter()
+                .any(|item| item.id == new_comment)
+        );
+    }
+
+    #[tokio::test]
+    async fn comment_edit_and_delete_undo_restore_the_exact_comment() {
+        let profile = TestProfile::new();
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        let created_at = Timestamp::now();
+        let later = created_at
+            .checked_add(jiff::SignedDuration::from_mins(5))
+            .unwrap();
+        let task = create(&repo, operation(), "Commented", None, created_at).await;
+        let comment = CommentId::new();
+        repo.create_comment(
+            operation(),
+            comment,
+            task,
+            CommentBody::new("Original").unwrap(),
+            created_at,
+        )
+        .await
+        .unwrap();
+        let assert_only_comment = |comments: Vec<junban_domain::Comment>, content: &str| {
+            assert_eq!(comments.len(), 1);
+            assert_eq!(comments[0].id, comment);
+            assert_eq!(comments[0].task_id, task);
+            assert_eq!(comments[0].content.as_str(), content);
+            assert_eq!(comments[0].created_at, created_at);
+        };
+
+        let edit = operation();
+        repo.patch_comment(
+            edit,
+            comment,
+            junban_app::CommentPatch {
+                content: Some(CommentBody::new("Edited").unwrap()),
+            },
+            later,
+        )
+        .await
+        .unwrap();
+        let undo_edit = operation();
+        repo.undo(edit, undo_edit, later).await.unwrap();
+        assert_only_comment(repo.list_comments(task).await.unwrap(), "Original");
+        repo.undo(undo_edit, operation(), later).await.unwrap();
+        assert_only_comment(repo.list_comments(task).await.unwrap(), "Edited");
+
+        let delete = operation();
+        repo.delete_comment(delete, comment, later).await.unwrap();
+        assert!(repo.list_comments(task).await.unwrap().is_empty());
+        repo.undo(delete, operation(), later).await.unwrap();
+        assert_only_comment(repo.list_comments(task).await.unwrap(), "Edited");
+    }
 }

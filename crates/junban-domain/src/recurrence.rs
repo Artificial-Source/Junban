@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{LocalDueTime, RecurrenceRule, ValidationError};
 
 /// Intended day-of-month for monthly (and leap-day yearly) lineage, range 1..=31.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct MonthlyAnchorDay(u8);
 
@@ -41,6 +41,15 @@ impl MonthlyAnchorDay {
     #[must_use]
     pub const fn get(self) -> u8 {
         self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for MonthlyAnchorDay {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Self::new(u8::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 
@@ -114,8 +123,8 @@ pub fn shift_occurrence_absolutes(
     };
     let next_basis = next_due_basis(next, server_zone)?;
     Ok(OccurrenceAbsoluteOffsets {
-        remind_at: shift_absolute(source_basis, next_basis, source_remind_at)?,
-        deadline: shift_absolute(source_basis, next_basis, source_deadline)?,
+        remind_at: shift_absolute(source_basis, next_basis, source_remind_at, "remind_at")?,
+        deadline: shift_absolute(source_basis, next_basis, source_deadline, "deadline")?,
     })
 }
 
@@ -143,7 +152,7 @@ fn next_due_basis(
 }
 
 fn civil_start_of_day(date: Date, server_zone: &TimeZone) -> Result<Timestamp, ValidationError> {
-    date.to_zoned(server_zone.clone())
+    date.to_zoned_datetime(server_zone.clone())
         .map(|zoned| zoned.timestamp())
         .map_err(|_| ValidationError::Invalid {
             field: "due_date",
@@ -155,6 +164,7 @@ fn shift_absolute(
     source_basis: Timestamp,
     next_basis: Timestamp,
     absolute: Option<Timestamp>,
+    field: &'static str,
 ) -> Result<Option<Timestamp>, ValidationError> {
     let Some(absolute) = absolute else {
         return Ok(None);
@@ -164,7 +174,7 @@ fn shift_absolute(
         .checked_add(offset)
         .map(Some)
         .map_err(|_| ValidationError::Invalid {
-            field: "remind_at",
+            field,
             reason: "shifted absolute timestamp is out of range",
         })
 }
@@ -255,16 +265,14 @@ pub fn resolve_due_instant(
     due_date: Date,
     due_time: &LocalDueTime,
 ) -> Result<Timestamp, ValidationError> {
-    let zone =
-        TimeZone::get(due_time.time_zone.as_str()).map_err(|_| ValidationError::Invalid {
-            field: "time_zone",
-            reason: "unknown IANA timezone",
-        })?;
+    let zone = due_time.time_zone.resolve()?;
     let civil = due_date.to_datetime(due_time.time);
-    let zoned = zone.to_zoned(civil).map_err(|_| ValidationError::Invalid {
-        field: "due_time",
-        reason: "civil datetime cannot be resolved in timezone",
-    })?;
+    let zoned = zone
+        .to_zoned_datetime(civil)
+        .map_err(|_| ValidationError::Invalid {
+            field: "due_time",
+            reason: "civil datetime cannot be resolved in timezone",
+        })?;
     Ok(zoned.timestamp())
 }
 
@@ -544,7 +552,9 @@ fn advance_date(
 }
 
 fn add_days(base: Date, days: i64) -> Result<Date, ValidationError> {
-    base.checked_add(days.days())
+    jiff::Span::new()
+        .try_days(days)
+        .and_then(|span| base.checked_add(span))
         .map_err(|_| ValidationError::Invalid {
             field: "due_date",
             reason: "recurrence advances outside the supported civil date range",
@@ -552,11 +562,7 @@ fn add_days(base: Date, days: i64) -> Result<Date, ValidationError> {
 }
 
 fn add_weeks(base: Date, weeks: i64) -> Result<Date, ValidationError> {
-    base.checked_add(weeks.weeks())
-        .map_err(|_| ValidationError::Invalid {
-            field: "due_date",
-            reason: "recurrence advances outside the supported civil date range",
-        })
+    add_days(base, weeks * 7)
 }
 
 fn next_weekday(base: Date) -> Result<Date, ValidationError> {

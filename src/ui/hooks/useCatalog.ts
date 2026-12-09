@@ -118,18 +118,21 @@ export function applyCatalogEvent(
 }
 
 export function useCatalog(): CatalogState & {
-  refresh: () => void;
-  applyEvent: (event: CommittedEventDto) => void;
-  requestResync: () => void;
+  initialRevision: number | null;
+  refresh: () => Promise<void>;
+  applyEvent: (event: CommittedEventDto) => void | Promise<void>;
+  requestResync: (resetEpoch?: boolean) => Promise<void>;
 } {
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [revision, setRevision] = useState(0);
+  const [initialRevision, setInitialRevision] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const appliedRevisionRef = useRef(0);
   const coalescerRef = useRef(new RefreshCoalescer());
   const catalogRef = useRef<CatalogResponse | null>(null);
+  const epochRef = useRef(0);
 
   const applySnapshot = useCallback((snapshot: CatalogResponse) => {
     const next = nextCatalogFromSnapshot(appliedRevisionRef.current, snapshot);
@@ -138,26 +141,51 @@ export function useCatalog(): CatalogState & {
     catalogRef.current = next;
     setCatalog(next);
     setRevision(next.revision);
+    setInitialRevision((initial) => initial ?? next.revision);
     return true;
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (!hasStoredToken()) {
-      setLoading(false);
-      return;
-    }
-    await coalescerRef.current.run(async () => {
-      try {
-        const snapshot = await getCatalog();
-        applySnapshot(snapshot);
-        setError(null);
-      } catch (err) {
-        setError(formatCatalogError(err));
-      } finally {
-        setLoading(false);
+  const refreshStrict = useCallback(
+    async (resetEpoch = false) => {
+      if (resetEpoch) {
+        epochRef.current += 1;
+        appliedRevisionRef.current = 0;
+        catalogRef.current = null;
+        coalescerRef.current = new RefreshCoalescer();
+        setCatalog(null);
+        setRevision(0);
+        setLoading(true);
       }
-    });
-  }, [applySnapshot]);
+      if (!hasStoredToken()) {
+        setLoading(false);
+        return;
+      }
+      const epoch = epochRef.current;
+      await coalescerRef.current.run(async () => {
+        try {
+          const snapshot = await getCatalog();
+          if (epoch !== epochRef.current) return;
+          applySnapshot(snapshot);
+          setError(null);
+        } catch (err) {
+          if (epoch !== epochRef.current) return;
+          setError(formatCatalogError(err));
+          throw err;
+        } finally {
+          if (epoch === epochRef.current) setLoading(false);
+        }
+      });
+    },
+    [applySnapshot],
+  );
+
+  const refresh = useCallback(async () => {
+    try {
+      await refreshStrict();
+    } catch {
+      // Ordinary refreshes expose errors in state; event-reset handling uses strict refresh.
+    }
+  }, [refreshStrict]);
 
   useEffect(() => {
     void refresh();
@@ -166,15 +194,9 @@ export function useCatalog(): CatalogState & {
   const applyEvent = useCallback(
     (event: CommittedEventDto) => {
       const current = catalogRef.current;
-      if (!current) {
-        void refresh();
-        return;
-      }
+      if (!current) return refreshStrict();
       const result = applyCatalogEvent(current, event);
-      if (result.needsRefresh) {
-        void refresh();
-        return;
-      }
+      if (result.needsRefresh) return refreshStrict();
       if (result.catalog !== current) {
         appliedRevisionRef.current = result.catalog.revision;
         catalogRef.current = result.catalog;
@@ -185,22 +207,21 @@ export function useCatalog(): CatalogState & {
         setRevision(event.revision);
       }
     },
-    [refresh],
+    [refreshStrict],
   );
 
   return {
     catalog,
     revision,
+    initialRevision,
     loading,
     error,
     refresh: () => {
       setError(null);
       setLoading(true);
-      void refresh();
+      return refresh();
     },
     applyEvent,
-    requestResync: () => {
-      void refresh();
-    },
+    requestResync: refreshStrict,
   };
 }

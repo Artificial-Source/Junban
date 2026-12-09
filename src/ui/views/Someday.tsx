@@ -4,16 +4,21 @@
  */
 import { useMemo } from "react";
 import { Lightbulb } from "lucide-react";
-import { EmptyState } from "../components/Skeleton";
+import { EmptyState } from "../components/EmptyState";
+import { TaskPagination } from "../components/TaskList";
+import { useTaskMenu } from "../hooks/useTaskMenu";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface SomedayProps {
   onSelectTask: (id: string) => void;
 }
 
 export function Someday({ onSelectTask }: SomedayProps) {
-  const { tasks, loading, error, reload } = useViewTasks({ view: "someday", limit: 100 });
+  const menuProps = useTaskMenu();
+  const query = useViewTasks({ view: "someday", status: "pending", limit: 100 });
+  const { tasks, loading, error, reload, nextCursor } = query;
   const { patchTask } = useTaskMutations();
 
   const somedayTasks = useMemo(
@@ -29,7 +34,9 @@ export function Someday({ onSelectTask }: SomedayProps) {
       <div>
         <div className="flex items-center gap-3 mb-4 md:mb-6">
           <Lightbulb size={24} className="text-warning" />
-          <h1 className="text-xl md:text-2xl font-bold text-on-surface">Someday / Maybe</h1>
+          <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+            Someday / Maybe
+          </h1>
         </div>
         <p className="text-sm text-on-surface-muted" role="status">
           Loading…
@@ -38,7 +45,7 @@ export function Someday({ onSelectTask }: SomedayProps) {
     );
   }
 
-  if (error) {
+  if (error && !nextCursor) {
     return (
       <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
         <p className="text-sm font-medium text-error">Could not load someday tasks: {error}</p>
@@ -56,7 +63,9 @@ export function Someday({ onSelectTask }: SomedayProps) {
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <Lightbulb size={24} className="text-warning" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Someday / Maybe</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Someday / Maybe
+        </h1>
       </div>
 
       {somedayTasks.length === 0 ? (
@@ -70,11 +79,18 @@ export function Someday({ onSelectTask }: SomedayProps) {
           {somedayTasks.map((task) => (
             <div
               key={task.id}
+              data-task-focus-control
+              data-task-id={task.id}
+              aria-keyshortcuts="Shift+F10"
+              {...menuProps(task)}
               role="button"
               tabIndex={0}
-              onClick={() => onSelectTask(task.id)}
+              onClick={(e) => {
+                e.currentTarget.focus();
+                onSelectTask(task.id);
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                   e.preventDefault();
                   onSelectTask(task.id);
                 }
@@ -96,6 +112,7 @@ export function Someday({ onSelectTask }: SomedayProps) {
           ))}
         </div>
       )}
+      <TaskPagination query={query} />
     </div>
   );
 }

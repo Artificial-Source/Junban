@@ -15,7 +15,7 @@ jobs:
   rust:
     name: Rust
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -23,22 +23,221 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          toolchain: "1.93.0"
+          toolchain: "1.100.0"
           components: rustfmt, clippy
+
+      - name: Install ACL fixture prerequisite
+        run: sudo apt-get update && sudo apt-get install -y acl
 
       - name: Format
         run: cargo fmt --all -- --check
 
+      - name: Check generated plugin private bodies
+        run: cargo run --locked -p junban-plugin-sdk --features codegen --bin junban-plugin-body-codegen -- --check
+
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --exclude junban-desktop --all-targets --all-features -- -D warnings
 
       - name: Test
-        run: cargo test --locked --workspace --all-features
+        shell: bash
+        run: |
+          # The retry deadline includes cold-starting a real plugin host. Keep
+          # its five-second bound, but don't time it against parallel recovery IO.
+          retry_test=tests::plugin_worker_retries_a_due_plugin_without_an_unrelated_event
+          cargo test --locked --workspace --exclude junban-desktop --all-features -- --skip "$retry_test"
+          cargo test --locked -p junban-server --all-features --lib "$retry_test" -- --exact --color never \
+            | tee "$RUNNER_TEMP/plugin-retry-test.log"
+          grep -Fx "test $retry_test ... ok" "$RUNNER_TEMP/plugin-retry-test.log"
 
       - name: Release build
         run: cargo build --locked --release -p junban-server
+
+  storage:
+    name: Storage (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.0"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: storage-lib
+          cache-bin: "false"
+
+      - run: cargo test --locked -p junban-storage --lib
+
+  plugin-host-containment:
+    name: Plugin host containment (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.0"
+
+      - name: Run launched-child containment matrix
+        shell: bash
+        run: |
+          cargo test --locked -p junban-plugin-host --test containment -- --test-threads=1
+          cargo test --locked -p junban-plugin-host --test process_host retained_typescript_invokes_all_exports_and_contains_oversized_import -- --exact --test-threads=1
+
+  plugin-real-composition:
+    name: Plugin real composition (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.0"
+
+      - name: Build and test plugin artifact CLI
+        run: |
+          cargo test --locked -p junban-plugin-sdk --features artifact-cli --lib artifact::
+          cargo test --locked -p junban-plugin-sdk --features artifact-cli --bin junban-plugin-artifact
+          cargo build --locked -p junban-plugin-sdk --features artifact-cli --bin junban-plugin-artifact
+
+      - name: Verify signed plugin registry and references
+        run: python3 scripts/check-phase7-plugin-artifacts.py
+
+      - name: Run real production-composition harness
+        run: python3 scripts/run-phase7-slice2e.py
+
+      - name: Upload conformance evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phase7-slice2e-${{ matrix.os }}-${{ github.run_attempt }}
+          path: target/phase7-slice2e/result.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  plugin-reference-matrix:
+    name: Exact plugin references (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.0"
+
+      - name: Verify Windows owner lifecycle, attachment, and private files
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo test --locked -p junban-server --test windows_process_lifecycle -- --test-threads=1
+          cargo test --locked -p junban-server --lib http_bounds_static_links_are_not_served_by_normal_or_recovery_router
+          cargo test --locked -p junban-cli --test discovery_session -- --test-threads=1
+          cargo test --locked -p junban-cli --test cli_auth -- --test-threads=1
+          cargo test --locked -p junban-storage --lib private_artifact_privacy_failure_happens_before_write
+          cargo test --locked -p junban-storage --lib custom_profile_protects_existing_directory_and_child_files
+          cargo test --locked -p junban-storage --lib anonymous_principal_can_read_control_but_not_private_artifact_or_profile_child
+
+      - name: Verify normal and recovery-only backup restore on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for restore_test in \
+            backup_ops::tests::backup_restore_round_trip_rotates_epoch_before_cutover \
+            backup_ops::tests::recovery_cutover_reconciles_every_rename_boundary_without_empty_profile; do
+            cargo test --locked -p junban-storage --lib "$restore_test" -- --exact --color never \
+              | tee "$RUNNER_TEMP/restore-test.log"
+            grep -Fx "test $restore_test ... ok" "$RUNNER_TEMP/restore-test.log"
+          done
+
+      # The retained TypeScript guest has a separate, exact toolchain.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.13.1
+          package-manager-cache: false
+
+      - name: Record exact guest build tools
+        shell: bash
+        run: |
+          npm install --global npm@11.18.0
+          test "$(npm --version)" = "11.18.0"
+          python -c "import os; print('JUNBAN_REFERENCE_JS_PATH=' + os.environ['PATH'])" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The committed SDK consumer components must rebuild byte-for-byte from their locks.
+      # Cross-host bytes are not required, so only the canonical Linux host checks them.
+      - name: Rebuild SDK Rust consumers byte-for-byte
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          rustup toolchain install 1.93.0 --profile minimal --target wasm32-wasip2
+          consumers=crates/junban-plugin-sdk/consumers
+          cargo +1.93.0 build --manifest-path "$consumers/rust/Cargo.toml" \
+            --locked --release --target wasm32-wasip2
+          cmp "$consumers/rust/rust-consumer.wasm" \
+            "$consumers/rust/target/wasm32-wasip2/release/junban_plugin_sdk_rust_consumer.wasm"
+          cargo +1.93.0 build --manifest-path "$consumers/slice2e-rust/Cargo.toml" \
+            --locked --release --target wasm32-wasip2
+          cmp "$consumers/slice2e-rust/slice2e-consumer.wasm" \
+            "$consumers/slice2e-rust/target/wasm32-wasip2/release/junban_plugin_sdk_slice2e_consumer.wasm"
+
+      - name: Build and exercise exact references through optimized product APIs
+        id: references
+        run: python3 scripts/check-phase7-reference-matrix.py
+
+      - name: Upload exact-reference evidence
+        if: always() && steps.references.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phase7-reference-matrix-${{ matrix.os }}-${{ github.run_attempt }}
+          path: target/phase7-reference-matrix/result.json
+          if-no-files-found: error
+          retention-days: 14
 
   supply-chain:
     name: Rust supply chain
@@ -51,14 +250,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          toolchain: "1.93.0"
+          toolchain: "1.100.0"
 
       - name: Install pinned supply-chain tools
-        uses: taiki-e/install-action@18b1216eba7f8039b0f8d131d5473787f0edce68 # v2.85.3
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
-          tool: cargo-audit@0.22.2,cargo-deny@0.20.2
+          tool: cargo-audit@0.23.0,cargo-deny@0.22.1
           checksum: "true"
           fallback: none
 
@@ -79,17 +278,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          toolchain: "1.93.0"
+          toolchain: "1.100.0"
 
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-        with:
-          version: 10.29.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22.12.0
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install
@@ -97,6 +294,12 @@ jobs:
 
       - name: Audit JavaScript dependencies
         run: pnpm audit:dependencies
+
+      - name: Audit standalone plugin build tools
+        run: |
+          npm --prefix crates/junban-plugin-sdk/consumers/typescript audit --package-lock-only --audit-level=high
+          npm --prefix plugins/reference/import-typescript audit --package-lock-only --audit-level=high
+          npm --prefix plugins/templates/typescript audit --package-lock-only --audit-level=high
 
       - name: Check
         run: pnpm check
@@ -112,27 +315,46 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          toolchain: "1.93.0"
+          toolchain: "1.100.0"
 
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-        with:
-          version: 10.29.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22.12.0
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build frontend assets
+      - name: Build production frontend assets
         run: pnpm build
 
-      - name: Build optimized server
-        run: cargo build --locked --release -p junban-server
+      - name: Reject prohibited voice components in shipped hosted assets
+        run: |
+          python3 -B -m unittest discover -s scripts/desktop-package -p test_prohibited_voice.py
+          python3 -B scripts/desktop-package/voice_guard.py dist
+
+      - name: Build isolated QA frontend assets
+        run: pnpm build:qa
+
+      - name: Build optimized server, adjacent plugin host, CLI and MCP
+        run: cargo build --locked --release -p junban-server -p junban-plugin-host -p junban-cli -p junban-mcp
+
+      # Runs while the checkout is still clean, which the authoritative mode requires.
+      - name: Check that HTTP, both CLIs and MCP give the same results
+        run: pnpm conformance
+
+      - name: Check owner crash, reclaim, transfer and restore with the release binaries
+        run: |
+          python3 -B tests/acceptance/owner-recovery/run.py \
+            --server target/release/junban-server \
+            --cli target/release/junban \
+            --mcp target/release/junban-mcp \
+            --web-dir dist \
+            --scratch "$RUNNER_TEMP/owner-recovery"
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps
@@ -145,14 +367,24 @@ jobs:
           curl --fail --location --silent --show-error \
             --output /tmp/fonts-noto-mono.deb \
             https://archive.ubuntu.com/ubuntu/pool/main/f/fonts-noto/fonts-noto-mono_20201225-2_all.deb
-          printf '%s  %s\n%s  %s\n' \
+          curl --fail --location --silent --show-error \
+            --output /tmp/fonts-noto-extra.deb \
+            https://archive.ubuntu.com/ubuntu/pool/universe/f/fonts-noto/fonts-noto-extra_20201225-2_all.deb
+          printf '%s  %s\n%s  %s\n%s  %s\n' \
             4fee136cb12fc197703a340e010478f780a41044339fcefbd78ed9aa96c8b617 \
             /tmp/fonts-noto-core.deb \
             ce277a6e2fbbe7562206171e20e0493ac42c9c405758505cb42aaa01c982036c \
-            /tmp/fonts-noto-mono.deb | sha256sum --check --strict
-          sudo dpkg --install /tmp/fonts-noto-mono.deb /tmp/fonts-noto-core.deb
+            /tmp/fonts-noto-mono.deb \
+            425d13b9e5827951c328d9b22034d0443082429107e5a078c46830c7874595b1 \
+            /tmp/fonts-noto-extra.deb | sha256sum --check --strict
+          sudo dpkg --install \
+            /tmp/fonts-noto-mono.deb \
+            /tmp/fonts-noto-core.deb \
+            /tmp/fonts-noto-extra.deb
           fc-cache --force
           test "$(fc-match --format='%{family}' system-ui)" = "Noto Sans"
+          test "$(basename "$(fc-match --format='%{file}' 'Noto Sans:weight=medium')")" = "NotoSans-Medium.ttf"
+          test "$(basename "$(fc-match --format='%{file}' 'Noto Sans:weight=demibold')")" = "NotoSans-SemiBold.ttf"
 
       - name: Record visual environment
         run: |
@@ -166,7 +398,7 @@ jobs:
 
       - name: Upload Playwright failure evidence
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-failure-${{ github.run_attempt }}
           path: |

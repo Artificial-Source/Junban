@@ -1,0 +1,18 @@
+{
+  "source": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+  "files": {
+    "affected-checks.json": "de5c8ded7c2cb87c8dc40bdd89e6117ee5a39f3ed1fda28515d80f2e82d27c2f",
+    "cases.csv": "49144cab50ae6ddbb9fb4ac9a4f4733ab6b58a2db260dbd05fdc7c9ea2e00ddd",
+    "hosted-keyboard.csv": "28b36b8847f9a91b59de63ecfc33373d783764ded02a67e4756678ad1ec81bfb",
+    "installed-clients.json": "651b32b1c983e36f46192d58544cd518d2d106cac9722831d1d05cb3bcb59da6",
+    "installed-keyboard.csv": "9b02aaed9e534645e8d06c62c27b657d6f0bef3f8886aca30b585e455b424d39",
+    "receipts.json": "9c4800fdc5161787c2ccd31f0826e36c3270be326f9b2109e229267a62ec7ce5",
+    "restored-workflows.json": "ab3033a0b2e2c2666da8b927e665978322518dd81ed5c420c5af05f87f06ea69",
+    "rust-parity-cases.txt": "4917b93cab74eb3464c86b39a9493a7ee9c472cd8186dc729aa1dabe65f37a29",
+    "short-focus.json": "e8a9fe6940d0b8b2b2f46fd5719c8fdcc3a1295459da5aef05cd6c784a3d3af5",
+    "case-comparison.json": "a09b15dd47bd22dcb2222c4b26ea9489ce505b0739ca8c5b2fc7e4c6100c092e",
+    "keyboard-delayed-real-nudge.png": "23e36ffac8355f6444b4b9505b6428320989407b161312b6e46619c930af3bec",
+    "keyboard-toast-mounted.png": "999580415a4aeb3c7c5a32d8e23c12a4c4049b0f056650fae955f814e68b7bcc",
+    "placement-control.json": "f0b5687bb0cd2636e1de3bebf01f6951280f8efe5d9a41b61bf488c74e93d23f"
+  }
+}

@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source("..");
 @import "./ui/themes/light.css";
 @import "./ui/themes/dark.css";
 @import "./ui/themes/nord.css";
@@ -11,6 +11,16 @@
 }
 
 @layer base {
+  :root {
+    --junban-safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Body-portaled dialogs start below the desktop frame, never in hosted browsers. */
+  :root:has([data-desktop-titlebar]) {
+    --desktop-titlebar-height: 2rem;
+    --desktop-weekly-review-max-height: min(90vh, calc(100dvh - var(--desktop-titlebar-height)));
+  }
+
   html,
   body {
     background-color: var(--color-surface-secondary);
@@ -26,6 +36,65 @@
   h6 {
     font-family: var(--font-heading);
   }
+
+  /* Server-confirmed appearance density / type scale (Phase 4 settings).
+     Percentages scale the reader's browser font size instead of replacing it. */
+  html[data-font-size="small"] {
+    font-size: 87.5%;
+  }
+  html[data-font-size="medium"] {
+    font-size: 100%;
+  }
+  html[data-font-size="large"] {
+    font-size: 112.5%;
+  }
+  html[data-density="compact"] {
+    --junban-row-pad-y: 0.25rem;
+  }
+  html[data-density="default"] {
+    --junban-row-pad-y: 0.375rem;
+  }
+  html[data-density="comfortable"] {
+    --junban-row-pad-y: 0.5rem;
+  }
+
+  .density-row {
+    padding-block: var(--junban-row-pad-y, 0.5rem);
+  }
+
+  /* Local-only stacks: no font fetch or runtime dependency is introduced. */
+  html[data-font-family="outfit"] {
+    --font-sans: "Outfit", "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+    --font-heading: "Outfit", "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  }
+  html[data-font-family="inter"] {
+    --font-sans: "Inter", "Segoe UI", "Helvetica Neue", ui-sans-serif, system-ui, sans-serif;
+    --font-heading: "Inter", "Segoe UI", "Helvetica Neue", ui-sans-serif, system-ui, sans-serif;
+  }
+  html[data-font-family="system"] {
+    --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-heading: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+}
+
+/* A short, full-screen Settings dialog and its notifications share the available height. */
+@media (max-height: 30rem) {
+  [data-settings-with-toasts] {
+    --settings-notification-height: min(40dvh, 6rem);
+  }
+  [data-settings-with-toasts] .settings-backdrop {
+    padding-bottom: var(--settings-notification-height);
+    background-color: var(--color-surface);
+  }
+  [data-settings-with-toasts] .settings-backdrop > [role="dialog"] {
+    height: 100%;
+  }
+  [data-settings-with-toasts] .toast-stack {
+    bottom: var(--junban-safe-area-bottom);
+    max-height: calc(var(--settings-notification-height) - var(--junban-safe-area-bottom));
+    overflow-y: auto;
+    padding-bottom: 0.5rem;
+  }
 }
 
 /* Unlayered so these system roles override the unlayered built-in theme files. */
@@ -40,15 +109,45 @@
     --color-on-surface-secondary: CanvasText;
     --color-on-surface-muted: CanvasText;
     --color-border: CanvasText;
+    --text-color-success: CanvasText;
+    --text-color-warning: CanvasText;
+    --text-color-error: CanvasText;
     --color-accent-action: Highlight;
     --color-accent-action-hover: Highlight;
-    --color-on-accent-action: HighlightText;
+    --color-on-accent-action: CanvasText;
     --color-accent-foreground: LinkText;
     --color-accent-foreground-hover: LinkText;
     --color-focus: Highlight;
   }
 
-  :focus-visible {
+  /* Chromium paints a Canvas backplate behind text, even on inverted fills. */
+  .bg-on-surface,
+  .text-on-accent-action {
+    color: CanvasText;
+    background-color: Canvas;
+  }
+
+  .bg-on-surface,
+  .bg-accent-action.text-on-accent-action {
+    border: 1px solid currentColor;
+  }
+
+  :where(.bg-on-surface) .text-surface {
+    color: inherit;
+  }
+
+  button:is(.text-surface, .text-on-accent, .text-on-accent-action, .text-on-error) {
+    color: ButtonText;
+    background-color: ButtonFace;
+    border: 1px solid currentColor;
+
+    &:disabled {
+      color: GrayText;
+      opacity: 1;
+    }
+  }
+
+  :focus-visible:not(:where(#main-content)) {
     outline: 2px solid Highlight !important;
     outline-offset: 2px !important;
   }
@@ -85,7 +184,7 @@
 
 @layer utilities {
   .pb-safe {
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: var(--junban-safe-area-bottom);
   }
   .border-l-3 {
     border-left-width: 3px;

@@ -2,7 +2,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { TaskDto } from "../api/client";
 
-const MarkdownPreview = lazy(() =>
+const MarkdownPreview = /* @__PURE__ */ lazy(() =>
   import("./MarkdownPreview").then((module) => ({ default: module.MarkdownPreview })),
 );
 

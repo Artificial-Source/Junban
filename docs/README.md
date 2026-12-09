@@ -1,39 +1,22 @@
-# Junban Documentation
+# Junban documentation
 
-This directory contains canonical documentation for the active Rust implementation.
+## Use Junban
 
-## Start here
+1. [Install and open Junban](setup.md), or [connect another device over Tailnet](setup.md#use-over-tailnet).
+2. [Capture a task and plan your day](user-guide.md).
+3. [Make, check and restore a backup](backup-restore.md).
 
-- [`../AGENTS.md`](../AGENTS.md): agent and contributor quick start
-- [`../CLAUDE.md`](../CLAUDE.md): product and development direction
-- [`../PLANS.md`](../PLANS.md): planning and review standard
-- [`../CONTRIBUTING.md`](../CONTRIBUTING.md): contribution workflow and local checks
-- [`../SECURITY.md`](../SECURITY.md): vulnerability reporting
-- [`../goals/rust-rewrite/execplan.md`](../goals/rust-rewrite/execplan.md): live phased rewrite plan
-- [`../goals/rust-rewrite/evidence/baseline-memory.md`](../goals/rust-rewrite/evidence/baseline-memory.md): initial hosted-memory evidence
-- [`../goals/rust-rewrite/evidence/phase-1-hosted-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-1-hosted-benchmark-protocol.md): Phase 1 hosted-server measurement protocol
-- [`../goals/rust-rewrite/evidence/phase-1-hosted-vertical-slice.md`](../goals/rust-rewrite/evidence/phase-1-hosted-vertical-slice.md): Phase 1 outcome and validation
-- [`../goals/rust-rewrite/evidence/phase-1-hosted-memory-budget.md`](../goals/rust-rewrite/evidence/phase-1-hosted-memory-budget.md): measured result and frozen memory ceiling
-- [`../goals/rust-rewrite/evidence/phase-1-tailnet-dogfood/report.md`](../goals/rust-rewrite/evidence/phase-1-tailnet-dogfood/report.md): real private-HTTPS dogfood evidence
-- [`../goals/rust-rewrite/evidence/phase-2-context-map.md`](../goals/rust-rewrite/evidence/phase-2-context-map.md): Phase 2 contract and frozen 10,000-task scale protocol
-- [`../goals/rust-rewrite/evidence/phase-2-outcome.md`](../goals/rust-rewrite/evidence/phase-2-outcome.md): delivered behavior, validation, memory and latency summary
-- [`../goals/rust-rewrite/evidence/phase-2-review-ledger.md`](../goals/rust-rewrite/evidence/phase-2-review-ledger.md): material Phase 2 findings and their regression evidence
-- [`../goals/rust-rewrite/evidence/phase-2-hosted-memory.json`](../goals/rust-rewrite/evidence/phase-2-hosted-memory.json): authoritative five-sample hosted-memory result
-- [`../goals/rust-rewrite/evidence/phase-2-scale-bench.json`](../goals/rust-rewrite/evidence/phase-2-scale-bench.json): authoritative 10,000-task performance result
-- [`../goals/rust-rewrite/evidence/phase-3-outcome.md`](../goals/rust-rewrite/evidence/phase-3-outcome.md): Phase 3 recurrence, reminders, planning, validation, and performance outcome
-- [`../goals/rust-rewrite/evidence/phase-3-review-ledger.md`](../goals/rust-rewrite/evidence/phase-3-review-ledger.md): material Phase 3 findings and their regression evidence
-- [`../goals/rust-rewrite/evidence/phase-3-temporal-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-3-temporal-benchmark-protocol.md): Phase 3 temporal workload protocol and result
-- [`../goals/rust-rewrite/evidence/phase-3-temporal-bench.json`](../goals/rust-rewrite/evidence/phase-3-temporal-bench.json): authoritative temporal memory, latency, and scheduler result
-- [`../dogfood-output/phase-2/report.md`](../dogfood-output/phase-2/report.md): Phase 2 browser and recovery dogfood findings
-- [`performance.md`](performance.md): hosted memory and scale harness commands
+Use the [CLI](cli.md) for scripts or [MCP](mcp.md) to connect an assistant with a scoped credential. [AI and voice](ai-and-voice.md) explains what leaves your device. [Plugin management](plugins.md) is for operators; [plugin authoring](plugin-authoring-for-ai.md) is for people writing guests.
 
-## Foundation docs
+## Maintain Junban
 
-- [`architecture.md`](architecture.md): workspace boundaries and runtime ownership
-- [`security.md`](security.md): standing security posture and supply-chain policy
-- [`accessibility.md`](accessibility.md): accessibility contract for UI phases
-- [`performance.md`](performance.md): memory/performance measurement rules
-- [`setup.md`](setup.md): developer toolchain and commands
-- [`engineering-practices.md`](engineering-practices.md): Google code-health practices as applied here
+| If you need to…                                                                         | Start here                                                                                                                                      |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Set up a checkout, choose a test, investigate a failure, or prepare a package           | [Contributor guide](../CONTRIBUTING.md)                                                                                                         |
+| Understand process ownership, crate boundaries, or follow a UI click to SQLite and back | [Architecture](architecture.md)                                                                                                                 |
+| Inspect stored data or change a field, route, migration, setting or plugin permission   | [Data model and change recipes](changing-junban.md)                                                                                             |
+| Tell a receipt from a revision, or a grant from publisher trust                         | [Glossary](glossary.md)                                                                                                                         |
+| Review a change against an existing contract                                            | [Engineering practices](engineering-practices.md) · [Accessibility](accessibility.md) · [Performance](performance.md) · [Security](security.md) |
+| Find a decision, measurement or open release limitation                                 | [Implementation plan and evidence](../goals/rust-rewrite/execplan.md)                                                                           |
 
-Architecture, frontend, backend, plugin, security, performance, setup, and release documents deepen in the phase that establishes each corresponding contract. Do not bulk-copy stale documentation from the archived implementation.
+[Report a security concern privately](../SECURITY.md).

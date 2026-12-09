@@ -31,6 +31,9 @@ const replaceTimeSlotTasks = vi.fn();
 const appendTimeSlotTask = vi.fn();
 const removeTimeSlotTask = vi.fn();
 const runMutation = vi.fn();
+let configuredWorkHours: { start_minute: number; end_minute: number } | null = null;
+let preferences = { columns: 1, grid_interval_minutes: 15, default_duration_minutes: 30 };
+const saveSettings = vi.fn();
 
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
@@ -80,8 +83,6 @@ vi.mock("../context/WorkspaceContext", () => ({
     catalogLoading: false,
     catalogError: null,
     refreshCatalog: vi.fn(),
-    mutationPhase: "idle",
-    mutationError: null,
     undoStack: [{ operationId: "earlier-task-op", label: "Complete task" }],
     redoStack: [],
     canUndo: true,
@@ -91,10 +92,11 @@ vi.mock("../context/WorkspaceContext", () => ({
     toasts: [],
     showToast: vi.fn(),
     dismissToast: vi.fn(),
-    sseError: null,
     registerTaskEventHandler: () => () => {},
     registerTaskResyncHandler: () => () => {},
     runMutation,
+    saveSettings,
+    settings: { planning: { work_hours: configuredWorkHours }, timeblocking: preferences },
     revision: 1,
   }),
 }));
@@ -164,7 +166,7 @@ function mutationResponse(): MutationResponse {
       revision: 2,
       occurred_at: "2026-07-23T12:00:00Z",
       affected: {},
-      resync: { catalog: false, tasks: false },
+      resync: { catalog: false, tasks: false, settings: false },
     },
   };
 }
@@ -234,6 +236,17 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
+  configuredWorkHours = null;
+  preferences = { columns: 1, grid_interval_minutes: 15, default_duration_minutes: 30 };
+  saveSettings.mockImplementation(async (patch) => {
+    if (patch.fields)
+      configuredWorkHours = {
+        start_minute: patch.fields.work_start_minute ?? configuredWorkHours?.start_minute ?? 540,
+        end_minute: patch.fields.work_end_minute ?? configuredWorkHours?.end_minute ?? 1020,
+      };
+    preferences = { ...preferences, ...patch.timeblocking };
+    return mutationResponse();
+  });
 
   listTimeBlocks.mockReset();
   listTimeSlots.mockReset();
@@ -357,6 +370,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function button(name: string): HTMLButtonElement {
+  const match = Array.from(container.querySelectorAll("button")).find(
+    (b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name,
+  );
+  if (!match) throw new Error(`Missing button: ${name}`);
+  return match;
+}
+
+async function click(element: HTMLElement) {
+  await act(async () => element.click());
+}
+
 describe("Timeblocking view", () => {
   it("loads day range, settings defaults, stable keys, and narrow layout classes", async () => {
     render(createElement(Timeblocking, {}));
@@ -385,41 +410,171 @@ describe("Timeblocking view", () => {
     expect(container.querySelector('[data-testid="tb-setting-capacity"]')?.textContent).toContain(
       "480",
     );
-    expect(container.querySelector('[data-testid="tb-setting-start"]')?.textContent).toMatch(
-      /9:00/,
+    expect(container.querySelector<HTMLInputElement>('[name="start"]')?.value).toBe("09:00");
+    expect(container.querySelector<HTMLInputElement>('[name="end"]')?.value).toBe("17:00");
+  });
+
+  it("navigates by the selected column count across a month boundary", async () => {
+    vi.setSystemTime(new Date(2026, 6, 31, 12));
+    render(createElement(Timeblocking, {}));
+    await flush();
+
+    await click(button("3D"));
+    expect(container.querySelectorAll("[data-timeline-date]")).toHaveLength(3);
+    expect(container.querySelector('[data-testid="date-range-label"]')?.textContent).toContain(
+      "Aug 2",
     );
-    expect(container.querySelector('[data-testid="tb-setting-end"]')?.textContent).toMatch(/5:00/);
+    await click(button("Next"));
+    expect(listTimeBlocks).toHaveBeenLastCalledWith({ from: "2026-08-03", to: "2026-08-05" });
+    await click(button("5D"));
+    expect(container.querySelectorAll("[data-timeline-date]")).toHaveLength(5);
+    expect(container.querySelector('[data-testid="column-header-2026-08-07"]')?.textContent).toBe(
+      "Fri 7",
+    );
+    await click(button("Previous"));
+    expect(listTimeBlocks).toHaveBeenLastCalledWith({ from: "2026-07-29", to: "2026-08-02" });
   });
 
-  it("labels manual block creation truthfully outside the visual-fixture route", async () => {
+  it("saves a duration edit without reverting a grid change from another session", async () => {
     render(createElement(Timeblocking, {}));
     await flush();
-
-    const addBlock = container.querySelector(
-      '[data-testid="auto-schedule-btn"]',
-    ) as HTMLButtonElement;
-    expect(addBlock.getAttribute("aria-label")).toBe("Add block");
-    expect(addBlock.textContent).toContain("Add block");
-    expect(addBlock.textContent).not.toContain("Auto-schedule");
+    await click(button("Timeblocking settings"));
+    preferences = { ...preferences, grid_interval_minutes: 60 };
+    render(createElement(Timeblocking, {}));
+    container.querySelector<HTMLSelectElement>('select[name="duration"]')!.value = "45";
+    await click(button("Save settings"));
+    expect(preferences).toMatchObject({ grid_interval_minutes: 60, default_duration_minutes: 45 });
   });
 
-  it("switches to week range serialization", async () => {
+  it("reopens minute-accurate gear preferences and uses them for a snapped unsized gesture", async () => {
     render(createElement(Timeblocking, {}));
     await flush();
-
-    const weekRadio = container.querySelector(
-      'input[type="radio"][value="week"]',
-    ) as HTMLInputElement;
+    await click(button("Timeblocking settings"));
+    const start = container.querySelector<HTMLInputElement>('input[name="start"]')!;
+    start.value = "09:30";
+    container.querySelector<HTMLSelectElement>('select[name="grid"]')!.value = "60";
+    container.querySelector<HTMLSelectElement>('select[name="duration"]')!.value = "45";
+    container.querySelector<HTMLSelectElement>('select[name="columns"]')!.value = "2";
+    await click(button("Save settings"));
+    await click(button("Timeblocking settings"));
+    expect(container.querySelector<HTMLInputElement>('input[name="start"]')?.value).toBe("09:30");
+    expect(container.querySelectorAll("[data-timeline-date]")).toHaveLength(2);
+    await click(button("Close settings"));
+    const column = container.querySelector<HTMLElement>("[data-timeline-date]")!;
+    // At 40px/hour, 25px is closer to the second grid line (10:30).
     await act(async () => {
-      weekRadio.click();
+      column.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerId: 1,
+          isPrimary: true,
+          button: 0,
+          clientY: 25,
+        }),
+      );
+      window.dispatchEvent(
+        new PointerEvent("pointerup", { bubbles: true, pointerId: 1, isPrimary: true }),
+      );
     });
-    await flush();
+    expect(createTimeBlock).toHaveBeenCalledWith(
+      expect.objectContaining({ date: "2026-07-23", start: "10:30", end: "11:15" }),
+      "op-test",
+    );
+  });
 
-    expect(listTimeBlocks).toHaveBeenCalledWith({ from: "2026-07-23", to: "2026-07-29" });
-    expect(
-      container.querySelector('[data-testid="timeblocking-timeline"]')?.getAttribute("data-mode"),
-    ).toBe("week");
-    expect(container.querySelector('[data-testid="column-header-2026-07-23"]')).toBeTruthy();
+  it("duplicates a block after its end and pastes a fresh copy onto the next day by keyboard", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+    const card = container.querySelector<HTMLElement>('[data-block-id="block-1"]')!;
+    await act(async () => card.focus());
+    await click(button("Duplicate block"));
+    expect(createTimeBlock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        date: "2026-07-23",
+        start: "10:30",
+        end: "12:00",
+        title: "Deep work",
+        task_id: "task-1",
+      }),
+      "op-test",
+    );
+    await act(async () => {
+      card.dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true }));
+    });
+    await click(button("Next"));
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true }),
+      );
+    });
+    await click(container.querySelector<HTMLButtonElement>('[data-testid="editor-save"]')!);
+    expect(createTimeBlock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        date: "2026-07-24",
+        start: "09:00",
+        end: "10:30",
+        title: "Deep work",
+        task_id: "task-1",
+        time_zone: "UTC",
+        locked: false,
+        recurrence_rule: null,
+      }),
+      "op-test",
+    );
+    expect(patchTimeBlock).not.toHaveBeenCalled();
+  });
+
+  it("clears only the selected slot’s task membership", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+    const card = container.querySelector<HTMLElement>(
+      '[data-slot-id="slot-1"] [data-slot-select]',
+    )!;
+    await act(async () => card.focus());
+    await click(button("Clear slot tasks"));
+    expect(replaceTimeSlotTasks).toHaveBeenCalledWith("slot-1", { task_ids: [] }, "op-test");
+    expect(deleteTimeSlot).not.toHaveBeenCalled();
+  });
+
+  it("stops focus at the current occurrence boundary without starting the next block", async () => {
+    vi.setSystemTime(new Date("2026-07-23T13:59:00Z"));
+    listTimeBlocks.mockResolvedValue({
+      time_blocks: [
+        block({
+          id: "first",
+          title: "Write notes",
+          date: "2026-07-23",
+          start: "09:30",
+          end: "10:00",
+          time_zone: "America/New_York",
+          start_at: "2026-07-23T13:30:00Z",
+          end_at: "2026-07-23T14:00:00Z",
+        }),
+        block({
+          id: "next",
+          title: "Review notes",
+          date: "2026-07-23",
+          start: "10:00",
+          end: "11:00",
+          time_zone: "America/New_York",
+          start_at: "2026-07-23T14:00:00Z",
+          end_at: "2026-07-23T15:00:00Z",
+        }),
+      ],
+    });
+    render(createElement(Timeblocking, {}));
+    await flush();
+    await click(button("Focus on Write notes"));
+    expect(container.querySelector('[role="timer"]')?.textContent).toBe(
+      "Write notes: 1m remaining",
+    );
+    await click(button("Stop focus"));
+    expect(container.querySelector('[role="timer"]')).toBeNull();
+    await click(button("Focus on Write notes"));
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(container.querySelector('[role="timer"]')).toBeNull();
+    expect(button("Focus on Review notes")).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Focus on Write notes"]')).toBeNull();
   });
 
   it("creates, edits, moves, resizes, and deletes blocks with awaited mutations", async () => {
@@ -505,13 +660,7 @@ describe("Timeblocking view", () => {
     await flush();
 
     // Switch to week so the virtual occurrence on Jul 24 is visible.
-    const weekRadio = container.querySelector(
-      'input[type="radio"][value="week"]',
-    ) as HTMLInputElement;
-    await act(async () => {
-      weekRadio.click();
-    });
-    await flush();
+    await click(button("Week"));
 
     const seriesCard = container.querySelector(
       '[data-testid="time-block-block-series:2026-07-24"]',
@@ -520,7 +669,9 @@ describe("Timeblocking view", () => {
     await act(async () => {
       seriesCard.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
-    expect(container.querySelector('[data-testid="series-edit-notice"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="series-edit-notice"]')?.textContent).toContain(
+      "Changes apply to the whole recurring series, not just this occurrence.",
+    );
 
     const title = container.querySelector('[data-testid="editor-title"]') as HTMLInputElement;
     await act(async () => {
@@ -655,6 +806,17 @@ describe("Timeblocking view", () => {
     );
   });
 
+  it("uses confirmed planning work hours for the timeline bounds", async () => {
+    configuredWorkHours = { start_minute: 10 * 60, end_minute: 16 * 60 };
+    render(createElement(Timeblocking, {}));
+    await flush();
+
+    expect(container.textContent).toContain("10 AM");
+    expect(container.textContent).toContain("3 PM");
+    expect(container.textContent).not.toContain("9 AM");
+    expect(container.textContent).not.toContain("4 PM");
+  });
+
   it("exposes keyboard-equivalent selection controls for move/resize/delete", async () => {
     render(createElement(Timeblocking, {}));
     await flush();
@@ -669,5 +831,70 @@ describe("Timeblocking view", () => {
     expect(container.textContent).toContain("Move earlier");
     expect(container.textContent).toContain("Start earlier");
     expect(container.textContent).toContain("End later");
+  });
+
+  it("acts on single-key shortcuts only while the schedule has focus", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+    const press = async (target: Element, key: string) => {
+      await act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    };
+
+    await press(document.body, "3");
+    expect(container.querySelectorAll("[data-timeline-date]")).toHaveLength(1);
+
+    const card = container.querySelector<HTMLElement>('[data-block-id="block-1"]')!;
+    await act(async () => card.focus());
+    // Backspace on a toolbar button must never delete the selected block.
+    await press(
+      container.querySelector('[data-testid="selection-keyboard-bar"] button')!,
+      "Backspace",
+    );
+    expect(deleteTimeBlock).not.toHaveBeenCalled();
+    await press(card, "Delete");
+    expect(deleteTimeBlock).toHaveBeenCalledWith("block-1", "op-test");
+
+    const timeline = container.querySelector<HTMLElement>('[data-testid="timeblocking-timeline"]')!;
+    expect(timeline.tabIndex).toBe(0);
+    await press(timeline, "3");
+    expect(container.querySelectorAll("[data-timeline-date]")).toHaveLength(3);
+  });
+
+  it("names the schedule, its days and its blocks for assistive technology", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+
+    expect(container.querySelector("h1")?.textContent).toBe("Timeblocking");
+    const column = container.querySelector('[data-timeline-date="2026-07-23"]')!;
+    expect(column.getAttribute("role")).toBe("group");
+    expect(column.getAttribute("aria-label")).toBe("Thursday, July 23, 2026");
+    const hours = container.querySelector('[role="list"][aria-label="Hours"]')!;
+    expect(hours.closest('[aria-hidden="true"]')).toBeNull();
+    expect(hours.querySelectorAll('[role="listitem"]').length).toBeGreaterThan(0);
+    expect(
+      container.querySelector('[data-block-id="block-1"]')?.getAttribute("aria-label"),
+    ).toContain("Deep work, Thursday, July 23, 2026, ");
+  });
+
+  it("marks the invalid editor field and moves focus to it", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+    await click(container.querySelector<HTMLButtonElement>('[data-testid="add-block-btn"]')!);
+    const title = container.querySelector<HTMLInputElement>('[data-testid="editor-title"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(title, "");
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(container.querySelector<HTMLButtonElement>('[data-testid="editor-save"]')!);
+
+    const dialog = container.querySelector('[data-testid="timeblocking-editor-dialog"]')!;
+    const error = dialog.querySelector('[role="alert"]')!;
+    expect(error.textContent).toBe("Title is required.");
+    expect(title.getAttribute("aria-invalid")).toBe("true");
+    expect(title.getAttribute("aria-describedby")).toBe(error.id);
+    expect(document.activeElement).toBe(title);
+    expect(createTimeBlock).not.toHaveBeenCalled();
   });
 });

@@ -17,6 +17,16 @@ pub enum RepositoryError {
     Validation(ValidationError),
     #[error("storage failed: {0}")]
     Storage(String),
+    #[error("restore failed; the original database was restored: {0}")]
+    RestoreRolledBack(String),
+    #[error(
+        "restore apply failed ({apply}); rollback also failed ({rollback}); rollback snapshot retained at {rollback_path}"
+    )]
+    CatastrophicRestore {
+        apply: String,
+        rollback: String,
+        rollback_path: String,
+    },
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -27,6 +37,10 @@ pub enum AppError {
     NotFound,
     #[error("operation conflicts with current state")]
     Conflict,
+    #[error(transparent)]
+    UnsupportedPluginImport(junban_plugin_sdk::HostImportError),
+    #[error("the import content no longer matches its preview")]
+    ImportFingerprintMismatch,
     #[error("operation ID was already used for a different request")]
     IdempotencyMismatch,
     #[error("operation exceeds size or row limits")]
@@ -35,6 +49,10 @@ pub enum AppError {
     ResultLimitExceeded,
     #[error("storage failed")]
     Storage,
+    #[error("restore failed and the original database was restored")]
+    RestoreRolledBack,
+    #[error("restore failed and the live database could not be validated after rollback")]
+    CatastrophicRestore,
 }
 
 impl From<RepositoryError> for AppError {
@@ -46,6 +64,8 @@ impl From<RepositoryError> for AppError {
             RepositoryError::OperationTooLarge => Self::OperationTooLarge,
             RepositoryError::Validation(error) => Self::Validation(error),
             RepositoryError::Storage(_) => Self::Storage,
+            RepositoryError::RestoreRolledBack(_) => Self::RestoreRolledBack,
+            RepositoryError::CatastrophicRestore { .. } => Self::CatastrophicRestore,
         }
     }
 }

@@ -49,8 +49,13 @@ test("task details persist recurrence and reminder changes through Rust APIs", a
     .click();
   await details.getByRole("button", { name: "Save" }).click();
 
+  // A local wall time a month ahead, so the live server never delivers it mid-run.
+  const day = new Date(Date.now() + 31 * 24 * 60 * 60 * 1000);
+  const reminder = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(
+    day.getDate(),
+  ).padStart(2, "0")}T10:00`;
   await details.getByRole("button", { name: "Edit reminder" }).click();
-  await details.getByRole("textbox", { name: "Edit reminder time" }).fill("2026-12-16T10:00");
+  await details.getByRole("textbox", { name: "Edit reminder time" }).fill(reminder);
   await details.getByRole("button", { name: "Schedule" }).click();
   await expect(details.getByRole("button", { name: "Edit reminder" })).toBeVisible();
 
@@ -58,7 +63,8 @@ test("task details persist recurrence and reminder changes through Rust APIs", a
     `/api/v1/tasks/${workspace.richTaskId}`,
   );
   expect(task.recurrence_rule).toBe("monthly");
-  expect(task.remind_at).toContain("2026-12-16");
+  // The browser and this runner share a time zone; both read the input as local time.
+  expect(Date.parse(task.remind_at!)).toBe(new Date(reminder).getTime());
 });
 
 test("daily planning, daily review, and weekly review are keyboard-reachable rituals", async ({
@@ -66,7 +72,7 @@ test("daily planning, daily review, and weekly review are keyboard-reachable rit
 }) => {
   await authenticate(page);
 
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   let dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   for (let step = 0; step < 3; step += 1) {
@@ -75,13 +81,13 @@ test("daily planning, daily review, and weekly review are keyboard-reachable rit
   await dialog.getByRole("button", { name: "Start My Day" }).click();
   await expect(dialog).not.toBeVisible();
 
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Skip" }).click();
   await expect(dialog).not.toBeVisible();
 
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();

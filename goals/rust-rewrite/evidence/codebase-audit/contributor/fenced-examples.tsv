@@ -1,0 +1,53 @@
+source_at_543b02a9ee	authority	Linux	macOS	Windows	disposition
+README.md:13-19	docs/setup.md	PARTIAL	PARTIAL	PARTIAL	Audit source pinned explicitly instead of cloning the different published wave-4 branch; optimized hosted route exercised.
+docs/ai-and-voice.md:163-170	scripts/check-runtime-boundary.mjs	TRACE	TRACE	TRACE	Diagram, not a command.
+docs/architecture.md:13-20	Cargo.toml	TRACE	TRACE	TRACE	Diagram, not a command.
+docs/backup-restore.md:21-23	tests/e2e/product-backup.spec.ts	PASS	PASS	FAIL	Practice workflow exercised in two disposable profiles with free ports, not fixed port 4220. Windows fails during restore, not creation or opening the practice server.
+docs/cli.md:9-15	crates/junban-cli/src/commands/task.rs	PASS	PASS	PASS	Add, search, complete, undo via real task/operation IDs.
+docs/cli.md:39-46	crates/junban-cli/src/catalog/mod.rs	NOT RUN	NOT RUN	NOT RUN	Catalog/schema authority traced; not every generic exporter invocation repeated.
+docs/cli.md:50-52	crates/junban-cli/src/catalog/mod.rs	INVALID EXAMPLE	INVALID EXAMPLE	INVALID EXAMPLE	JSON parser rejects comment at line 1 column 27; schematic catalog only.
+docs/cli.md:85-93	crates/junban-cli/src/main.rs	PARTIAL	PARTIAL	PARTIAL	Backup and task reads passed; not this complete export/planning command sequence.
+docs/cli.md:101-105	crates/junban-cli/src/commands/data.rs	NOT RUN	NOT RUN	NOT RUN	Browser import replay is not the complete CLI fingerprint sequence.
+docs/cli.md:147-150	crates/junban-cli/src/auth.rs	PARTIAL	PARTIAL	PARTIAL	Scoped credential creation and stdio use are separate from explicit CLI tools against a URL.
+docs/mcp.md:10-12	crates/junban-cli/src/auth.rs	PASS	PASS	PASS	See Explicit scoped MCP on real server in step-results.tsv; a bundled MCP client integration is a separate row.
+docs/mcp.md:22-36	https://modelcontextprotocol.io/docs/develop/connect-local-servers	PARSED	PARSED	PARSED	JSON/TOML parse to the same command and four arguments. Client installers and UI were not exercised; see real stdio row.
+docs/mcp.md:42-46	https://developers.openai.com/codex/mcp/	PARSED	PARSED	PARSED	JSON/TOML parse to the same command and four arguments. Client installers and UI were not exercised; see real stdio row.
+docs/mcp.md:56-59	crates/junban-cli/src/auth.rs	PASS	PASS	PASS	See Explicit scoped MCP on real server in step-results.tsv; a bundled MCP client integration is a separate row.
+docs/performance.md:30-33	package.json	PASS	PASS	PASS	Optimized server and production renderer built.
+docs/performance.md:37-42	scripts/bench-hosted-server.py	PASS	N/A	N/A	One full five-sample Linux cgroup v2 protocol via pnpm; these are two entrypoints, not two independent runs.
+docs/performance.md:46-48	scripts/bench-hosted-server.py	PASS	N/A	N/A	One full five-sample Linux cgroup v2 protocol via pnpm; these are two entrypoints, not two independent runs.
+docs/performance.md:66-69	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:81-85	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:89-96	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:100-102	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:124-127	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:131-134	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:142-152	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:162-165	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:177-187	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:205-208	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:226-231	scripts/check-phase5-automation-budget.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:239-243	scripts/check-phase5-automation-budget.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:249-252	scripts/check-phase5-automation-budget.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:258-262	scripts/check-phase5-conformance.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:272-277	scripts/check-phase6-disabled-matched-release.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:287-296	scripts/check-phase6-enabled-benchmark.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:306-313	scripts/check-phase7-sdk-matched-release.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:334-342	scripts/check-phase7-wave5-performance.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:377-379	scripts/measure-product-costs.mjs	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:409-412	scripts/bench-hosted-server.py	NOT RUN	NOT RUN	NOT RUN	Historical phase/matched or quick alternative, not a repeated A5 measurement; obey its platform/prerequisite contract.
+docs/performance.md:417-428	goals/rust-rewrite/evidence/product-measurements/hosted-candidate.json	TRACE	TRACE	TRACE	Raw-to-public projection example. Only selected sample fields retained in A5.
+docs/plugin-authoring-for-ai.md:47-55	crates/junban-plugin-sdk/src/bin/junban-plugin-artifact.rs	PARTIAL	PARTIAL	PARTIAL	Matching server/host built; unsigned starter handoff does not need a release signing CLI.
+docs/plugin-authoring-for-ai.md:63-76	plugins/templates/rust/Cargo.toml	PASS	PASS	PASS	Fresh copied starter folder with pinned tools, no previously generated bindings or target. Windows used Git Bash; no private signing.
+docs/plugin-authoring-for-ai.md:84-95	plugins/templates/typescript/package.json	PASS	PASS	PASS	Fresh copied starter folder with pinned tools, no previously generated bindings or target. Windows used Git Bash; no private signing.
+docs/plugin-authoring-for-ai.md:140-157	crates/junban-plugin-sdk/src/artifact.rs	NOT RUN	NOT RUN	NOT RUN	Private signing/ceremony or smoke requiring those new signed artifacts not attempted. Existing signed Pomodoro exercised separately.
+docs/plugin-authoring-for-ai.md:167-193	plugins/templates/smoke.py	NOT RUN	NOT RUN	NOT RUN	Private signing/ceremony or smoke requiring those new signed artifacts not attempted. Existing signed Pomodoro exercised separately.
+docs/plugin-authoring-for-ai.md:197-221	plugins/templates/smoke.py	NOT RUN	NOT RUN	NOT RUN	Private signing/ceremony or smoke requiring those new signed artifacts not attempted. Existing signed Pomodoro exercised separately.
+docs/plugins.md:22-24	scripts/check-phase7-plugin-artifacts.py	PASS	PASS	PASS	Strict public verifier, not bootstrap.
+docs/plugins.md:88-98	scripts/check-phase7-reference-matrix.py	PASS	PASS	PASS	Both native unit tests and locked standalone wasm32-wasip2 builds.
+docs/plugins.md:108-113	plugins/reference/import-typescript/build.mjs	PASS	PASS	PASS	Fresh package-local dependencies; audit and structural check. Signed archive and original provenance untouched.
+docs/plugins.md:123-126	crates/junban-plugin-sdk/src/bin/junban-plugin-artifact.rs	PARTIAL	PARTIAL	PARTIAL	Public source, package, registry and include verification performed via strict documented checker; no separate release CLI signing build claimed.
+docs/plugins.md:130-148	crates/junban-plugin-sdk/src/bin/junban-plugin-artifact.rs	PARTIAL	PARTIAL	PARTIAL	Public source, package, registry and include verification performed via strict documented checker; no separate release CLI signing build claimed.
+docs/setup.md:28-34	scripts/linux-install/junban-web	PASS	N/A	N/A	Linux normal-user install/start/status/stop/restart and uninstall; not a native-app store installer.
+docs/setup.md:48-53	crates/junban-server/src/main.rs	PASS	PASS	PASS	Hosted release server serves production renderer from a fresh profile. A free port avoids runner collisions.
+docs/setup.md:71-73	crates/junban-server/src/main.rs	NOT RUN	NOT RUN	NOT RUN	Requires an authorized real Tailnet and a second device; no public exposure or credentials used.

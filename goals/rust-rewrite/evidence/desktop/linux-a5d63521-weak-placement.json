@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "mode": "weak-placement",
+  "platform": "x86_64-unknown-linux-gnu",
+  "verdict": "passed",
+  "environment": {
+    "kernel": "7.0.0-44-generic",
+    "os": "Ubuntu 26.04.1 LTS",
+    "webkit": "2.52.6-0ubuntu0.26.04.2",
+    "display_server": "2:21.1.22-1ubuntu1.3",
+    "window_manager": "Openbox 3.6.1",
+    "graphics_environment": {
+      "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+      "GDK_SCALE": "1",
+      "GDK_DPI_SCALE": "1"
+    },
+    "cpu": "x86_64",
+    "viewport": "1440x1000x24 @96dpi; GDK_SCALE=1",
+    "compositor": "private Xvfb + Openbox, no compositing manager",
+    "load_average_at_start": [
+      3.6171875,
+      4.4365234375,
+      4.099609375
+    ],
+    "display_class": "stand-in (X11 CI desktop)",
+    "tray": "private StatusNotifierWatcher client of actual installed menu",
+    "requested_webkit_disable_compositing_mode": false
+  },
+  "artifact": {
+    "deb_sha256": "de1e6a1c61d88dcf3529a6746fb34c5e537ce35bd4a9d88f8433d0b13878a1af",
+    "binary_sha256": "bac848c3ebd843134ce9bf13bf49ad9483e77570b289cec60cbf05c632352238",
+    "binary": "/home/xn3/.cache/junban-p8-measure-a5d63521/usr/bin/junban-desktop",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 80,
+    "revision": "a5d63521e1cd1752685b580f7e91a67004c76bbc"
+  },
+  "observations": {
+    "main": {
+      "classification": "real",
+      "pid": 228604,
+      "verified": "keyboard task create + read committed row via AT-SPI",
+      "screenshot": {
+        "file": "linux-a5d63521-weak-placement-windows/main.png",
+        "sha256": "070b160a4848f298d93af8616776af6874e71842a7a3a5bfd28ec6cc9e5428e8"
+      }
+    },
+    "warning": {
+      "classification": "real",
+      "workspace": true,
+      "extensions_dialog": true,
+      "host_mode": "0o757",
+      "screenshot": {
+        "file": "linux-a5d63521-weak-placement-windows/extensions-warning.png",
+        "sha256": "ab62b4c8ff9a7c47d76818da596c5c7fd680c366e4347cd367891cdfa8558dcb"
+      }
+    },
+    "no_replace_export": {
+      "classification": "real",
+      "file": "junban-tasks (1).json",
+      "bytes": 161,
+      "sha256": "c73040f4923938fd6d9c3257799f0cf5afc966448b24361e42c93aec968e0994",
+      "preserved_existing": true
+    },
+    "no_host_at_checkpoint": {
+      "classification": "real",
+      "pids": [
+        228604,
+        228727,
+        228738
+      ],
+      "limitation": "no previously enabled plugin seeded by this UI probe; package activation check separate"
+    },
+    "quit": {
+      "classification": "real",
+      "pid": 228604,
+      "no_surviving_product_tree": true,
+      "metadata_removed": true,
+      "listener_closed": true
+    }
+  },
+  "unwitnessed": {
+    "gnome_banner_lifetime": "No unlocked GNOME Shell in this Xvfb session; daemon submission is not a witnessed banner.",
+    "wayland": "X11 input and --quick-capture do not prove native Wayland shortcut unavailability.",
+    "mic_consent": "No interactive device/OS consent flow in this private Xvfb session.",
+    "login": "Not an actual OS login.",
+    "visual_reference": "Screenshots are installed current synthetic UI; capture is not a signed-off comparison.",
+    "accessibility": "AT-SPI names and real keyboard input are not a complete accessibility audit."
+  }
+}

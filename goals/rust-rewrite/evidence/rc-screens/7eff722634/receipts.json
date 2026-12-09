@@ -1,0 +1,214 @@
+{
+  "source": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+  "tree": "dab9624bbc92dadc807bdc907fd42674b54aac16",
+  "base": "78c6d1614525d5c13230d1bcec749b79f71ada15",
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-44-generic",
+  "arch": "x86_64",
+  "webkitgtk": "2.52.6-0ubuntu0.26.04.2",
+  "node": "v26.13.1",
+  "pnpm": "12.23.0",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "build": {
+    "profile": "optimized release",
+    "wrapperMemoryLimit": "6G",
+    "ui": "ordinary production, QA isolated",
+    "installer": "Junban_0.1.0_amd64.deb",
+    "installed": "dpkg in private 0700 prefix with real host dependency check"
+  },
+  "sha256": {
+    "installer": "2c433301d5a08114b70cadb09410544215e39dbbbee802b51ae7902304700fa8",
+    "installedDesktop": "d06d3aba09550257cc72dc8ca313fa8751d6974add05b8a57ff4894086704047",
+    "installedPluginHost": "ca0523c3d763fedaf22bd3ebd28fdbc1b28a87ac8a18005b22f4333e240e3fa2",
+    "installedCli": "382c1a75f9391264e231b1cfebc4279f04dd161d7a63a21d2c1bbd62bec27519",
+    "installedMcp": "6d4d9a8481213b69f90115f47382c603803a89ac29b529f3ad2f34aadbcb901c",
+    "hostedServer": "89914aae7a80120f7b55c5faae07776987d168a3150f25eff3a28cff10eb585a",
+    "scaleSeeder": "d98afe0bab3c8692bf0dbb539cda26bc63b6d904deec7279590e0e20a0c1460b",
+    "productionManifest": "fe460be5eb77fee802f020802e7b1646819239604fc78daa7903804b62ad7f2b",
+    "qaManifest": "cd29433dbb3b2f4fbfb51771d7b122699596981c24546e5688e0f6aeead8ea07"
+  },
+  "hosted_provider_extra": {
+    "exit": 0,
+    "configuration": "1440-dark-active-reduce",
+    "observed": "- option \"OpenAI\" [selected]",
+    "log_sha256": "4a3c4a4d8ea5e60dddfc8c58e851e2a7cd60753317a267cd54d024df6d9d5c3e"
+  },
+  "drag": {
+    "deb_sha256": "2c433301d5a08114b70cadb09410544215e39dbbbee802b51ae7902304700fa8",
+    "binary_sha256": "d06d3aba09550257cc72dc8ca313fa8751d6974add05b8a57ff4894086704047",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 99,
+    "revision": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+    "webkitgtk": "2.52.6-0ubuntu0.26.04.2",
+    "cli_sha256": "382c1a75f9391264e231b1cfebc4279f04dd161d7a63a21d2c1bbd62bec27519",
+    "method": "XTest from the center of the focused Move button and from noninteractive card padding on a private Xvfb/Openbox display; AT-SPI destination and matched CLI readback before and after desktop quit/reopen.",
+    "start": [
+      317,
+      283
+    ],
+    "end": [
+      776,
+      305
+    ],
+    "article_start": [
+      296,
+      320
+    ],
+    "article_task": "01a23d8d-f58a-75f0-8c2d-9a488bd1e73d",
+    "task_id": "01a23d8d-f534-772c-8de5-e9f96e9d998d",
+    "untouched_id": "01a23d8d-f55f-770e-bb3b-59b1951b2d1d",
+    "section_id": "01a23d8d-f4ef-7081-9d12-afd14d6c00cb",
+    "grip_persisted": true,
+    "article_persisted": true,
+    "keyboard_move": true,
+    "complete_private_session_exit": 0,
+    "log_sha256": "4badcf76f414973afa601c3ca8f59d3a2885027028680f2b5b0cace9ba45f15f"
+  },
+  "capture": {
+    "deb_sha256": "2c433301d5a08114b70cadb09410544215e39dbbbee802b51ae7902304700fa8",
+    "binary_sha256": "d06d3aba09550257cc72dc8ca313fa8751d6974add05b8a57ff4894086704047",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 99,
+    "revision": "7eff722634410075bd0e223fd3ab1f075644a7d9",
+    "cli_sha256": "382c1a75f9391264e231b1cfebc4279f04dd161d7a63a21d2c1bbd62bec27519",
+    "mechanism": "installed .deb, private X11/WebKitGTK; real keyboard; matching CLI read after native Quit",
+    "saved": [
+      {
+        "created_at": "2026-12-03T20:17:35.147465559Z",
+        "description": "",
+        "due_date": "2026-12-04",
+        "due_time": {
+          "time": "15:00:00",
+          "time_zone": "America/New_York"
+        },
+        "id": "01a23d8e-23ab-755b-86ae-4af354e519aa",
+        "priority": 1,
+        "project_id": "01a23d8e-20ad-70be-9e12-cbfc2b91b804",
+        "recurrence_rule": "daily",
+        "revision": 3,
+        "someday": false,
+        "sort_order": 0,
+        "status": "pending",
+        "tag_ids": [
+          "01a23d8e-23aa-7156-b95e-2183118581de"
+        ],
+        "title": "Buy milk",
+        "updated_at": "2026-12-03T20:17:35.147465559Z"
+      },
+      {
+        "created_at": "2026-12-03T20:17:35.375011503Z",
+        "deadline": "2031-11-02T21:30:00Z",
+        "description": "",
+        "estimated_minutes": 90,
+        "id": "01a23d8e-248f-74e7-81c6-f4e16c364e88",
+        "recurrence_rule": "every 2 weeks",
+        "revision": 4,
+        "someday": true,
+        "sort_order": 0,
+        "status": "pending",
+        "tag_ids": [],
+        "title": "File daily notes",
+        "updated_at": "2026-12-03T20:17:35.375011503Z"
+      }
+    ],
+    "project": "shopping",
+    "tag": "groceries",
+    "complete_private_session_exit": 0,
+    "log_sha256": "f9e7c687040467d15b9d07bae6ae51d402391da8d4f3dbd5bb77071d262cdf70"
+  },
+  "installed_post_install_focus": [
+    [
+      [
+        "button",
+        "Review permissions"
+      ]
+    ]
+  ],
+  "hosted_permission_focus": {
+    "tag": "BUTTON",
+    "name": "Review permissions"
+  },
+  "joined_stage_exits": {
+    "approved": 0,
+    "capture": 0,
+    "drag": 0,
+    "hosted-optional": 0,
+    "hosted-startup": 0,
+    "hosted": 0,
+    "native-optional": 0,
+    "native": 0,
+    "restored-browser": 0,
+    "restored-rust": 0,
+    "supplementary": 0,
+    "workflows": 0
+  },
+  "outer_stage_exits": {
+    "geometry": 1,
+    "installed-catalog": 0,
+    "joined": 0,
+    "native-link": 0
+  },
+  "web_stage_exits": {
+    "circuit": 0,
+    "defects": 0,
+    "hosted-extra": 0,
+    "overlays": 0,
+    "provider": 0,
+    "seed": 0
+  },
+  "web_optional_stage_exits": {
+    "chat": 0,
+    "seed": 0
+  },
+  "safe_report_sha256": {
+    "7eff722634.P4bAdm/visual-axe.hHPfxa/results.json": "4dd14e75658f53df5538a6b93d3ca5a3d42af8aa133959324fc7778c8d920efe",
+    "7eff722634.P4bAdm/visual-axe.hHPfxa/renderer-axe.json": "99efeb451ad68d30d30747a4e78642a046d3325fcd594ec4fb933aba766acee2",
+    "7eff722634.P4bAdm/workflows.json": "cce0e0db8b413437a21ff5e1b83e7def92f186696d0eca6c88a97c74de169777",
+    "7eff722634.P4bAdm/voice.json": "d0e30ba3c2c5475139040c2b2f4ea85e5b04a6169cf6a0e96586a67dec76390b",
+    "7eff722634.P4bAdm/restored.json": "d3dcf45f84de7d856bb09adfd611f675121ca70bf4632388a0d6b049cd4d8ae7",
+    "7eff722634.P4bAdm/components.json": "8e58e1de55f981a3975ec9ae36ce13c95eeadc9911b58f7c4da0b716470aa627",
+    "restored-rust": "b05449fb19ab18646ba18e8354006ffbfb02e10c491033f5061aadb6c2970195",
+    "owner": "5d4ccdbd18a488a2a814fc91c6d43fb77789865eb999ce6ab83d0cb45f2979e2",
+    "storage": "f6a877147b590af95b7d6871998cd95f6e35c6db9a01a2f637a030f0528f28e0",
+    "7eff722634.P4bAdm/drag.json": "49a55303fd1ce5713f1f496200f8a10a8425b61e334ec5e2c5a61cb1f0849908",
+    "7eff722634.P4bAdm/native-capture.json": "83adf1f038db7a50e214a0de0e7752d5631a9cc938d394f71ca77bc16a9b9bab"
+  },
+  "required_pass_sentinel_present": true,
+  "native_three_day": [
+    [
+      "1200-light",
+      "Thu 3, Fri 4, Sat 5"
+    ],
+    [
+      "800-dark",
+      "Thu 3, Fri 4, Sat 5"
+    ],
+    [
+      "1200-nord",
+      "Thu 3, Fri 4, Sat 5"
+    ],
+    [
+      "800-light",
+      "Thu 3, Fri 4, Sat 5"
+    ],
+    [
+      "1200-dark",
+      "Thu 3, Fri 4, Sat 5"
+    ],
+    [
+      "800-nord",
+      "Thu 3, Fri 4, Sat 5"
+    ]
+  ],
+  "native_link": {
+    "session_exit": 0,
+    "copied_credential_free_root_fragment_and_followed_original": true,
+    "log_sha256": "8d5f49d24146bcff0c255f2f40210e59766ea51ff853545d94ffef358ceb2f3f"
+  },
+  "report_sha256": {
+    "short-focus.json": "e8a9fe6940d0b8b2b2f46fd5719c8fdcc3a1295459da5aef05cd6c784a3d3af5",
+    "installed-clients.json": "651b32b1c983e36f46192d58544cd518d2d106cac9722831d1d05cb3bcb59da6"
+  }
+}

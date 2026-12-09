@@ -1,13 +1,18 @@
 import { AlertTriangle, Calendar, ChevronDown, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { TaskDto } from "../api/client";
 import { formatDate } from "../lib/dates";
+import { useTaskMenu } from "../hooks/useTaskMenu";
+import { useTaskMutations } from "../hooks/useTaskMutations";
+import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
+import { TaskMoreButton } from "./TaskMoreButton";
 
 interface OverdueSectionProps {
   tasks: TaskDto[];
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: (id: string, status?: TaskDto["status"]) => Promise<boolean>;
   onSelectTask: (id: string) => void;
-  onReschedule: () => void;
+  /** The list's calendar day; "Move all to today" schedules every task onto it. */
+  today: string;
   selectedTaskId: string | null;
 }
 
@@ -15,16 +20,24 @@ export function OverdueSection({
   tasks,
   onToggleTask,
   onSelectTask,
-  onReschedule,
+  today,
   selectedTaskId,
 }: OverdueSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const [pendingTaskIds, setPendingTaskIds] = useState<Set<string>>(new Set());
+  const movingAll = useRef(false);
+  const menuProps = useTaskMenu();
+  const { bulkTasks } = useTaskMutations();
 
-  const toggleTask = (taskId: string) => {
+  const toggleTask = (task: TaskDto, control: HTMLElement) => {
+    const taskId = task.id;
     if (pendingTaskIds.has(taskId)) return;
     setPendingTaskIds((current) => new Set(current).add(taskId));
-    void onToggleTask(taskId)
+    const origin = task.status === "pending" ? completionOrigin(control) : null;
+    void onToggleTask(taskId, task.status)
+      .then((confirmed) => {
+        if (confirmed) playCompletionBurst(origin);
+      })
       .catch(() => false)
       .finally(() => {
         setPendingTaskIds((current) => {
@@ -33,6 +46,23 @@ export function OverdueSection({
           return next;
         });
       });
+  };
+
+  // One request, so the whole move is one toast and one Undo.
+  const moveAllToToday = async () => {
+    if (movingAll.current) return;
+    movingAll.current = true;
+    try {
+      await bulkTasks(
+        {
+          task_ids: tasks.map((task) => task.id),
+          action: { type: "schedule", schedule: { due_date: today } },
+        },
+        "Move overdue tasks to today",
+      );
+    } finally {
+      movingAll.current = false;
+    }
   };
 
   if (tasks.length === 0) return null;
@@ -58,10 +88,10 @@ export function OverdueSection({
         <span className="text-xs font-medium text-error">{tasks.length}</span>
         <button
           type="button"
-          onClick={() => void onReschedule()}
+          onClick={() => void moveAllToToday()}
           className="ml-auto min-h-6 rounded px-1 text-xs font-medium text-accent-foreground transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
-          Reschedule
+          Move all to today
         </button>
       </div>
       {expanded && (
@@ -69,7 +99,8 @@ export function OverdueSection({
           {tasks.map((task) => (
             <div
               key={task.id}
-              className={`relative flex items-start gap-3 rounded-lg border-b border-border/30 px-3 py-3 transition-colors last:border-b-0 ${
+              {...menuProps(task)}
+              className={`group relative flex items-start gap-3 rounded-lg border-b border-border/30 px-3 py-3 transition-colors last:border-b-0 ${
                 selectedTaskId === task.id
                   ? "bg-accent-action/5 ring-1 ring-accent-action/50"
                   : "hover:bg-surface-secondary"
@@ -77,7 +108,7 @@ export function OverdueSection({
             >
               <button
                 type="button"
-                onClick={() => toggleTask(task.id)}
+                onClick={(e) => toggleTask(task, e.currentTarget)}
                 disabled={pendingTaskIds.has(task.id)}
                 aria-label={
                   task.status === "completed"
@@ -110,8 +141,13 @@ export function OverdueSection({
               </button>
               <button
                 type="button"
-                onClick={() => onSelectTask(task.id)}
-                aria-label={`Edit task: ${task.title}`}
+                data-task-focus-control
+                data-task-id={task.id}
+                aria-keyshortcuts="Shift+F10"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  onSelectTask(task.id);
+                }}
                 className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <span
@@ -122,12 +158,13 @@ export function OverdueSection({
                   }`}
                 >
                   {task.title}
-                </span>
+                </span>{" "}
                 <span className="mt-0.5 flex items-center gap-1 text-xs font-medium text-error">
                   <Calendar size={11} aria-hidden="true" />
                   {formatDate(task.due_date!)}
                 </span>
               </button>
+              <TaskMoreButton task={task} revealOnRowHover />
             </div>
           ))}
         </div>

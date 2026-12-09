@@ -37,12 +37,12 @@ test.beforeAll(async () => {
       copyFileSync(src, dest);
     }
   }
-  server = await startServer({ seed: false });
+  server = await startServer({ artifact: "qa", seed: false });
   seed = await seedPhase2Workspace(server.baseUrl, server.token);
 });
 
 test.afterAll(async () => {
-  await server.cleanup();
+  await server?.cleanup();
 });
 
 test.beforeEach(async ({ page }) => {
@@ -249,7 +249,7 @@ test("visual phase-2: today-org-desktop-light", async ({ page }) => {
   await expect(page.locator("#overdue-heading")).toBeVisible();
   await expect(page.getByText("Website Redesign").first()).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("today-org-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "today-org-desktop-light.png"], SCREENSHOT_OPTS);
 });
 
 // ── Scene 2: Inbox with organization fields — desktop dark ──────────────────
@@ -261,7 +261,7 @@ test("visual phase-2: inbox-org-desktop-dark", async ({ page }) => {
   await expect(page.getByText("Completed setup checklist")).toBeVisible();
   await expect(page.locator('aside[aria-label="Main navigation"]')).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("inbox-org-desktop-dark.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "inbox-org-desktop-dark.png"], SCREENSHOT_OPTS);
 });
 
 // ── Scene 3: Today organization state — mobile light ────────────────────────
@@ -276,7 +276,7 @@ test("visual phase-2: today-org-mobile-light", async ({ page }) => {
   await expect(page.getByText("Review accessibility audit findings")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Mobile navigation" })).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("today-org-mobile-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "today-org-mobile-light.png"], SCREENSHOT_OPTS);
 });
 
 // ── Scene 4: Upcoming with overdue and future groups — desktop dark ─────────
@@ -287,7 +287,7 @@ test("visual phase-2: upcoming-desktop-dark", async ({ page }) => {
   await expect(page.getByText("Publish plugin author guide")).toBeVisible();
   await expect(page.getByText("Record product demo video")).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("upcoming-desktop-dark.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "upcoming-desktop-dark.png"], SCREENSHOT_OPTS);
 });
 
 // ── Scene 5: Project section list — desktop light ───────────────────────────
@@ -297,7 +297,10 @@ test("visual phase-2: project-list-desktop-light", async ({ page }) => {
   await expect(page.getByText("Write API reference")).toBeVisible();
   await expect(page.getByText("Review README")).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("project-list-desktop-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(
+    ["wave-4", "project-list-desktop-light.png"],
+    SCREENSHOT_OPTS,
+  );
 });
 
 // ── Scene 6: Project board with three sections — desktop Nord ──────────────
@@ -309,7 +312,7 @@ test("visual phase-2: project-board-nord", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Done board column" })).toBeVisible();
   await expect(page.getByText("Migrate to Tailwind v4 tokens")).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("project-board-nord.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "project-board-nord.png"], SCREENSHOT_OPTS);
 });
 
 // ── Scene 7: Cancelled grouped history with restore — desktop light ─────────
@@ -328,12 +331,12 @@ test("visual phase-2: cancelled-desktop-light", async ({ page }) => {
 test("visual phase-2: task-detail-desktop-dark", async ({ page }) => {
   await openView(page, "/today?visual-fixture=phase-2&phase2-detail-fixture=1", "dark");
   await expect(page.getByText("Ship v1.1 release documentation")).toBeVisible();
-  await page.getByRole("button", { name: "Edit task: Ship v1.1 release documentation" }).click();
+  await page.getByRole("button", { name: /^Ship v1\.1 release documentation / }).click();
   const dialog = page.getByRole("dialog", { name: /Ship v1.1 release documentation/ });
   await expect(dialog).toBeVisible({ timeout: 10_000 });
   await expect(dialog.getByText("Publish cohesive v1.1 documentation")).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("task-detail-desktop-dark.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "task-detail-desktop-dark.png"], SCREENSHOT_OPTS);
 });
 
 // ── Scene 9: Filters & Labels plus saved-filter result — desktop dark ───────
@@ -377,7 +380,7 @@ test("visual phase-2: mobile-drawer-dark", async ({ page }) => {
   await expect(drawer.getByText("Documentation")).toBeVisible();
   await expect(drawer.getByText("Community")).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("mobile-drawer-dark.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "mobile-drawer-dark.png"], SCREENSHOT_OPTS);
 });
 
 // ── Scene 12: Quick Add with template selector open — desktop light ─────────
@@ -391,5 +394,5 @@ test("visual phase-2: quick-add-template-light", async ({ page }) => {
   await dialog.getByRole("button", { name: "Templates" }).click();
   await expect(dialog.getByText("Ship feature")).toBeVisible({ timeout: 5_000 });
   await settle(page);
-  await expect(page).toHaveScreenshot("quick-add-template-light.png", SCREENSHOT_OPTS);
+  await expect(page).toHaveScreenshot(["wave-4", "quick-add-template-light.png"], SCREENSHOT_OPTS);
 });

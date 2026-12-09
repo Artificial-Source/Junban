@@ -1,12 +1,18 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
+import { settingsRestorer } from "./owner-api";
 
 let server: ServerContext;
+let restoreSettings: () => Promise<unknown>;
 
 test.beforeAll(async () => {
   server = await startServer({ seed: true });
+  restoreSettings = await settingsRestorer(server);
 });
+
+// Tests share one server; put settings back so each test starts from the seed.
+test.afterEach(() => restoreSettings());
 
 test.afterAll(async () => {
   await server.cleanup();
@@ -40,15 +46,8 @@ async function authenticate(
       async () => {
         if (
           await page
-            .locator("h1")
+            .locator("#main-content h1")
             .first()
-            .isVisible()
-            .catch(() => false)
-        )
-          return true;
-        if (
-          await page
-            .getByTestId("timeblocking-view")
             .isVisible()
             .catch(() => false)
         )
@@ -71,7 +70,7 @@ test("axe: Today desktop has no serious/critical violations", async ({ page }) =
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Review accessibility audit findings")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -87,7 +86,7 @@ test("axe: Inbox desktop has no serious/critical violations", async ({ page }) =
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/inbox");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Buy milk")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -103,7 +102,7 @@ test("axe: Today mobile has no serious/critical violations", async ({ page }) =>
   await page.setViewportSize({ width: 390, height: 844 });
   await authenticate(page, "/today");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Review accessibility audit findings")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -119,7 +118,7 @@ test("axe: Inbox mobile has no serious/critical violations", async ({ page }) =>
   await page.setViewportSize({ width: 390, height: 844 });
   await authenticate(page, "/inbox");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Buy milk")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -135,7 +134,7 @@ test("axe: 320x240 representative check has no serious/critical violations", asy
   await page.setViewportSize({ width: 320, height: 240 });
   await authenticate(page, "/today");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Review accessibility audit findings")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -147,19 +146,33 @@ test("axe: 320x240 representative check has no serious/critical violations", asy
   expect(serious, `${JSON.stringify(serious, null, 2)}`).toHaveLength(0);
 });
 
-test("keyboard: skip link is focusable and functional", async ({ page }) => {
+test("keyboard: navigation and skip focus main; the next control keeps its visible focus", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
 
-  // Tab to focus the skip link
-  await page.keyboard.press("Tab");
+  const main = page.getByRole("main");
+  await expect(main).toBeFocused();
+  await expect(main).toHaveCSS("outline-style", "none");
+  await expect(main).toHaveCSS("box-shadow", "none");
   const skipLink = page.getByRole("link", { name: "Skip to main content" });
   await expect(skipLink).toBeVisible();
   await skipLink.press("Enter");
 
-  // Main content should be focused
-  const main = page.locator("#main-content");
+  // The skip target remains a keyboard landmark without framing the entire workspace.
   await expect(main).toBeFocused();
+  await expect(main).toHaveCSS("outline-style", "none");
+  await expect(main).toHaveCSS("box-shadow", "none");
+  await page.keyboard.press("Tab");
+  const control = main.locator(":is(button, input, a[href]):focus-visible");
+  await expect(control).toBeVisible();
+  expect(
+    await control.evaluate((element) => {
+      const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(element);
+      return (outlineStyle !== "none" && parseFloat(outlineWidth) > 0) || boxShadow !== "none";
+    }),
+  ).toBe(true);
 });
 
 test("keyboard: task input is focusable and operable", async ({ page }) => {
@@ -167,14 +180,23 @@ test("keyboard: task input is focusable and operable", async ({ page }) => {
   await authenticate(page, "/today");
 
   // Tab to find the task input
-  const input = page.getByPlaceholder("Add a task for today...");
+  const input = page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
   await input.focus();
   await expect(input).toBeFocused();
 
   // Type and submit
   await input.fill("Keyboard test task");
-  await input.press("Enter");
-  await expect(page.getByText("Keyboard test task")).toBeVisible({ timeout: 5000 });
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/v1/tasks",
+    ),
+    input.press("Enter"),
+  ]);
+  expect(created.status()).toBe(201);
+  await expect(input).toHaveValue("");
+  await expect(page.getByText("Keyboard test task", { exact: true })).toBeVisible();
 });
 
 test("keyboard: task dialog traps focus, escapes, and restores its opener", async ({ page }) => {
@@ -182,7 +204,7 @@ test("keyboard: task dialog traps focus, escapes, and restores its opener", asyn
   await authenticate(page, "/today");
 
   const opener = page.getByRole("button", {
-    name: "Edit task: Review accessibility audit findings",
+    name: /^Review accessibility audit findings(?: |$)/,
   });
   await opener.click();
   const dialog = page.getByRole("dialog", { name: /Task: Review accessibility audit findings/ });
@@ -269,17 +291,52 @@ test("a11y: command palette combobox is labelled without nested option buttons (
 test("a11y: Add Project closes on Escape (P2-A11Y-004)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
+  await expect(page.locator("#main-content")).toBeFocused();
 
-  await page.keyboard.press("Control+Shift+N");
+  await page.keyboard.press("g");
+  await page.keyboard.press("n");
   const dialog = page.getByRole("dialog", { name: "New Project" });
   await expect(dialog).toBeVisible({ timeout: 5000 });
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
 
+async function enableFocusMode(page: import("@playwright/test").Page) {
+  const status = await page.evaluate(
+    async ({ baseUrl, token }) => {
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Origin: baseUrl,
+      };
+      const current = await fetch(`${baseUrl}/api/v1/settings`, { headers });
+      const settings = (await current.json()) as { features: Record<string, unknown> };
+      const response = await fetch(`${baseUrl}/api/v1/settings`, {
+        method: "PATCH",
+        headers: { ...headers, "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({
+          features: { ...settings.features, focus_mode_enabled: true },
+        }),
+      });
+      return response.status;
+    },
+    { baseUrl: server.baseUrl, token: server.token },
+  );
+  expect(status).toBe(200);
+}
+
 async function expectNoSeriousAxe(page: import("@playwright/test").Page) {
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  // Colors are measured mid-fade otherwise; looping animations such as spinners never finish.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished),
+    ),
+  );
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .analyze();
@@ -325,6 +382,11 @@ async function expectDialogShellIsolation(
 test("axe: Calendar desktop has no serious/critical violations", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/calendar");
+  await expect(
+    page.getByRole("button", {
+      name: /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{1,2} [A-Za-z]+ \d{4}$/i,
+    }),
+  ).toHaveCount(7);
   await expectNoSeriousAxe(page);
 });
 
@@ -375,7 +437,7 @@ test("a11y: Plan My Day dialog name, focus containment, shell inert, keyboard co
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   const dialog = page.locator('[data-testid="daily-planning-backdrop"] [role="dialog"]');
   await expectDialogShellIsolation(page, dialog);
   await expect(dialog.getByRole("button", { name: "Next" })).toBeVisible();
@@ -390,7 +452,7 @@ test("a11y: End of Day dialog name, focus containment, shell inert, keyboard con
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   const dialog = page.locator('[data-testid="daily-review-backdrop"] [role="dialog"]');
   await expectDialogShellIsolation(page, dialog);
   await expect(dialog.getByRole("button", { name: "Next" })).toBeVisible();
@@ -403,7 +465,7 @@ test("a11y: Weekly Review dialog name, focus containment, shell inert, keyboard 
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   const dialog = page.getByRole("dialog").filter({ hasText: "Weekly Review" });
   await expectDialogShellIsolation(page, dialog);
   await expect(dialog.getByRole("button", { name: /Close/i })).toBeVisible();
@@ -415,6 +477,8 @@ test("a11y: Focus Mode dialog name, focus containment, shell inert, keyboard con
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await authenticate(page, "/today");
+  await enableFocusMode(page);
   await authenticate(page, "/today?focus=1");
   const dialog = page.getByRole("dialog", { name: "Focus mode" });
   await expectDialogShellIsolation(page, dialog);
@@ -429,7 +493,7 @@ test("a11y: Focus Mode dialog name, focus containment, shell inert, keyboard con
 test("axe: Plan My Day open dialog has no serious/critical violations", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   await expect(
     page.locator('[data-testid="daily-planning-backdrop"] [role="dialog"]'),
   ).toBeVisible();
@@ -439,7 +503,7 @@ test("axe: Plan My Day open dialog has no serious/critical violations", async ({
 test("axe: End of Day open dialog has no serious/critical violations", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   await expect(page.locator('[data-testid="daily-review-backdrop"] [role="dialog"]')).toBeVisible();
   await expectNoSeriousAxe(page);
 });
@@ -447,14 +511,37 @@ test("axe: End of Day open dialog has no serious/critical violations", async ({ 
 test("axe: Weekly Review open dialog has no serious/critical violations", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   await expect(page.getByRole("dialog").filter({ hasText: "Weekly Review" })).toBeVisible();
   await expectNoSeriousAxe(page);
 });
 
 test("axe: Focus Mode open dialog has no serious/critical violations", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await authenticate(page, "/today");
+  await enableFocusMode(page);
   await authenticate(page, "/today?focus=1");
   await expect(page.getByRole("dialog", { name: "Focus mode" })).toBeVisible({ timeout: 10_000 });
+  await expectNoSeriousAxe(page);
+});
+
+test("a11y: Settings desktop dialog isolates the shell and restores focus", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await authenticate(page, "/inbox");
+  const trigger = page.getByRole("link", { name: "Settings", exact: true });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expectDialogShellIsolation(page, dialog);
+  await expectNoSeriousAxe(page);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test("axe: Settings mobile detail has no serious/critical violations", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await authenticate(page, "/settings/data");
+  await expect(page.getByRole("button", { name: "Back to settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Data", exact: true }).first()).toBeVisible();
   await expectNoSeriousAxe(page);
 });

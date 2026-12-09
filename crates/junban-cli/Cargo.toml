@@ -1,0 +1,48 @@
+[package]
+name = "junban-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Native Junban command-line client"
+publish = false
+
+[[bin]]
+name = "junban"
+path = "src/main.rs"
+
+[dependencies]
+cap-fs-ext = "3.4.6"
+cap-std = "3.4.6"
+clap.workspace = true
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+jiff = { workspace = true }
+junban-server = { path = "../junban-server", version = "0.1.0" }
+junban-storage = { path = "../junban-storage", version = "0.1.0" }
+reqwest = { version = "0.13.5", default-features = false, features = [
+  "json",
+  "rustls",
+  "stream",
+] }
+serde = { workspace = true, features = ["rc"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
+url = { version = "2.5.9", default-features = false }
+uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+
+[lints]
+workspace = true

@@ -1,20 +1,26 @@
 import { test, expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
+import { settingsRestorer } from "./owner-api";
 
 let server: ServerContext;
+let restoreSettings: () => Promise<unknown>;
 
 test.beforeAll(async () => {
   server = await startServer({ seed: true });
+  restoreSettings = await settingsRestorer(server);
 });
+
+// Tests share one server; put settings back so each test starts from the seed.
+test.afterEach(() => restoreSettings());
 
 test.afterAll(async () => {
   await server.cleanup();
 });
 
 test.beforeEach(async ({ page }) => {
-  // Set the fixed browser clock to match the visual baseline
   await page.clock.setFixedTime(new Date("2026-07-23T10:30:00-07:00"));
-  // Enable reduced motion
   await page.addInitScript(() => {
     const matchMedia = window.matchMedia;
     window.matchMedia = (query: string) => ({
@@ -26,8 +32,17 @@ test.beforeEach(async ({ page }) => {
 
 async function authenticate(page: Page): Promise<void> {
   await page.goto(appUrlWithToken(server.baseUrl, server.token, "/today"));
-  // Wait for the app to load and authenticate
   await page.waitForSelector("h1", { timeout: 5000 });
+}
+
+const connectionInstruction = "Open the connection link from the person running Junban.";
+const taskEntry = (page: Page) =>
+  page.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
+
+async function addPlainTask(page: Page, title: string) {
+  const entry = taskEntry(page);
+  await entry.fill(title);
+  await entry.press("Enter");
 }
 
 test("fragment token is saved, URL token parts are scrubbed, and reload stays authenticated", async ({
@@ -62,7 +77,7 @@ test("rejects malformed and query-only tokens while immediately scrubbing URL to
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/today?view=compact&access_token=ignored${fragment}`);
 
-    await expect(page.getByText("No access token found")).toBeVisible();
+    await expect(page.getByText(connectionInstruction, { exact: true })).toBeVisible();
     expect(page.url()).toContain("?view=compact");
     expect(page.url()).not.toContain("access_token");
     expect(await page.evaluate(() => sessionStorage.getItem("junban-access-token"))).toBeNull();
@@ -72,21 +87,19 @@ test("rejects malformed and query-only tokens while immediately scrubbing URL to
 
 test("no-token state shows connection screen", async ({ page }) => {
   await page.goto(server.baseUrl + "/today");
-  // Should show the connection screen, not the app
-  await expect(page.locator("text=No access token found")).toBeVisible();
-  // Should not show the app shell (no task input)
-  await expect(page.getByPlaceholder("Add a task for today...")).not.toBeVisible();
+  await expect(page.getByText(connectionInstruction, { exact: true })).toBeVisible();
+  await expect(taskEntry(page)).not.toBeVisible();
 });
 
 test("same-page connection fragment authenticates without a forced reload", async ({ page }) => {
   await page.goto(server.baseUrl + "/today");
-  await expect(page.getByText("No access token found")).toBeVisible();
+  await expect(page.getByText(connectionInstruction, { exact: true })).toBeVisible();
 
   await page.evaluate((token) => {
     window.location.hash = `access_token=${encodeURIComponent(token)}`;
   }, server.token);
 
-  await expect(page.getByPlaceholder("Add a task for today...")).toBeVisible();
+  await expect(taskEntry(page)).toBeVisible();
   expect(page.url()).not.toContain("access_token");
   expect(await page.evaluate(() => sessionStorage.getItem("junban-access-token"))).toBe(
     server.token,
@@ -96,42 +109,32 @@ test("same-page connection fragment authenticates without a forced reload", asyn
 test("authenticated CRUD: create, edit, complete, uncomplete, delete", async ({ page }) => {
   await authenticate(page);
 
-  // Create a task
-  await page.getByPlaceholder("Add a task for today...").fill("E2E test task");
-  await page.getByPlaceholder("Add a task for today...").press("Enter");
+  await addPlainTask(page, "E2E test task");
   await expect(page.getByText("E2E test task")).toBeVisible({ timeout: 5000 });
 
-  // Open the task detail panel
   await page.getByRole("button", { name: "Edit task: E2E test task" }).click();
 
-  // Edit the title
   const titleInput = page.getByRole("textbox", { name: "Task title", exact: true });
   await titleInput.fill("E2E edited task");
   await page.getByRole("button", { name: "Save" }).click();
 
-  // Close the detail panel
   await page.getByRole("button", { name: "Close task details" }).click();
 
-  // Verify the edited title is visible
   await expect(page.getByText("E2E edited task")).toBeVisible();
 
-  // Open detail panel again for completion toggle
   await page.getByRole("button", { name: "Edit task: E2E edited task" }).click();
   const dialog = page.getByRole("dialog", { name: /Task: E2E edited task/ });
 
-  // Complete the task via the detail panel
   await dialog.getByRole("button", { name: /Complete task: E2E edited task/ }).click();
   await expect(dialog.getByRole("button", { name: /Mark task incomplete/ })).toBeVisible({
     timeout: 5000,
   });
 
-  // Uncomplete via the detail panel
   await dialog.getByRole("button", { name: /Mark task incomplete/ }).click();
   await expect(dialog.getByRole("button", { name: /Complete task: E2E edited task/ })).toBeVisible({
     timeout: 5000,
   });
 
-  // Delete the task (custom confirm dialog — not window.confirm)
   await dialog.getByRole("button", { name: "Delete" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete task" }).click();
   await expect(page.getByRole("alertdialog")).not.toBeVisible();
@@ -144,59 +147,23 @@ test("nullable due-date clearing", async ({ page }) => {
   await authenticate(page);
 
   // Create a task with a due date (it gets today's date by default from Today view)
-  await page.getByPlaceholder("Add a task for today...").fill("Due date clear test");
-  await page.getByPlaceholder("Add a task for today...").press("Enter");
+  await addPlainTask(page, "Due date clear test");
   await expect(page.getByText("Due date clear test")).toBeVisible({ timeout: 5000 });
 
-  // Open detail panel and clear due date
   await page.getByRole("button", { name: "Edit task: Due date clear test" }).click();
   const dialog = page.getByRole("dialog", { name: /Task: Due date clear test/ });
   const dateInput = dialog.locator("#task-due-date");
-  // Clear the controlled date input through the same input path a user exercises.
   await dateInput.fill("");
   await dialog.getByRole("button", { name: "Save" }).click();
   await dialog.getByRole("button", { name: "Close task details" }).click();
 
-  // The task should no longer have a due date shown
-  // (it should move from Today to Inbox since it has no due date)
-  // Navigate to inbox to verify
   await page.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
   await page.waitForSelector("h1");
   await expect(page.getByText("Due date clear test")).toBeVisible();
 
-  // Clean up — open detail and delete from dialog
   await page.getByRole("button", { name: "Edit task: Due date clear test" }).click();
   const clearDialog = page.getByRole("dialog", { name: /Task: Due date clear test/ });
   await clearDialog.getByRole("button", { name: "Delete task" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Delete task" }).click();
-});
-
-test("completion reversal works", async ({ page }) => {
-  await authenticate(page);
-
-  // Create a task
-  await page.getByPlaceholder("Add a task for today...").fill("Reversal test");
-  await page.getByPlaceholder("Add a task for today...").press("Enter");
-  await expect(page.getByText("Reversal test")).toBeVisible({ timeout: 5000 });
-
-  // Open detail panel to complete (detail panel stays open after toggle)
-  await page.getByRole("button", { name: "Edit task: Reversal test" }).click();
-  const dialog = page.getByRole("dialog", { name: /Task: Reversal test/ });
-
-  // Complete
-  await dialog.getByRole("button", { name: /Complete task: Reversal test/ }).click();
-  await expect(dialog.getByRole("button", { name: /Mark task incomplete/ })).toBeVisible({
-    timeout: 5000,
-  });
-
-  // Uncomplete
-  await dialog.getByRole("button", { name: /Mark task incomplete/ }).click();
-  await expect(dialog.getByRole("button", { name: /Complete task: Reversal test/ })).toBeVisible({
-    timeout: 5000,
-  });
-
-  // Clean up
-  await dialog.getByRole("button", { name: "Delete" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete task" }).click();
 });
 
@@ -243,14 +210,13 @@ test("idempotent transport retry: same operation ID does not duplicate", async (
   );
 
   expect(response2.status).toBe(201);
-  // Phase 2 mutation envelope: event.snapshot.task (not Phase 1 body.task).
   expect(response2.body.event.snapshot.task.id).toBe(response1.body.event.snapshot.task.id);
 });
 
 test("unauthorized API calls return 401", async ({ page }) => {
   await page.goto(server.baseUrl + "/today");
   // No token — should show connection screen
-  await expect(page.locator("text=No access token found")).toBeVisible();
+  await expect(page.getByText(connectionInstruction, { exact: true })).toBeVisible();
 
   // Direct API call without auth should fail
   const response = await page.evaluate(async (url) => {
@@ -287,13 +253,12 @@ test("cross-tab SSE convergence covers create, update, completion reversal, and 
 
   await page1.clock.setFixedTime(new Date("2026-07-23T10:30:00-07:00"));
   await page2.clock.setFixedTime(new Date("2026-07-23T10:30:00-07:00"));
-  await page1.goto(appUrlWithToken(server.baseUrl, server.token, "/today"));
+  await page1.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
   await page2.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
   await page1.waitForSelector("h1");
   await page2.waitForSelector("h1");
 
-  await page1.getByPlaceholder("Add a task for today...").fill("Cross-tab convergence test");
-  await page1.getByPlaceholder("Add a task for today...").press("Enter");
+  await addPlainTask(page1, "Cross-tab convergence test");
   await expect(page2.getByText("Cross-tab convergence test")).toBeVisible({ timeout: 10000 });
 
   await page1.getByRole("button", { name: "Edit task: Cross-tab convergence test" }).click();
@@ -332,14 +297,31 @@ test("optimized server restart retains task state for an authenticated reload", 
   page,
 }) => {
   await authenticate(page);
-  await page.getByPlaceholder("Add a task for today...").fill("Restart persistence test");
-  await page.getByPlaceholder("Add a task for today...").press("Enter");
+  await addPlainTask(page, "Restart persistence test");
   await expect(page.getByText("Restart persistence test")).toBeVisible();
 
   await server.restart();
   await page.reload();
   await expect(page.locator("h1")).toBeVisible();
   await expect(page.getByText("Restart persistence test")).toBeVisible();
+});
+
+test("browser fixtures discover and verify their own live server", async () => {
+  const other = await startServer({ seed: false });
+  try {
+    expect(other.baseUrl).not.toBe(server.baseUrl);
+    for (const fixture of [server, other]) {
+      const { address, instance_id } = JSON.parse(
+        await readFile(join(fixture.dataDir, "runtime.json"), "utf8"),
+      ) as { address: string; instance_id: string };
+      expect(fixture.baseUrl).toBe(`http://${address}`);
+      const health = await fetch(`${fixture.baseUrl}/api/v1/health`);
+      expect(health.ok).toBe(true);
+      expect(await health.json()).toMatchObject({ status: "ok", instance_id });
+    }
+  } finally {
+    await other.cleanup();
+  }
 });
 
 test("malformed request returns validation error", async ({ page }) => {
@@ -366,7 +348,7 @@ test("malformed request returns validation error", async ({ page }) => {
   expect(response.body.error.code).toBe("validation_error");
 });
 
-test("board move control is keyboard-operable across sections (P2-FE-008)", async ({ page }) => {
+test("board move control is keyboard-operable across sections", async ({ page }) => {
   await authenticate(page);
 
   const setup = await page.evaluate(
@@ -449,12 +431,14 @@ test("board move control is keyboard-operable across sections (P2-FE-008)", asyn
   await expect(page.getByText("Task moved")).toBeVisible({ timeout: 5000 });
 });
 
-test("templates can be created from Filters & Labels (P2-FE-007)", async ({ page }) => {
+test("templates are owned and created from Settings", async ({ page }) => {
   await authenticate(page);
-  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/filters-labels"));
-  await expect(page.getByRole("heading", { name: "Filters & Labels" })).toBeVisible();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  await settings.getByRole("button", { name: /Templates/ }).click();
 
-  await page.getByRole("button", { name: "New Template" }).click();
+  await settings.getByRole("button", { name: "New Template" }).click();
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("E2E Template");
   await page.getByRole("textbox", { name: "Title Template", exact: true }).fill("Ship {{feature}}");
   await page.getByRole("button", { name: "Create" }).click();
@@ -463,7 +447,30 @@ test("templates can be created from Filters & Labels (P2-FE-007)", async ({ page
   await expect(page.getByText("Ship {{feature}}")).toBeVisible();
 });
 
-// ── Phase 3 functional coverage ─────────────────────────────────────────────
+test("confirmed density changes task-row spacing", async ({ page }) => {
+  await authenticate(page);
+  await addPlainTask(page, "Density test task");
+  const row = page.locator("[data-density-row]").first();
+  await expect(row).toBeVisible();
+
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: /Appearance/ }).click();
+
+  const compact = settings.getByRole("radio", { name: "Compact", exact: true });
+  await settings.getByText("Compact", { exact: true }).click();
+  await expect(compact).toBeChecked();
+  await expect
+    .poll(() => row.evaluate((element) => getComputedStyle(element).paddingTop))
+    .toBe("4px");
+
+  const comfortable = settings.getByRole("radio", { name: "Comfortable", exact: true });
+  await settings.getByText("Comfortable", { exact: true }).click();
+  await expect(comfortable).toBeChecked();
+  await expect
+    .poll(() => row.evaluate((element) => getComputedStyle(element).paddingTop))
+    .toBe("8px");
+});
 
 async function apiJson(
   page: Page,
@@ -626,7 +633,7 @@ test("Plan/EOD/Weekly dialogs focus, escape, and primary actions", async ({ page
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
 
   // Plan My Day
-  await page.getByRole("button", { name: "Plan My Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Plan My Day", exact: true }).click();
   const plan = page.locator('[data-testid="daily-planning-backdrop"] [role="dialog"]');
   await expect(plan).toBeVisible();
   await expect(plan.getByText("Review Overdue")).toBeVisible();
@@ -639,7 +646,7 @@ test("Plan/EOD/Weekly dialogs focus, escape, and primary actions", async ({ page
   await expect(plan).toBeHidden();
 
   // End of Day
-  await page.getByRole("button", { name: "End of Day" }).click();
+  await page.getByRole("main").getByRole("button", { name: "End of Day", exact: true }).click();
   const eod = page.locator('[data-testid="daily-review-backdrop"] [role="dialog"]');
   await expect(eod).toBeVisible();
   await expect(eod.getByText("Today's Wins")).toBeVisible();
@@ -648,7 +655,7 @@ test("Plan/EOD/Weekly dialogs focus, escape, and primary actions", async ({ page
   await expect(eod).toBeHidden();
 
   // Weekly Review
-  await page.getByRole("button", { name: "Weekly Review" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Weekly Review", exact: true }).click();
   const weekly = page.getByRole("dialog").filter({ hasText: "Weekly Review" });
   await expect(weekly).toBeVisible();
   await expect(page.locator('[data-testid="summary-stats"]')).toBeVisible();
@@ -663,6 +670,16 @@ test("Focus Mode all-pending navigation and exit", async ({ page }) => {
   await authenticate(page);
   await page.setViewportSize({ width: 390, height: 844 });
 
+  const currentSettings = await apiJson(page, "GET", "/api/v1/settings");
+  expect(currentSettings.status).toBe(200);
+  const enabled = await apiJson(page, "PATCH", "/api/v1/settings", {
+    features: {
+      ...(currentSettings.body.features as Record<string, unknown>),
+      focus_mode_enabled: true,
+    },
+  });
+  expect(enabled.status).toBe(200);
+
   await apiJson(page, "POST", "/api/v1/tasks", {
     title: "Focus first fixture",
     due_date: "2026-07-23",
@@ -670,7 +687,7 @@ test("Focus Mode all-pending navigation and exit", async ({ page }) => {
   });
   await apiJson(page, "POST", "/api/v1/tasks", {
     title: "Focus second fixture",
-    due_date: "2026-07-23",
+    due_date: "2001-01-01",
     priority: 2,
   });
 
@@ -679,28 +696,35 @@ test("Focus Mode all-pending navigation and exit", async ({ page }) => {
   await expect(focus).toBeVisible({ timeout: 10_000 });
   await expect(focus.getByText("Focus Mode", { exact: true })).toBeVisible();
 
+  const overdueNudge = page.getByRole("alert").filter({ hasText: /overdue tasks?/i });
+  await expect(overdueNudge).toBeHidden();
   // Navigate through pending tasks without completing.
-  const skip = focus.getByRole("button", { name: /Skip|Next/i });
-  if (await skip.isVisible().catch(() => false)) {
-    await skip.click();
-  }
+  await expect(focus.getByText(/^1\/\d+$/)).toBeVisible();
+  await focus.getByRole("button", { name: "Skip to next task" }).click();
+  await expect(focus.getByText(/^2\/\d+$/)).toBeVisible();
   await focus.getByRole("button", { name: /Exit focus mode|Exit Focus Mode/i }).click();
   await expect(focus).toBeHidden({ timeout: 10_000 });
   expect(page.url()).not.toContain("focus=1");
+  await expect(overdueNudge).toBeVisible();
 });
 
 test("task reminder and recurrence editing", async ({ page }) => {
   await authenticate(page);
 
+  const now = new Date();
+  const serverToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate(),
+  ).padStart(2, "0")}`;
   const created = await apiJson(page, "POST", "/api/v1/tasks", {
     title: "Reminder recurrence fixture",
-    due_date: "2026-07-23",
+    due_date: serverToday,
     priority: 1,
     recurrence_rule: "daily",
   });
   const taskId = mutationId(created.body, "task");
+  // A month ahead of the real clock, so the live server never delivers it mid-run.
   await apiJson(page, "POST", `/api/v1/tasks/${taskId}/reminders/reschedule`, {
-    remind_at: "2026-12-15T15:00:00.000Z",
+    remind_at: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(),
   });
 
   await page.goto(appUrlWithToken(server.baseUrl, server.token, "/today"));
@@ -711,155 +735,26 @@ test("task reminder and recurrence editing", async ({ page }) => {
   await expect(dialog.getByText("Recurrence", { exact: true })).toBeVisible();
   await expect(dialog.getByText(/Daily/i).first()).toBeVisible();
 
-  // Change recurrence through the accessible legacy picker and save.
   await dialog.getByRole("button", { name: "Recurrence", exact: true }).click();
   const recurrencePicker = page.getByRole("dialog", { name: "Recurrence", exact: true });
   await expect(recurrencePicker).toBeVisible();
   await recurrencePicker.getByRole("button", { name: "Weekly", exact: true }).click();
-  const save = dialog.getByRole("button", { name: "Save" });
-  if (await save.isVisible().catch(() => false)) {
-    await save.click();
-  }
+  await expect(recurrencePicker).toBeHidden();
+  await expect(dialog.getByRole("button", { name: "Recurrence", exact: true })).toHaveText(
+    "Weekly",
+  );
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect
+    .poll(async () => (await apiJson(page, "GET", `/api/v1/tasks/${taskId}`)).body.recurrence_rule)
+    .toBe("weekly");
 
-  // Clear reminder through the dedicated control when present.
   const clearReminder = dialog.getByRole("button", { name: "Clear reminder" });
-  if (await clearReminder.isVisible().catch(() => false)) {
-    await clearReminder.click();
-    await expect(clearReminder).toBeHidden({ timeout: 10_000 });
-    await expect(dialog.getByLabel(/Set reminder|Edit reminder/)).toBeVisible();
-  }
-});
-
-test("reminder owner lease wake/claim/settle fallback with deterministic interception", async ({
-  page,
-}) => {
-  await authenticate(page);
-
-  // Deterministic control-plane responses — no real-time polling.
-  let leaseCalls = 0;
-  let claimCalls = 0;
-  let settleCalls = 0;
-  await page.route("**/api/v1/reminders/**", async (route) => {
-    const url = route.request().url();
-    const method = route.request().method();
-    if (method === "POST" && url.endsWith("/reminders/lease")) {
-      leaseCalls += 1;
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          fence_term: "test-fence-term",
-          expires_at: "2026-07-23T10:31:30.000Z",
-          owner_id: "test-owner",
-        }),
-      });
-      return;
-    }
-    if (method === "POST" && url.endsWith("/reminders/lease/renew")) {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          fence_term: "test-fence-term",
-          expires_at: "2026-07-23T10:32:00.000Z",
-          owner_id: "test-owner",
-        }),
-      });
-      return;
-    }
-    if (method === "POST" && url.endsWith("/reminders/claim")) {
-      claimCalls += 1;
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          reminders: [
-            {
-              task_id: "00000000-0000-4000-8000-000000000099",
-              remind_at: "2026-07-23T10:30:00.000Z",
-              channels: ["in_app"],
-              claim_expires_at: "2026-07-23T10:31:30.000Z",
-            },
-          ],
-        }),
-      });
-      return;
-    }
-    if (method === "POST" && url.includes("/reminders/settle/")) {
-      settleCalls += 1;
-      await route.fulfill({ status: 204, body: "" });
-      return;
-    }
-    if (method === "POST" && url.endsWith("/reminders/lease/release")) {
-      await route.fulfill({ status: 204, body: "" });
-      return;
-    }
-    await route.continue();
-  });
-
-  // Task presentation lookup used after claim.
-  await page.route("**/api/v1/tasks/00000000-0000-4000-8000-000000000099", async (route) => {
-    if (route.request().method() === "GET") {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          id: "00000000-0000-4000-8000-000000000099",
-          title: "Intercepted reminder task",
-          description: "",
-          status: "pending",
-          someday: false,
-          sort_order: 0,
-          revision: 1,
-          tag_ids: [],
-          created_at: "2026-07-23T10:00:00.000Z",
-          updated_at: "2026-07-23T10:00:00.000Z",
-          remind_at: "2026-07-23T10:30:00.000Z",
-        }),
-      });
-      return;
-    }
-    await route.continue();
-  });
-
-  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/today"));
-  await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
-
-  // Drive the owner path by emitting a synthetic reminders_due wake if the
-  // client exposes EventSource-like handling; otherwise call claim via evaluate
-  // after lease acquisition is observed.
-  await page.waitForTimeout(500);
-  await page.evaluate(async () => {
-    // Best-effort: if the delivery hook already claimed, do nothing.
-    // Otherwise poke a claim through the same authenticated session.
-    try {
-      await fetch("/api/v1/reminders/lease", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
-      await fetch("/api/v1/reminders/claim", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fence_term: "test-fence-term", limit: 20 }),
-      });
-      await fetch("/api/v1/reminders/settle/delivered", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fence_term: "test-fence-term",
-          task_id: "00000000-0000-4000-8000-000000000099",
-          remind_at: "2026-07-23T10:30:00.000Z",
-          channel: "in_app",
-        }),
-      });
-    } catch {
-      // Interception still records the attempted control-plane calls.
-    }
-  });
-
-  await expect.poll(() => leaseCalls + claimCalls + settleCalls).toBeGreaterThan(0);
-  expect(leaseCalls + claimCalls + settleCalls).toBeGreaterThan(0);
+  await clearReminder.click();
+  await expect(clearReminder).toBeHidden({ timeout: 10_000 });
+  await expect(dialog.getByRole("button", { name: "Set reminder" })).toBeVisible();
+  const saved = await apiJson(page, "GET", `/api/v1/tasks/${taskId}`);
+  expect(saved.body.remind_at ?? null).toBeNull();
+  expect(saved.body.recurrence_rule).toBe("weekly");
 });
 
 test("Smart Nudge session dismissal", async ({ page }) => {
@@ -876,15 +771,6 @@ test("Smart Nudge session dismissal", async ({ page }) => {
     timeout: 10_000,
   });
 
-  for (let attempt = 0; attempt < 10; attempt++) {
-    if (page.clock?.fastForward) {
-      await page.clock.fastForward(1000).catch(() => {});
-    }
-    const toast = page.getByRole("alert").filter({ hasText: /overdue/i });
-    if (await toast.isVisible().catch(() => false)) break;
-    await page.waitForTimeout(300);
-  }
-
   const toast = page.getByRole("alert").filter({ hasText: /overdue/i });
   await expect(toast).toBeVisible({ timeout: 10_000 });
   await toast.getByRole("button", { name: "Dismiss", exact: true }).click();
@@ -893,16 +779,28 @@ test("Smart Nudge session dismissal", async ({ page }) => {
   // Session-local: in-app navigation keeps the dismissal for this tab session.
   await page
     .getByRole("navigation", { name: "Views" })
-    .getByRole("button", { name: "Today" })
+    .getByRole("link", { name: "Today" })
     .click();
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
-  await page
-    .getByRole("navigation", { name: "Views" })
-    .getByRole("button", { name: "Stats" })
-    .click();
+  const views = page.getByRole("navigation", { name: "Views" });
+  await views.getByRole("button", { name: "More views", exact: true }).click();
+  await views.getByRole("link", { name: "Stats" }).click();
   await expect(page.getByRole("heading", { name: /Productivity/i })).toBeVisible();
-  await page.waitForTimeout(1500);
-  await expect(page.getByRole("alert").filter({ hasText: /overdue/i })).toHaveCount(0);
+
+  // A new revision makes the shell read the nudges again; the dismissed one must stay hidden.
+  const reread = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/v1/nudges" && response.ok(),
+  );
+  await apiJson(page, "POST", "/api/v1/tasks", {
+    title: "Second overdue nudge fixture",
+    due_date: "2026-07-21",
+    priority: 1,
+  });
+  await reread;
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  await expect(toast).toHaveCount(0);
 });
 
 test("timeblocking Day/Week CRUD move resize replan and slot membership without civil drift", async ({
@@ -945,7 +843,7 @@ test("timeblocking Day/Week CRUD move resize replan and slot membership without 
     start: "10:00",
     end: "11:00",
   });
-  expect(moved.status).toBeLessThan(300);
+  expect(moved.status).toBe(200);
   const movedBlock = (
     moved.body as {
       event?: { snapshot?: { time_block?: { date?: string; start?: string; end?: string } } };
@@ -960,7 +858,7 @@ test("timeblocking Day/Week CRUD move resize replan and slot membership without 
     start: "10:00",
     end: "11:30",
   });
-  expect(resized.status).toBeLessThan(300);
+  expect(resized.status).toBe(200);
   const resizedBlock = (
     resized.body as { event?: { snapshot?: { time_block?: { date?: string; end?: string } } } }
   ).event?.snapshot?.time_block;
@@ -985,33 +883,66 @@ test("timeblocking Day/Week CRUD move resize replan and slot membership without 
   await selectTbMode("Week");
   await expect(page.getByText("Timeblock fixture task").first()).toBeVisible({ timeout: 10_000 });
 
-  // Keyboard move affordance on selection.
+  // Keyboard move affordance on selection: one step of the default 15-minute grid.
   await selectTbMode("Day");
   const card = page
     .locator('[data-testid^="time-block-"]')
     .filter({ hasText: "Timeblock fixture task" })
     .first();
   await card.click();
-  const earlier = page.getByRole("button", { name: "Move earlier" });
-  if (await earlier.isVisible().catch(() => false)) {
-    await earlier.click();
-    await expect(page.getByTestId("timeblocking-view")).toBeVisible();
-  }
+  await page.getByRole("button", { name: "Move earlier", exact: true }).click();
+  const blockOn = async (date: string, id = blockId) => {
+    const list = await apiJson(page, "GET", `/api/v1/time-blocks?from=${date}&to=${date}`);
+    const blocks = list.body.time_blocks as Array<{
+      id: string;
+      date: string;
+      start: string;
+      end: string;
+    }>;
+    return blocks.find((candidate) => candidate.id === id);
+  };
+  await expect
+    .poll(async () => {
+      const block = await blockOn("2026-07-23");
+      return block && [block.start.slice(0, 5), block.end.slice(0, 5)];
+    })
+    .toEqual(["09:45", "11:15"]);
 
-  // Replan commits exactly the authoritative preview that the user reviewed.
+  // Replan commits exactly the authoritative preview that the user reviewed. The replan window
+  // is the days before the server's today, so the block goes on that server-relative yesterday.
+  const asOfDate = (await apiJson(page, "GET", "/api/v1/time-blocks/replan/preview")).body
+    .as_of_date as string;
+  const yesterday = new Date(`${asOfDate}T12:00:00Z`);
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  const missed = await apiJson(page, "POST", "/api/v1/time-blocks", {
+    title: "Missed block",
+    task_id: taskId,
+    date: yesterday.toISOString().slice(0, 10),
+    start: "09:00",
+    end: "10:00",
+    color: "#6366f1",
+    locked: false,
+  });
+  const missedId = mutationId(missed.body, "time_block");
   const preview = await apiJson(page, "GET", "/api/v1/time-blocks/replan/preview");
-  expect(preview.status).toBeLessThan(300);
+  expect(preview.status).toBe(200);
+  expect(preview.body.as_of_date).toBe(asOfDate);
+  expect(preview.body.candidate_ids).toContain(missedId);
   const replan = await apiJson(page, "POST", "/api/v1/time-blocks/replan", {
     action: "move_to_today",
-    expected_as_of_date: preview.body.as_of_date,
+    expected_as_of_date: asOfDate,
     expected_candidate_ids: preview.body.candidate_ids,
   });
-  expect(replan.status).toBeLessThan(300);
+  expect(replan.status).toBe(200);
+  expect((await blockOn(asOfDate, missedId))?.date).toBe(asOfDate);
 
-  // Slot membership unique append is idempotent / conflict-safe on second add.
+  // A second append of the same task is a no-op: the slot keeps one membership.
   const secondAppend = await apiJson(page, "POST", `/api/v1/time-slots/${slotId}/tasks`, {
     task_id: taskId,
   });
-  // Either success replay or a structured conflict/validation — never a 5xx.
-  expect(secondAppend.status).toBeLessThan(500);
+  expect(secondAppend.status).toBe(200);
+  const appendedSlot = (
+    secondAppend.body as { event?: { snapshot?: { time_slot?: { task_ids?: string[] } } } }
+  ).event?.snapshot?.time_slot;
+  expect(appendedSlot?.task_ids).toEqual([taskId]);
 });

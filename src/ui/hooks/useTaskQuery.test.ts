@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommittedEventDto, TaskDto } from "../api/client";
-import { applyTaskEventToList, nextStateFromListSnapshot, removeTasksByIds } from "./useTaskQuery";
+import { applyTaskEventToList, removeTasksByIds } from "./useTaskQuery";
 
 function makeTask(overrides: Partial<TaskDto> & Pick<TaskDto, "id" | "title">): TaskDto {
   return {
@@ -30,37 +30,12 @@ function makeEvent(
     operation_id: "op-test-1",
     revision,
     affected: task ? { task_ids: [task.id] } : {},
-    resync: { tasks: false, catalog: false },
+    resync: { tasks: false, catalog: false, settings: false },
     primary: task ? { resource_type: "task", id: task.id } : null,
     snapshot: task ? { resource_type: "task", task } : null,
     ...overrides,
   };
 }
-
-describe("pagination snapshot helpers", () => {
-  it("rejects stale pages and keeps next_cursor metadata", () => {
-    const accepted = nextStateFromListSnapshot(2, {
-      revision: 4,
-      as_of_date: "2026-07-29",
-      tasks: [makeTask({ id: "a", title: "A", revision: 4 })],
-      next_cursor: "cursor-2",
-    });
-    expect(accepted).toEqual({
-      revision: 4,
-      as_of_date: "2026-07-29",
-      tasks: [makeTask({ id: "a", title: "A", revision: 4 })],
-      next_cursor: "cursor-2",
-    });
-    expect(
-      nextStateFromListSnapshot(4, {
-        revision: 3,
-        as_of_date: "2026-07-29",
-        tasks: [],
-        next_cursor: null,
-      }),
-    ).toBeNull();
-  });
-});
 
 describe("applyTaskEventToList", () => {
   it("removes deleted ids without a full refresh when resync.tasks is false", () => {
@@ -71,7 +46,7 @@ describe("applyTaskEventToList", () => {
       event_type: "task.deleted",
       occurred_at: "2026-07-28T00:00:00Z",
       affected: { task_ids: ["a"] },
-      resync: { tasks: false, catalog: false },
+      resync: { tasks: false, catalog: false, settings: false },
       snapshot: null,
       primary: { resource_type: "task", id: "a" },
     });
@@ -88,7 +63,7 @@ describe("applyTaskEventToList", () => {
       event_type: "task.completed",
       occurred_at: "2026-07-28T00:00:00Z",
       affected: { task_ids: ["a", "child"] },
-      resync: { tasks: true, catalog: false },
+      resync: { tasks: true, catalog: false, settings: false },
       snapshot: null,
       primary: { resource_type: "task", id: "a" },
     });

@@ -1,0 +1,298 @@
+group,source,case,result
+approved/visual-product,product-visual.spec.ts,connection instructions collapsed then expanded by keyboard,passed
+approved/visual-product,product-visual.spec.ts,a pristine Today teaches inline entry without opening a modal,passed
+approved/visual-product,product-visual.spec.ts,seeded production Today shows the tasks for a real project day,skipped
+approved/visual-product,product-visual.spec.ts,the workspace keeps its rows when live updates pause,passed
+approved/visual-product,product-visual.spec.ts,checking a downloaded backup and opening the restore confirmation are separate,passed
+approved/visual-product,product-visual.spec.ts,the task editor shows the recurrence and device-local snooze options,passed
+approved/visual-product,product-visual.spec.ts,inline Today shows the corrected title before adding,passed
+approved/visual-product,product-visual.spec.ts,Extensions shows a keyboard-reachable author guide without enabling anything,passed
+approved/visual-product,product-visual.spec.ts,the inline correction fits at a 200%-equivalent CSS viewport in Nord,passed
+approved/visual-product,product-visual.spec.ts,uncertain save keeps the draft and the five navigation targets,passed
+approved/visual-product,product-visual.spec.ts,a real nudge fits above the five mobile navigation targets,passed
+approved/visual-product,product-visual.spec.ts,More opens in the phone menu while projects stay reachable,passed
+approved/visual-product,product-visual.spec.ts,modal Quick Add uses the same touch correction,passed
+approved/visual-product,product-visual.spec.ts,Calendar Week shows a readable selected lane and its neighbor in light,passed
+approved/visual-product,product-visual.spec.ts,Calendar Week shows a readable selected lane and its neighbor in dark,passed
+approved/visual-product,product-visual.spec.ts,an empty board lane visibly peeks into the populated next lane,passed
+approved/visual-product,product-visual.spec.ts,connection details stay reachable on a short narrow phone,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: today-org-desktop-light,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: inbox-org-desktop-dark,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: today-org-mobile-light,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: upcoming-desktop-dark,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: project-list-desktop-light,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: project-board-nord,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: cancelled-desktop-light,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: task-detail-desktop-dark,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: filters-labels-desktop-dark,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: command-palette-desktop-light,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: mobile-drawer-dark,passed
+approved/visual-phase-2,visual-phase-2.spec.ts,visual phase-2: quick-add-template-light,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: calendar-day-desktop-light,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: calendar-week-desktop-dark,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: calendar-month-mobile-light,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: matrix-desktop-nord,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: plan-my-day-desktop-light,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: end-of-day-desktop-dark,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: weekly-review-desktop-light,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: focus-mobile-light,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: task-reminder-recurrence-desktop-light,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: stats-smart-nudge-desktop-light,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: timeblocking-day-slots-desktop-light,passed
+approved/visual-phase-3,visual-phase-3.spec.ts,visual phase-3: timeblocking-week-desktop-dark,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,phase 4 legacy authority files match their immutable manifest,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: essentials-desktop-light,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: appearance-desktop-dark,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: features-desktop-light,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: keyboard-desktop-dark,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: templates-desktop-light,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: data-desktop-light,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: hosted-desktop-dark,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: diagnostics-desktop-light,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: data-mobile-light,passed
+approved/visual-phase-4,visual-phase-4.spec.ts,visual phase-4: appearance-mobile-dark,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,phase 6 legacy authority files match their immutable manifest,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: ai-not-configured-panel-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: ai-welcome-briefing-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: ai-conversation-tools-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: ai-chat-history-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: ai-mobile-view-nav-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: settings-ai-unconfigured-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: settings-ai-configured-masked-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: settings-voice-defaults-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: settings-voice-cloud-desktop-dark,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: ptt-listening-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: ptt-transcribing-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: ptt-error-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: vad-grace-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: voice-call-states-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: focused-task-launch-desktop-light,passed
+approved/visual-phase-6,visual-phase-6.spec.ts,visual phase-6: onboarding-step-ai-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: settings-extensions-main-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: settings-extensions-safety-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: settings-extensions-permission-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: registry-browser-list-detail-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: registry-browser-empty-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: registry-browser-loading-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: registry-browser-error-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: plugin-settings-pomodoro-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: pomodoro-view-status-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: declarative-panel-action-desktop-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: settings-extensions-mobile-category-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: settings-extensions-mobile-detail-light,passed
+approved/visual-phase-7,visual-phase-7.spec.ts,phase-7 visual: pomodoro-view-status-desktop-dark,passed
+approved/axe,axe.spec.ts,axe: Today desktop has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Inbox desktop has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Today mobile has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Inbox mobile has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: 320x240 representative check has no serious/critical violations,passed
+approved/axe,axe.spec.ts,keyboard: navigation and skip focus main; the next control keeps its visible focus,passed
+approved/axe,axe.spec.ts,keyboard: task input is focusable and operable,passed
+approved/axe,axe.spec.ts,"keyboard: task dialog traps focus, escapes, and restores its opener",passed
+approved/axe,axe.spec.ts,"a11y: mobile drawer traps focus, escapes, and restores menu trigger (P2-A11Y-001)",passed
+approved/axe,axe.spec.ts,a11y: command palette combobox is labelled without nested option buttons (P2-A11Y-006),passed
+approved/axe,axe.spec.ts,a11y: Add Project closes on Escape (P2-A11Y-004),passed
+approved/axe,axe.spec.ts,axe: Calendar desktop has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Calendar mobile has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Matrix desktop has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Stats desktop has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Timeblocking desktop has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Dopamine Menu desktop has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Matrix mobile has no serious/critical violations,passed
+approved/axe,axe.spec.ts,axe: Timeblocking mobile has no serious/critical violations,passed
+approved/axe,axe.spec.ts,"a11y: Plan My Day dialog name, focus containment, shell inert, keyboard controls",failed
+approved/axe,axe.spec.ts,"a11y: End of Day dialog name, focus containment, shell inert, keyboard controls",failed
+approved/axe,axe.spec.ts,"a11y: Weekly Review dialog name, focus containment, shell inert, keyboard controls",failed
+approved/axe,axe.spec.ts,"a11y: Focus Mode dialog name, focus containment, shell inert, keyboard controls",passed
+approved/axe,axe.spec.ts,axe: Plan My Day open dialog has no serious/critical violations,failed
+approved/axe,axe.spec.ts,axe: End of Day open dialog has no serious/critical violations,failed
+approved/axe,axe.spec.ts,axe: Weekly Review open dialog has no serious/critical violations,failed
+approved/axe,axe.spec.ts,axe: Focus Mode open dialog has no serious/critical violations,passed
+approved/axe,axe.spec.ts,a11y: Settings desktop dialog isolates the shell and restores focus,passed
+approved/axe,axe.spec.ts,axe: Settings mobile detail has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: ai-welcome-briefing-desktop-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: ai-conversation-tools-desktop-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: ai-chat-history-desktop-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: settings-ai-unconfigured-desktop-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: settings-voice-defaults-desktop-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: ptt-error-desktop-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: ptt-listening-desktop-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: vad-grace-desktop-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: voice-call-states-desktop-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,axe phase-6: ai-mobile-view-nav-light has no serious/critical violations,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,a11y phase-6: history close control and list semantics,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,a11y phase-6: PTT error guidance and retry are keyboard reachable,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,a11y phase-6: call overlay End control is distinct and labelled,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,a11y phase-6: settings keyboard path reaches AI provider control,passed
+approved/axe-phase-6,axe-phase-6.spec.ts,a11y phase-6: mobile AI nav raised control is named,passed
+renderer/functional,desktop-renderer.functional.spec.ts,the desktop titlebar follows the theme and reads window state from named native controls,passed
+renderer/functional,rc-capture.spec.ts,a weekly template creates two independent recurring tasks with different variables,passed
+renderer/functional,rc-triage.spec.ts,row menu is readable and keyboard-operable at 390px,passed
+renderer/functional,rc-triage.spec.ts,row menu is readable and keyboard-operable at 1280px,passed
+hosted/functional,functional.spec.ts,"authenticated CRUD: create, edit, complete, uncomplete, delete",passed
+hosted/functional,functional.spec.ts,nullable due-date clearing,passed
+hosted/functional,functional.spec.ts,idempotent transport retry: same operation ID does not duplicate,passed
+hosted/functional,functional.spec.ts,"cross-tab SSE convergence covers create, update, completion reversal, and delete",passed
+hosted/functional,functional.spec.ts,board move control is keyboard-operable across sections (P2-FE-008),passed
+hosted/functional,functional.spec.ts,confirmed density changes task-row spacing (P4-UI-R1),passed
+hosted/functional,functional.spec.ts,calendar Day/Week/Month modes and project-filter reuse,passed
+hosted/functional,functional.spec.ts,matrix pointer/keyboard equivalent move and awaited failure,passed
+hosted/functional,functional.spec.ts,"Plan/EOD/Weekly dialogs focus, escape, and primary actions",passed
+hosted/functional,functional.spec.ts,Focus Mode all-pending navigation and exit,passed
+hosted/functional,functional.spec.ts,task reminder and recurrence editing,passed
+hosted/functional,functional.spec.ts,Smart Nudge session dismissal,passed
+hosted/functional,functional.spec.ts,timeblocking Day/Week CRUD move resize replan and slot membership without civil drift,passed
+hosted/functional,product-backup.spec.ts,checks a real download on mobile without changing live tasks or requiring a restart,passed
+hosted/functional,product-backup.spec.ts,reopening Data replays a lost import reply without adding the tasks twice,passed
+hosted/functional,product-backup.spec.ts,"cancels without uploading, then restores into a different disposable profile only after consent",passed
+hosted/functional,product-planning.spec.ts,Escape discards an unsaved description before a later due-date save,passed
+hosted/functional,product-planning.spec.ts,"the short-month successor keeps its anchor through edit, completion and Undo",passed
+hosted/functional,product-planning.spec.ts,tomorrow snoozes to 09:00 across spring DST without changing the due date,passed
+hosted/functional,product-planning.spec.ts,"Board peeks at the next column, stays scrolled after a live edit and can move to the empty lane",passed
+hosted/functional,product-shell.spec.ts,a write before live updates connect keeps its draft and a deliberate new save gets a new key,passed
+hosted/functional,product-shell.spec.ts,"a denied write is not a sign-out, and an interruption before commit preserves the draft",passed
+hosted/functional,workspace-quality.spec.ts,"verified signed plugin command opens by keyboard, validates IDs, and reports real results",passed
+hosted/functional,workspace-quality.spec.ts,a signed Pomodoro cold link and its status update through four fenced actions,passed
+hosted/functional,workspace-quality.spec.ts,search to task details closes with Escape and returns focus to the search opener,passed
+hosted/functional,workspace-quality.spec.ts,two tabs merge untouched task fields and the direct task page remains nonmodal,passed
+hosted/functional,workspace-quality.spec.ts,"New York keeps deadline instant, clears both due fields, and uses server Today",passed
+hosted/functional,workspace-quality.spec.ts,project paging preserves concurrently moved hidden siblings and reaches later pages,passed
+hosted/functional,workspace-quality.spec.ts,project reorder keeps a hidden completion undoable,passed
+hosted/functional,workspace-quality.spec.ts,"Matrix offers Retry after a failed read, and cancelled tasks are not completed",passed
+hosted/functional,workspace-quality.spec.ts,the displayed filter example matches an overdue P1 with the work label,passed
+hosted/functional,workspace-quality.spec.ts,hosted settings keep CLI pins read-only and retain a rejected custom draft,passed
+hosted/functional,workspace-quality.spec.ts,"warning and error text have 4.5:1 contrast on actual light, dark and Nord surfaces",passed
+hosted/functional,workspace-quality.spec.ts,AI URL prompt is only a draft with voice auto-send enabled,passed
+voice/functional-phase-6-voice,functional-phase-6-voice.spec.ts,phase-6 fixture scenes never initialize physical mic or provider network,passed
+voice/functional-phase-6-voice,functional-phase-6-voice.spec.ts,phase-6 PTT permission denied shows guidance without logging secrets,passed
+voice/functional-phase-6-voice,functional-phase-6-voice.spec.ts,phase-6 call End control cleans up without automatic retry,passed
+voice/lazy-network-phase-6,lazy-network-phase-6.spec.ts,ordinary / initial load fetches no AI/voice/local-model chunks or model origins,passed
+voice/lazy-network-phase-6,lazy-network-phase-6.spec.ts,AI and Voice settings chunks appear only after opening those surfaces,passed
+restored,rc-ai-workflows.spec.ts,offline extraction cancels without writes and creates only the reviewed task,passed
+restored,rc-capture.spec.ts,"inline saves the reviewed owner clock, spoken repeats and guide fields",passed
+restored,rc-capture.spec.ts,"modal saves the reviewed owner clock, spoken repeats and guide fields",passed
+restored,rc-capture.spec.ts,a weekly template creates two independent recurring tasks with different variables,passed
+restored,rc-diagnostics.spec.ts,copies a private support report manually and clears retained errors across reloads,passed
+restored,rc-forced-colors.spec.ts,Today nudge and Add task labels remain readable in forced colors,passed
+restored,rc-organization.spec.ts,saved filter edits and deletion follow its open deep link in another tab,passed
+restored,rc-organization.spec.ts,"opening a label by keyboard or pointer uses its ID, not its query-like name",passed
+restored,rc-organization.spec.ts,"project hierarchy, icon, color and archive survive reopening without removing tasks",passed
+restored,rc-organization.spec.ts,section rename and order persist and deletion keeps the assigned task,passed
+restored,rc-organization.spec.ts,pinned views survive reload and project progress follows another client's completion,passed
+restored,rc-organization.spec.ts,turning off sections and board keeps section tasks accessible and restores their grouping,passed
+restored,rc-planning.spec.ts,"Quick Wins draws eligible tasks, redraws without repeating and opens the keyboard selection",passed
+restored,rc-planning.spec.ts,"Today draws eligible tasks, redraws without repeating and opens the keyboard selection",passed
+restored,rc-plugin-keyboard.spec.ts,mobile plugin detail keeps keyboard focus on its own controls,passed
+restored,rc-plugin-keyboard.spec.ts,desktop install keeps keyboard focus through permission review,passed
+restored,rc-presets.spec.ts,skipping inline setup keeps the capture draft and never writes workspace choices,passed
+restored,rc-presets.spec.ts,a first-run preset and appearance survive reopening without enabling AI,passed
+restored,rc-presets.spec.ts,hiding and restoring deadlines keeps the original task deadline,passed
+restored,rc-settings-interactions.spec.ts,Enter sets the custom repeat without saving the template,passed
+restored,rc-settings-interactions.spec.ts,Inbox waits for saved key bindings before dispatching shortcuts,passed
+restored,rc-settings-interactions.spec.ts,tabbing to Restore while the overdue nudge is visible keeps its label clear,passed
+restored,rc-settings-interactions.spec.ts,plugin glyph backgrounds follow the active theme,passed
+restored,rc-timeblocking.spec.ts,"without a provider, preview around locked work, cancel, reject a stale schedule and resume reviewed blocks after a lost reply",passed
+restored,rc-timeblocking.spec.ts,focus uses the recurring occurrence’s actual remaining time across the New York fall fold,passed
+restored,rc-triage.spec.ts,dragging the Move grip transfers the intended card and keeps keyboard Move available,passed
+restored,rc-triage.spec.ts,j and k focus visible rows; detail arrows guard drafts and return focus to the last row,passed
+restored,rc-triage.spec.ts,keyboard and pointer menus duplicate independently and copy only the original task URL,passed
+restored,rc-triage.spec.ts,Undo on Task duplicated removes the copy and its reminder together,passed
+restored,rc-triage.spec.ts,duplicating February preserves the monthly anchor and empty planning fields,passed
+restored,rc-triage.spec.ts,a task with a maximum-length title can be duplicated,passed
+restored,rc-triage.spec.ts,row menu is readable and keyboard-operable at 390px,passed
+restored,rc-triage.spec.ts,row menu is readable and keyboard-operable at 1280px,passed
+restored,rc-triage.spec.ts,"only a confirmed completion animates, including after the row leaves the list",passed
+restored,rc-triage.spec.ts,initial main focus waits until the workspace's project shortcut is usable,passed
+restored,rc-triage.spec.ts,hidden views and chords stay out of commands without disabling task keys or theme,passed
+restored,rc-triage.spec.ts,"relative menu dates use the owner day, including weekday shortcuts",passed
+restored,rc-triage.spec.ts,"relative menu dates use the owner day, including weekday shortcuts",passed
+component,useAiConversation.test.tsx,session rename/delete/clear and approval decisions retain identity across ambiguous errors,passed
+component,useAiConversation.test.tsx,session switch and unmount fence late stream callbacks; stop cancels before abort,passed
+component,BulkActionBar.test.tsx,"sends the selected catalog tag UUID, never free text",passed
+component,DailyPlanningModal.test.tsx,enforces max 3 focus selection and session Set Aside exclusions,passed
+component,TaskDetailPanel.test.tsx,saves all draft field changes in one PATCH when Save is pressed,passed
+component,TaskDetailPanel.test.tsx,sets parent via focused search without destroying a dirty draft (P2-FE-008),passed
+component,TaskDetailPanel.test.tsx,creates a subtask with parent_id through create mutation (P2-FE-008),passed
+component,TaskDetailPanel.test.tsx,resolves relation titles and supports add/remove (P2-FE-008),passed
+component,TaskDetailPanel.test.tsx,refreshes activity after adding a comment and when selecting the Activity tab,passed
+component,TaskList.hierarchy.test.tsx,wires indent/outdent keyboard actions on the drag handle,passed
+component,TaskList.reorder.test.tsx,moves a middle task up and down via Alt+Arrow keys,passed
+component,WeeklyReviewModal.test.tsx,renders the Rust default Sunday week range and aggregate facts,passed
+component,FilterView.test.tsx,distinguishes loading and recoverable catalog failure from a confirmed missing filter,passed
+component,Timeblocking.test.tsx,navigates by the selected column count across a month boundary,passed
+component,Timeblocking.test.tsx,reopens minute-accurate gear preferences and uses them for a snapped unsized gesture,passed
+component,Timeblocking.test.tsx,duplicates a block after its end and pastes a fresh copy onto the next day by keyboard,passed
+component,Timeblocking.test.tsx,clears only the selected slot’s task membership,passed
+component,Timeblocking.test.tsx,labels series editing and mutates the owner id for virtual occurrences,passed
+component,Timeblocking.test.tsx,surfaces locked replan semantics and awaits replan failures,passed
+component,useVoiceController.test.tsx,cancels a pending native push-to-talk grant when the user stops before permission,passed
+component,voice-runtime.test.ts,endCall is idempotent when idle and does not resume after a late fence check,passed
+restored-rust,cargo test,canonical_ids_are_snake_case_with_safe_parse_aliases,passed
+restored-rust,cargo test,inventory_includes_deepseek_and_excludes_xai,passed
+restored-rust,cargo test,gemini_cannot_resolve_a_loopback_origin,passed
+restored-rust,cargo test,every_domain_preset_has_exactly_one_runtime_descriptor,passed
+restored-rust,cargo test,default_factory_has_zero_client_construction,passed
+restored-rust,cargo test,gemini_continuation_preserves_names_and_optional_ids,passed
+restored-rust,cargo test,lm_studio_actions_use_installed_key_and_actual_instance_only_on_loopback,passed
+restored-rust,cargo test,cancel_stops_stream_before_late_effects,passed
+restored-rust,cargo test,lm_studio_discovery_falls_back_when_native_listing_has_no_usable_models,passed
+restored-rust,cargo test,lm_studio_load_waits_up_to_two_minutes_for_confirmation,passed
+restored-rust,cargo test,fragmented_openai_sse_normalizes_across_utf8_and_chunk_boundaries,passed
+restored-rust,cargo test,sensitive_error_redaction_strips_secrets,passed
+restored-rust,cargo test,no_retry_after_body_acceptance_and_retry_after_is_capped,passed
+restored-rust,cargo test,done_terminates_and_timeout_maps_cleanly,passed
+restored-rust,cargo test,rejects_malformed_unknown_and_oversized_frames,passed
+restored-rust,cargo test,quick_entry_duplicate_tags_and_order_independence,passed
+restored-rust,cargo test,quick_entry_duration_rounds_hours_and_combines_minutes,passed
+restored-rust,cargo test,quick_entry_does_not_turn_unsupported_recurrence_into_a_one_off,passed
+restored-rust,cargo test,quick_entry_guide_preserves_the_local_clock_and_exact_source_spans,passed
+restored-rust,cargo test,quick_entry_iso_and_relative_dates,passed
+restored-rust,cargo test,quick_entry_deadlines_do_not_steal_the_due_date,passed
+restored-rust,cargo test,quick_entry_keeps_month_years_scores_and_elapsed_times_in_titles,passed
+restored-rust,cargo test,quick_entry_keeps_numeric_noun_phrases_with_an_independent_due_date,passed
+restored-rust,cargo test,quick_entry_literal_corrections_preserve_other_metadata,passed
+restored-rust,cargo test,quick_entry_keeps_the_extra_plus_project_visible,passed
+restored-rust,cargo test,quick_entry_metadata_chips_cover_whole_phrases_without_marking_escaped_literals,passed
+restored-rust,cargo test,quick_entry_named_relative_and_abbreviated_days_are_civil_dates,passed
+restored-rust,cargo test,quick_entry_preview_spans_cover_every_consumed_word_in_utf16,passed
+restored-rust,cargo test,quick_entry_parses_complete_temporal_suffixes_without_losing_title_words,passed
+restored-rust,cargo test,quick_entry_rejects_qualified_recurrence_across_metadata,passed
+restored-rust,cargo test,quick_entry_priorities_and_invalid_values,passed
+restored-rust,cargo test,quick_entry_someday_and_dread_markers_can_precede_the_title,passed
+restored-rust,cargo test,quick_entry_rejects_empty_title_and_size_boundary,passed
+restored-rust,cargo test,quick_entry_spoken_repeats_remain_rules_without_an_invented_due_date,passed
+restored-rust,cargo test,quick_entry_weekday_matrix_loop,passed
+restored-rust,cargo test,quick_entry_clock_uses_the_supplied_reference_across_dst_and_midnight,passed
+restored-rust,cargo test,schedule_preview::tests::review_grid_starts_at_the_first_timeline_cell,passed
+restored-rust,cargo test,schedule_preview::tests::review_skips_spring_gap_before_fitting_an_estimate,passed
+restored-rust,cargo test,schedule_preview::tests::review_ranks_across_pages_and_reports_grid_aligned_partials_and_omissions,passed
+restored-rust,cargo test,ai_tool_executor::tests::extract_preview_is_read_and_schedule_previews_do_not_mutate,passed
+restored-rust,cargo test,tests::diagnostics_counts_include_inbox_tasks_without_exposing_task_text,passed
+restored-rust,cargo test,tests::ai_response_action_tests::local_model_action_requires_operator_and_confirmed_target_before_egress,passed
+restored-rust,cargo test,tests::rc_preferences::catalog_progress_counts_project_tasks_and_excludes_cancelled_and_inbox,passed
+restored-rust,cargo test,tests::rc_preferences::pin_and_unpin_change_only_the_named_view,passed
+restored-rust,cargo test,tests::rc_preferences::preview_errors_use_the_documented_json_envelope,passed
+restored-rust,cargo test,tests::rc_preferences::theme_and_task_navigation_shortcuts_can_be_rebound,passed
+restored-rust,cargo test,tests::rc_preferences::review_reserves_locked_work_and_slots_in_their_own_zones,passed
+restored-rust,cargo test,tests::rc_preferences::timed_preview_modes_return_the_same_owner_wall_time_and_deadline,passed
+restored-rust,cargo test,tests::rc_preferences::timeline_choices_survive_independent_edits_and_invalid_values,passed
+restored-rust,cargo test,tests::rc_preferences::workflow_edits_preserve_other_switches_and_old_feature_clients,passed
+restored-rust,cargo test,tests::rc_preferences::workspace_fields_preserve_concurrent_planning_and_feature_edits,passed
+restored-rust,cargo test,tests::today_frog_ignores_future_and_undated_tasks_without_changing_quick_wins,passed
+restored-rust,cargo test,tests::voice_api_tests::cloud_speech_routes_authorize_parse_and_validate_before_egress,passed
+restored-rust,cargo test,tests::voice_api_tests::speech_and_ai_reconfigure_drop_both_lazy_runtimes_even_when_commit_fails,passed
+restored-rust,cargo test,tests::voice_api_tests::cloud_speech_openapi_csp_and_catalog_authorities_are_exact,passed
+restored-rust,cargo test,tests::rc_preferences::existing_profile_and_backup_keep_custom_choices_with_missing_preferences,passed
+owner,cargo test,tests::ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry,passed
+owner,cargo test,tests::ai_response_action_tests::first_chat_request_includes_only_bounded_planning_fields,passed
+owner,cargo test,tests::ai_response_rejects_fragmented_credential_reflection_before_emission_or_persistence,passed
+owner,cargo test,tests::ai_response_action_tests::daily_briefing_is_assistant_only_and_replays_after_disable,passed
+owner,cargo test,tests::create_task_applies_task_defaults_and_exact_retry_ignores_later_settings,passed
+owner,cargo test,tests::optional_authority::ai_replan_approval_applies_unchanged_review_once,passed
+owner,cargo test,tests::optional_authority::ai_replan_approval_rejects_stale_targets,passed
+owner,cargo test,tests::planning_weekly_sunday_and_monday_windows,passed
+owner,cargo test,tests::bound_ai_credential_blocks_every_authority_transition_before_drain_or_network,passed
+owner,cargo test,tests::task_crud_status_and_list_filters,passed
+storage,cargo test,tests::db_p2_007_overlapping_bulk_delete_dedupes_closure_and_undoes,passed
+storage,cargo test,transfer_ops::tests::transfer_paged_native_exports_reimport_lossless_text_and_tags,passed
+storage,cargo test,tests::db_p2_002_bulk_complete_cascades_pending_descendants_and_caps,passed

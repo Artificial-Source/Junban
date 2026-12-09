@@ -4,15 +4,10 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
-import {
-  ApiError,
-  getTemporalSettings,
-  listCalendarTasks,
-  type ProjectDto,
-  type TaskDto,
-} from "../api/client";
+import { ApiError, listCalendarTasks, type ProjectDto, type TaskDto } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
+import { isVisualFixture } from "../lib/visualFixture";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { ViewSkeleton } from "../components/Skeleton";
 import { CalendarDayView } from "./calendar/CalendarDayView";
@@ -24,8 +19,10 @@ import {
   groupTasksByDueDate,
   toCivilDateKey,
   type CalendarMode,
+  weekStartToDayNumber,
 } from "./calendar/calendarRange";
 import { useCalendarNavigation } from "./calendar/useCalendarNavigation";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface CalendarProps {
   onSelectTask: (id: string) => void;
@@ -36,12 +33,24 @@ interface CalendarProps {
 }
 
 export function Calendar({ onSelectTask, onToggleTask, projectId = null }: CalendarProps) {
-  const { catalog } = useWorkspace();
+  const { catalog, settings } = useWorkspace();
   const { patchTask } = useTaskMutations();
-  const [weekStartDay, setWeekStartDay] = useState(0);
-  const nav = useCalendarNavigation({ initialMode: "week", weekStartDay });
+  const preservePhase3Calendar =
+    __JUNBAN_QA__ && isVisualFixture(window.location.search, "phase-3");
+  const weekStartDay = preservePhase3Calendar
+    ? 1
+    : weekStartToDayNumber(settings?.date_time.week_start ?? "sunday");
+  const authoritativeMode = preservePhase3Calendar
+    ? null
+    : ((settings?.date_time.calendar_default ?? null) as CalendarMode | null);
+  const nav = useCalendarNavigation({
+    initialMode: "week",
+    weekStartDay,
+    authoritativeMode,
+  });
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [mutationPending, setMutationPending] = useState(false);
@@ -58,54 +67,48 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
   const projects = catalog?.projects ?? [];
   const tags = catalog?.tags ?? [];
 
-  useEffect(() => {
-    let active = true;
-    void getTemporalSettings()
-      .then((settings) => {
-        if (active) setWeekStartDay(settings.week_start === "monday" ? 1 : 0);
-      })
-      .catch(() => {
-        // The server default is Sunday. Calendar data remains usable if settings fail.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const load = useCallback(async () => {
-    const seq = ++requestSeq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await listCalendarTasks({
-        from: range.from,
-        to: range.to,
-        ...(projectId ? { project_id: projectId } : {}),
-      });
-      if (seq !== requestSeq.current) return;
-      setTasks(
-        [...response.tasks].sort(
-          (left, right) =>
-            (left.priority ?? 5) - (right.priority ?? 5) ||
-            left.sort_order - right.sort_order ||
-            left.id.localeCompare(right.id),
-        ),
-      );
-    } catch (caught) {
-      if (seq !== requestSeq.current) return;
-      if (caught instanceof ApiError) {
-        setError(caught.message);
-      } else {
-        setError("Could not load calendar tasks.");
+  const load = useCallback(
+    async (background = false) => {
+      const seq = ++requestSeq.current;
+      if (!background) setLoading(true);
+      setError(null);
+      try {
+        const response = await listCalendarTasks({
+          from: range.from,
+          to: range.to,
+          ...(projectId ? { project_id: projectId } : {}),
+        });
+        if (seq !== requestSeq.current) return;
+        setHasLoaded(true);
+        setTasks(
+          [...response.tasks].sort(
+            (left, right) =>
+              (left.priority ?? 5) - (right.priority ?? 5) ||
+              left.sort_order - right.sort_order ||
+              left.id.localeCompare(right.id),
+          ),
+        );
+      } catch (caught) {
+        if (seq !== requestSeq.current) return;
+        if (caught instanceof ApiError) {
+          setError(caught.message);
+        } else {
+          setError("Could not load calendar tasks.");
+        }
+        if (!background) setTasks([]);
+      } finally {
+        if (seq === requestSeq.current) setLoading(false);
       }
-      setTasks([]);
-    } finally {
-      if (seq === requestSeq.current) setLoading(false);
-    }
-  }, [range.from, range.to, projectId]);
+    },
+    [range.from, range.to, projectId],
+  );
 
   useEffect(() => {
+    setHasLoaded(false);
     void load();
+    return () => {
+      requestSeq.current++;
+    };
   }, [load]);
 
   const taskCount = useMemo(() => {
@@ -146,8 +149,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
         setLiveMessage(
           dueDate ? `Moved ${task.title} to ${dueDate}.` : `Cleared due date for ${task.title}.`,
         );
-        // Reload authoritative range (task may leave/enter the window).
-        void load();
+        void load(true);
         return true;
       } catch {
         setMutationError("The task could not be rescheduled.");
@@ -183,13 +185,16 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
 
   return (
     <div
-      className="flex h-full -m-3 flex-col md:-m-6"
+      className="flex h-full min-w-0 -m-3 flex-col md:-m-6"
       aria-busy={loading || mutationPending || undefined}
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-3 md:px-6">
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
           <CalendarRange size={22} className="shrink-0 text-accent-foreground" />
-          <h1 className="truncate text-base font-semibold text-on-surface md:text-lg">
+          <h1
+            id={VIEW_HEADING_ID}
+            className="truncate text-base font-semibold text-on-surface md:text-lg"
+          >
             {nav.periodLabel}
           </h1>
           {nav.mode === "day" && taskCount > 0 && (
@@ -198,7 +203,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl
             label="Calendar view"
             options={[
@@ -214,14 +219,14 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
               type="button"
               onClick={nav.goPrev}
               aria-label={`Previous ${nav.mode}`}
-              className="rounded-lg p-2 text-on-surface-muted transition-colors hover:bg-surface-secondary hover:text-on-surface md:p-1.5"
+              className="min-h-11 min-w-11 rounded-lg p-2 text-on-surface-muted transition-colors hover:bg-surface-secondary hover:text-on-surface md:min-h-0 md:min-w-0 md:p-1.5"
             >
               <ChevronLeft size={18} />
             </button>
             <button
               type="button"
               onClick={nav.goToday}
-              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors md:py-1 ${
+              className={`min-h-11 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors md:min-h-0 md:py-1 ${
                 nav.isCurrentPeriod
                   ? "bg-accent-action/10 text-accent-foreground"
                   : "text-on-surface-muted hover:bg-surface-secondary hover:text-on-surface"
@@ -233,7 +238,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
               type="button"
               onClick={nav.goNext}
               aria-label={`Next ${nav.mode}`}
-              className="rounded-lg p-2 text-on-surface-muted transition-colors hover:bg-surface-secondary hover:text-on-surface md:p-1.5"
+              className="min-h-11 min-w-11 rounded-lg p-2 text-on-surface-muted transition-colors hover:bg-surface-secondary hover:text-on-surface md:min-h-0 md:min-w-0 md:p-1.5"
             >
               <ChevronRight size={18} />
             </button>
@@ -252,7 +257,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
         >
           {mutationError ?? error}
           {error && (
-            <button type="button" onClick={() => void load()} className="ml-2 underline">
+            <button type="button" onClick={() => void load(hasLoaded)} className="ml-2 underline">
               Retry
             </button>
           )}
@@ -294,7 +299,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
       )}
 
       <div key={nav.mode} className="flex min-h-0 flex-1 flex-col animate-fade-in">
-        {loading && tasks.length === 0 ? (
+        {loading && !hasLoaded ? (
           <ViewSkeleton />
         ) : (
           <>

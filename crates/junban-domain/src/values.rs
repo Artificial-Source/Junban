@@ -2,7 +2,7 @@
 
 use std::{fmt, str::FromStr};
 
-use jiff::civil::Time;
+use jiff::{civil::Time, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::ValidationError;
@@ -375,7 +375,7 @@ impl fmt::Display for IconText {
 /// Opaque recurrence rule string in the canonical grammar.
 ///
 /// Accepted forms: `daily`, `weekly`, `monthly`, `yearly`, `weekdays`, or
-/// `every N day(s)|week(s)`. Occurrence generation lives in [`crate::recurrence`].
+/// `every N day(s)|week(s)`. Use [`crate::next_occurrence`] to apply a rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RecurrenceRule(String);
@@ -487,8 +487,8 @@ impl fmt::Display for RecurrenceRule {
     }
 }
 
-/// Syntactically validated IANA-style timezone name without loading a tz database.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Syntactically valid IANA-style name. New schedules must also [`Self::resolve`] it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct TimeZoneName(String);
 
@@ -504,9 +504,27 @@ impl TimeZoneName {
         Ok(Self(value))
     }
 
+    /// Resolve using the active tz database. Keep this separate from syntax validation
+    /// so an old schedule can still be loaded and corrected if its zone is unknown.
+    pub fn resolve(&self) -> Result<TimeZone, ValidationError> {
+        TimeZone::get(self.as_str()).map_err(|_| ValidationError::Invalid {
+            field: "time_zone",
+            reason: "unknown IANA timezone",
+        })
+    }
+
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for TimeZoneName {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Self::new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 

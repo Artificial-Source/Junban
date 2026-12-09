@@ -25,10 +25,10 @@ pub const MAX_STATS_RANGE_DAYS: i64 = 366;
 pub const MAX_CALENDAR_RANGE_DAYS: i64 = 42;
 /// Maximum tasks returned by one calendar range read (never silently truncated).
 pub const MAX_CALENDAR_TASKS: usize = 2_000;
-/// Hard ceiling when paging analysis inputs (planning/stats/nudges/motivation).
+/// Hard ceiling for one analysis snapshot after filtering to the candidate scope.
 ///
-/// Sized above the 10,000-task acceptance dataset so those runs succeed; callers
-/// must fail closed with a structured limit error beyond this cap.
+/// Sized above the 10,000-task acceptance dataset; callers must fail closed with
+/// a structured limit error rather than truncate summary inputs.
 pub const MAX_ANALYSIS_TASK_READ: usize = 20_000;
 /// Weekly-review streak walks at most this many civil days ending today.
 pub const MAX_WEEKLY_STREAK_DAYS: i64 = 30;
@@ -138,18 +138,20 @@ impl DailyCapacityMinutes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WeekStart {
-    Monday,
     Sunday,
+    Monday,
+    Saturday,
 }
 
 impl WeekStart {
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         match value {
-            "monday" => Ok(Self::Monday),
             "sunday" => Ok(Self::Sunday),
+            "monday" => Ok(Self::Monday),
+            "saturday" => Ok(Self::Saturday),
             _ => Err(ValidationError::InvalidFormat {
                 field: "week_start",
-                expected: "monday|sunday",
+                expected: "sunday|monday|saturday",
             }),
         }
     }
@@ -157,16 +159,18 @@ impl WeekStart {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Monday => "monday",
             Self::Sunday => "sunday",
+            Self::Monday => "monday",
+            Self::Saturday => "saturday",
         }
     }
 
     #[must_use]
     pub const fn to_weekday(self) -> Weekday {
         match self {
-            Self::Monday => Weekday::Monday,
             Self::Sunday => Weekday::Sunday,
+            Self::Monday => Weekday::Monday,
+            Self::Saturday => Weekday::Saturday,
         }
     }
 
@@ -174,8 +178,9 @@ impl WeekStart {
     #[must_use]
     pub fn offset_of(self, weekday: Weekday) -> i8 {
         match self {
-            Self::Monday => weekday.to_monday_zero_offset(),
             Self::Sunday => weekday.to_sunday_zero_offset(),
+            Self::Monday => weekday.to_monday_zero_offset(),
+            Self::Saturday => (weekday.to_sunday_zero_offset() + 1) % 7,
         }
     }
 }
@@ -188,6 +193,10 @@ pub struct WorkHours {
 }
 
 impl WorkHours {
+    pub const DEFAULT: Self = Self {
+        start_minute: 9 * 60,
+        end_minute: 17 * 60,
+    };
     pub const MINUTES_PER_DAY: u16 = 24 * 60;
 
     pub fn new(start_minute: u16, end_minute: u16) -> Result<Self, ValidationError> {
@@ -309,13 +318,13 @@ impl NudgeFacts {
 /// dates into the planning helpers that accept dates directly.
 #[must_use]
 pub fn civil_date_in_zone(instant: Timestamp, zone: &TimeZone) -> Date {
-    instant.to_zoned(zone.clone()).date()
+    instant.to_zoned_datetime(zone.clone()).date()
 }
 
 /// Local wall-clock hour (0..=23) of an instant in the supplied timezone.
 #[must_use]
 pub fn civil_hour_in_zone(instant: Timestamp, zone: &TimeZone) -> i8 {
-    instant.to_zoned(zone.clone()).hour()
+    instant.to_zoned_datetime(zone.clone()).hour()
 }
 
 // ── Matrix ──────────────────────────────────────────────────────────────────
@@ -459,18 +468,21 @@ pub fn daily_plan_summary(
 ) -> DailyPlanSummary {
     let capacity_minutes = capacity.unwrap_or(DailyCapacityMinutes::DEFAULT).get();
 
-    let mut overdue: Vec<&Task> = tasks
-        .iter()
-        .filter(|task| {
-            task.status == TaskStatus::Pending && task.due_date.is_some_and(|due| due < today)
-        })
-        .collect();
+    let mut overdue = Vec::new();
+    let mut focus = Vec::new();
+    for task in tasks {
+        if task.status == TaskStatus::Pending
+            && let Some(due) = task.due_date
+        {
+            match due.cmp(&today) {
+                std::cmp::Ordering::Less => overdue.push(task),
+                std::cmp::Ordering::Equal => focus.push(task),
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+    }
     overdue.sort_by(|a, b| cmp_overdue(a, b));
 
-    let mut focus: Vec<&Task> = tasks
-        .iter()
-        .filter(|task| task.status == TaskStatus::Pending && task.due_date == Some(today))
-        .collect();
     focus.sort_by(|a, b| cmp_task_stable(a, b));
 
     let estimated_total_minutes = focus
@@ -1448,25 +1460,21 @@ where
 /// Eat-the-Frog: highest dread, then earliest due, then title, then id.
 #[must_use]
 pub fn select_eat_the_frog(tasks: &[Task]) -> Option<TaskId> {
-    let mut candidates: Vec<&Task> = tasks
+    tasks
         .iter()
         .filter(|task| {
             task.status == TaskStatus::Pending && task.dread.is_some_and(|level| level.get() > 0)
         })
-        .collect();
-    if candidates.is_empty() {
-        return None;
-    }
-    candidates.sort_by(|a, b| {
-        let dread_a = a.dread.map(DreadLevel::get).unwrap_or(0);
-        let dread_b = b.dread.map(DreadLevel::get).unwrap_or(0);
-        dread_b
-            .cmp(&dread_a)
-            .then_with(|| cmp_due_date_nulls_last(a.due_date, b.due_date))
-            .then_with(|| a.title.as_str().cmp(b.title.as_str()))
-            .then_with(|| a.id.as_uuid().cmp(&b.id.as_uuid()))
-    });
-    candidates.first().map(|task| task.id)
+        .min_by(|a, b| {
+            let dread_a = a.dread.map(DreadLevel::get).unwrap_or(0);
+            let dread_b = b.dread.map(DreadLevel::get).unwrap_or(0);
+            dread_b
+                .cmp(&dread_a)
+                .then_with(|| cmp_due_date_nulls_last(a.due_date, b.due_date))
+                .then_with(|| a.title.as_str().cmp(b.title.as_str()))
+                .then_with(|| a.id.as_uuid().cmp(&b.id.as_uuid()))
+        })
+        .map(|task| task.id)
 }
 
 /// Task Jar eligible IDs: pending due on/before today, stable deterministic order.
@@ -1640,6 +1648,9 @@ mod tests {
         assert_eq!(DailyCapacityMinutes::DEFAULT.get(), 480);
         assert!(DailyCapacityMinutes::new(0).is_err());
         assert_eq!(WeekStart::parse("monday").unwrap(), WeekStart::Monday);
+        assert_eq!(WeekStart::parse("saturday").unwrap(), WeekStart::Saturday);
+        assert_eq!(WeekStart::Saturday.offset_of(Weekday::Saturday), 0);
+        assert_eq!(WeekStart::Saturday.offset_of(Weekday::Friday), 6);
         assert!(WeekStart::parse("friday").is_err());
         assert!(WorkHours::new(9 * 60, 9 * 60).is_err());
         assert_eq!(
@@ -1803,7 +1814,7 @@ mod tests {
     }
 
     #[test]
-    fn prior_complete_week_sunday_and_monday() {
+    fn prior_complete_week_handles_all_supported_week_starts() {
         // Wednesday 2026-03-11.
         let today = date(2026, 3, 11);
         let (sun_start, sun_end) = prior_complete_week(today, WeekStart::Sunday).unwrap();
@@ -1820,11 +1831,22 @@ mod tests {
         assert_eq!(mon_start.weekday(), Weekday::Monday);
         assert_eq!(mon_end.weekday(), Weekday::Sunday);
 
+        let (sat_start, sat_end) = prior_complete_week(today, WeekStart::Saturday).unwrap();
+        // Current week starts Saturday 2026-03-07; prior is 2026-02-28..2026-03-06.
+        assert_eq!(sat_start, date(2026, 2, 28));
+        assert_eq!(sat_end, date(2026, 3, 6));
+        assert_eq!(sat_start.weekday(), Weekday::Saturday);
+        assert_eq!(sat_end.weekday(), Weekday::Friday);
+
         // On the week-start day itself, prior week is still the previous seven days.
         let sunday = date(2026, 3, 8);
         let (s0, s1) = prior_complete_week(sunday, WeekStart::Sunday).unwrap();
         assert_eq!(s0, date(2026, 3, 1));
         assert_eq!(s1, date(2026, 3, 7));
+        let saturday = date(2026, 3, 7);
+        let (s0, s1) = prior_complete_week(saturday, WeekStart::Saturday).unwrap();
+        assert_eq!(s0, date(2026, 2, 28));
+        assert_eq!(s1, date(2026, 3, 6));
     }
 
     #[test]

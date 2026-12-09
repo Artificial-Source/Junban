@@ -1,66 +1,332 @@
 //! Authenticated `/api/v1` route handlers.
 
+pub(crate) mod automatic_backups;
+mod browser_events;
+pub(crate) mod recovery;
+pub(crate) mod recurrence_preview;
+mod staged_download;
+pub(crate) mod timeblocking_schedule;
+
+use std::{fs, io, path::Path, sync::Arc, time::UNIX_EPOCH};
+
 use axum::{
     Json,
+    body::Body,
     extract::{Extension, Path as AxumPath, Query, State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+    routing::{MethodRouter, get},
 };
-use jiff::{Zoned, civil::Date, tz::TimeZone};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{ambient_authority, fs::Dir};
+use httpdate::HttpDate;
+use jiff::{Timestamp, ZonedDateTime, civil::Date};
+use junban_app::{ExportFormat, TemporalContext};
 use junban_domain::{
     CommentId, DailyCapacityMinutes, MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK, OperationId,
     ProjectId, SavedFilterId, SectionId, TagId, TaskId, TaskQuery, TaskSort, TaskStatus,
     TemplateId, TimeBlockId, TimeSlotId, WeekStart, parse_filter, parse_quick_entry,
     parse_text_import, validate_page_limit,
 };
+use percent_encoding::percent_decode_str;
 use serde::Deserialize;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio_util::io::ReaderStream;
 use utoipa::IntoParams;
+use uuid::Uuid;
 
+use crate::authz::{AutomationScope, Principal};
+use crate::credentials::{
+    CredentialStoreError, StoredAutomationCredential, validate_create_token,
+    validate_credential_label, validate_scope_list,
+};
 use crate::cursor::decode_task_cursor;
 use crate::dto::{
-    AcquireReminderLeaseRequest, AddRelationRequest, AppendTimeSlotTaskRequest,
-    ApplyTemplateRequest, BulkTasksRequest, CalendarTasksResponse, CatalogResponse,
-    ClaimRemindersRequest, ClaimRemindersResponse, CommentDto, CommentListResponse,
-    CreateCommentRequest, CreateProjectRequest, CreateSavedFilterRequest, CreateSectionRequest,
-    CreateTagRequest, CreateTaskRequest, CreateTemplateRequest, CreateTimeBlockRequest,
-    CreateTimeSlotRequest, DailyPlanResponse, DopamineMenuResponse, EatTheFrogResponse,
-    EndOfDayResponse, HealthResponse, MarkOwnerLostRemindersRequest,
-    MarkOwnerLostRemindersResponse, MoveTaskRequest, MoveTimeBlockRequest, MutationResponse,
-    NudgesResponse, ParseFilterRequest, ParseQuickEntryRequest, ParseTextImportRequest,
-    ParsedFilterResponse, PatchCommentRequest, PatchProjectRequest, PatchSavedFilterRequest,
-    PatchSectionRequest, PatchTagRequest, PatchTaskRequest, PatchTemplateRequest,
-    PatchTimeBlockRequest, PatchTimeSlotRequest, ProfileResponse, QuickEntryDto, RelationDto,
-    RelationListResponse, ReleaseReminderLeaseRequest, ReminderDeliveryLeaseDto,
-    ReminderListResponse, ReminderOccurrenceDto, RenewReminderLeaseRequest, ReorderTasksRequest,
+    AddRelationRequest, AppSettingsResponse, AppendTimeSlotTaskRequest, ApplyTemplateRequest,
+    AutomationCredentialDto, AutomationCredentialListResponse, BulkTasksRequest,
+    CalendarTasksResponse, CatalogResponse, CommentDto, CommentListResponse,
+    CreateAutomationCredentialRequest, CreateCommentRequest, CreateProjectRequest,
+    CreateSavedFilterRequest, CreateSectionRequest, CreateTagRequest, CreateTaskRequest,
+    CreateTemplateRequest, CreateTimeBlockRequest, CreateTimeSlotRequest, DailyPlanResponse,
+    DiagnosticsResponse, DopamineMenuResponse, DuplicateTaskRequest, EatTheFrogResponse,
+    EndOfDayResponse, ExportTasksQuery, HealthResponse, HostListRequest, HostListResponse,
+    ImportApplyRequest, ImportPreviewRequest, MaintenanceStatusResponse, MoveTaskRequest,
+    MoveTimeBlockRequest, MutationResponse, NudgesResponse, ParseFilterRequest,
+    ParseQuickEntryRequest, ParseTextImportRequest, ParsedFilterResponse, PatchCommentRequest,
+    PatchProjectRequest, PatchSavedFilterRequest, PatchSectionRequest, PatchSettingsRequest,
+    PatchTagRequest, PatchTaskRequest, PatchTemplateRequest, PatchTimeBlockRequest,
+    PatchTimeSlotRequest, PrincipalKindDto, PrincipalResponse, ProfileResponse, QuickEntryDto,
+    RecoveryStatusResponse, RelationDto, RelationListResponse, ReorderTasksRequest,
     ReplaceTimeSlotTasksRequest, ReplanTimeBlocksPreviewResponse, ReplanTimeBlocksRequest,
-    RescheduleReminderRequest, ResizeTimeBlockRequest, SettleReminderDeliveredRequest,
-    SettleReminderFailedRequest, StatsResponse, TaskActivityDto, TaskActivityResponse, TaskDto,
-    TaskJarResponse, TaskListResponse, TaskSortDto, TaskViewPresetDto, TemporalSettingsResponse,
-    TextImportDraftDto, TextImportResponse, TimeBlockListResponse, TimeSlotListResponse,
+    ResizeTimeBlockRequest, RestoreResponse, StatsResponse, SyncStateResponse, TaskActivityDto,
+    TaskActivityResponse, TaskDto, TaskJarResponse, TaskListResponse, TaskSortDto,
+    TaskViewPresetDto, TemporalSettingsResponse, TextImportDraftDto, TextImportResponse,
+    TimeBlockListResponse, TimeSlotListResponse, TokenRotationResponse, TransferPreviewResponse,
     WeeklyReviewResponse,
 };
 use crate::error::{ApiError, extract_json, operation_id, parse_path_id, validation_error};
-use crate::reminder_wake::open_reminder_sse_stream;
 use crate::sse::{MAX_SSE_CONNECTIONS, open_sse_stream};
-use crate::{RequestId, ServerState};
+use crate::{RequestId, ServerState, StagedArtifactPermit};
+use staged_download::StagedDownload;
 
 // Re-export constants used by list activity defaults.
 use junban_app::{ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, TaskListAsOf};
 
-/// Server-authoritative local civil date for due/overdue evaluation.
-pub fn server_as_of_date() -> Date {
-    Zoned::now().date()
+/// Task-list bounds (civil due date plus recent-completion UTC window) for the server's today.
+fn list_as_of(state: &ServerState) -> Result<TaskListAsOf, junban_domain::ValidationError> {
+    let temporal = state.temporal();
+    TaskListAsOf::for_local_date(temporal.sampled_completion_date, &temporal.server_time_zone)
 }
 
-/// One local clock sample for task list evaluation (civil due date + recent-completion UTC bounds).
-pub fn server_list_as_of() -> Result<TaskListAsOf, junban_domain::ValidationError> {
-    TaskListAsOf::from_zoned(&Zoned::now())
+pub(crate) fn static_assets(web_dir: &Path) -> MethodRouter {
+    // Pin the configured immutable deployment root. All request-selected
+    // directories and files are opened relative to this handle.
+    let root = Dir::open_ambient_dir(web_dir, ambient_authority())
+        .ok()
+        .map(Arc::new);
+    get(move |method: Method, uri: Uri, headers: HeaderMap| {
+        let root = root.clone();
+        async move {
+            let Some(root) = root else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            match serve_static_asset(root, method, uri, headers).await {
+                Ok(response) => response,
+                Err(_) => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    })
 }
 
-/// One system-zone sample for planning/analytics reads (civil date + zone).
-pub fn server_planning_clock() -> (Date, TimeZone) {
-    let now = Zoned::now();
-    (now.date(), now.time_zone().clone())
+const SPA_INDEX: &str = "index.html";
+#[cfg(windows)]
+const REPARSE_POINT_ATTRIBUTE: u32 = 0x400;
+
+fn open_static_file(root: &Dir, path: &str) -> io::Result<(fs::File, fs::Metadata)> {
+    let mut current = None;
+    let file_name = if let Some((parents, file_name)) = path.rsplit_once('/') {
+        for component in parents.split('/') {
+            let next = current
+                .as_ref()
+                .unwrap_or(root)
+                .open_dir_nofollow(component)?;
+            #[cfg(windows)]
+            {
+                use cap_std::fs::MetadataExt;
+                if next.dir_metadata()?.file_attributes() & REPARSE_POINT_ATTRIBUTE != 0 {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+            }
+            current = Some(next);
+        }
+        file_name
+    } else {
+        path
+    };
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        // Opening a special file such as a FIFO must not block before fstat.
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = current
+        .as_ref()
+        .unwrap_or(root)
+        .open_with(file_name, &options)?
+        .into_std();
+    let metadata = file.metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & REPARSE_POINT_ATTRIBUTE != 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    if !metadata.is_file() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok((file, metadata))
+}
+
+// Vite's generated filenames end in "-" followed by eight base64url bytes.
+// Do not give stable public filenames or a missing chunk's SPA fallback this lifetime.
+fn fingerprinted_asset(path: &str) -> bool {
+    path.strip_prefix("assets/")
+        .filter(|name| !name.contains('/'))
+        .and_then(|name| name.rsplit_once('.'))
+        .and_then(|(stem, _)| stem.as_bytes().last_chunk::<9>())
+        .is_some_and(|suffix| {
+            suffix[0] == b'-'
+                && suffix[1..]
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+}
+
+// No runtime encoder: these are the only two representations the build supplies.
+fn static_encodings(headers: &HeaderMap) -> (bool, bool) {
+    let (mut gzip, mut wildcard, mut identity) = (None, None, None);
+    for value in headers.get_all(header::ACCEPT_ENCODING) {
+        let Ok(value) = value.to_str() else { continue };
+        for item in value.split(',') {
+            let (name, params) = item.trim().split_once(';').unwrap_or((item, ""));
+            let quality = if params.is_empty() {
+                1.0
+            } else {
+                params
+                    .trim()
+                    .split_once('=')
+                    .filter(|(key, _)| key.trim().eq_ignore_ascii_case("q"))
+                    .and_then(|(_, q)| q.trim().parse::<f32>().ok())
+                    .filter(|q| (0.0..=1.0).contains(q))
+                    .unwrap_or(0.0)
+            };
+            let name = name.trim();
+            if name.eq_ignore_ascii_case("gzip") {
+                gzip = Some(quality);
+            } else if name == "*" {
+                wildcard = Some(quality);
+            } else if name.eq_ignore_ascii_case("identity") {
+                identity = Some(quality);
+            }
+        }
+    }
+    let quality = gzip.or(wildcard).unwrap_or(0.0);
+    let identity_allowed = identity.map_or(wildcard != Some(0.0), |q| q > 0.0);
+    (
+        quality > 0.0 && identity.is_none_or(|q| quality >= q),
+        identity_allowed,
+    )
+}
+
+async fn serve_static_asset(
+    root: Arc<Dir>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> io::Result<Response> {
+    let (wants_gzip, identity_allowed) = static_encodings(&headers);
+    let (file, metadata, content_type, immutable, gzip) = tokio::task::spawn_blocking(move || {
+        let path = percent_decode_str(uri.path().trim_start_matches('/'))
+            .decode_utf8()
+            .map_err(|_| io::ErrorKind::InvalidInput)?;
+        let path = path.trim_end_matches('/');
+        if path.contains(['\\', ':', '\0'])
+            || (!path.is_empty() && path.split('/').any(|part| matches!(part, "" | "." | "..")))
+        {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        if !path.is_empty() {
+            match open_static_file(&root, path) {
+                Ok((file, metadata)) => {
+                    let content_type = mime_guess::from_path(path)
+                        .first_raw()
+                        .unwrap_or("application/octet-stream");
+                    let immutable = fingerprinted_asset(path);
+                    if immutable && wants_gzip && (path.ends_with(".js") || path.ends_with(".css"))
+                    {
+                        match open_static_file(&root, &format!("{path}.gz")) {
+                            Ok((file, metadata)) => {
+                                return Ok((file, metadata, content_type, true, true));
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    return Ok((file, metadata, content_type, immutable, false));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let (file, metadata) = open_static_file(&root, SPA_INDEX)?;
+        Ok((file, metadata, "text/html", false, false))
+    })
+    .await
+    .map_err(io::Error::other)??;
+    if !gzip && !identity_allowed {
+        return Ok((
+            StatusCode::NOT_ACCEPTABLE,
+            [(header::VARY, "Accept-Encoding")],
+        )
+            .into_response());
+    }
+
+    let modified = metadata.modified().ok().and_then(|mtime| {
+        // HTTP-date can only represent years 1970 through 9999.
+        let seconds = mtime.duration_since(UNIX_EPOCH).ok()?.as_secs();
+        (seconds < 253_402_300_800).then(|| HttpDate::from(mtime))
+    });
+    let date_header = |name| headers.get(name)?.to_str().ok()?.parse::<HttpDate>().ok();
+    let mut response = axum::http::Response::builder()
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_TYPE, content_type);
+    if immutable {
+        response = response
+            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+            .header(header::VARY, "Accept-Encoding");
+    } else {
+        response = response.header(header::CACHE_CONTROL, "no-cache");
+    }
+    if gzip {
+        response = response.header(header::CONTENT_ENCODING, "gzip");
+    }
+    if let Some(modified) = modified {
+        response = response.header(header::LAST_MODIFIED, modified.to_string());
+        if date_header(header::IF_UNMODIFIED_SINCE).is_some_and(|since| modified > since) {
+            return Ok(StatusCode::PRECONDITION_FAILED.into_response());
+        }
+        if date_header(header::IF_MODIFIED_SINCE).is_some_and(|since| modified <= since) {
+            return Ok(response
+                .status(StatusCode::NOT_MODIFIED)
+                .body(Body::empty())
+                .unwrap());
+        }
+    }
+    let len = metadata.len();
+    let mut body_len = len;
+    let mut offset = 0;
+    if let Some(range) = headers.get(header::RANGE)
+        && (!headers.contains_key(header::IF_RANGE)
+            || modified.is_some_and(|mtime| date_header(header::IF_RANGE) == Some(mtime)))
+    {
+        let valid_range = range
+            .to_str()
+            .ok()
+            .filter(|value| !value.contains(',') && len > 0)
+            .and_then(|value| http_range_header::parse_range_header(value).ok())
+            .and_then(|ranges| ranges.validate(len).ok())
+            .and_then(|mut ranges| ranges.pop());
+        let Some(range) = valid_range else {
+            return Ok(axum::http::Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                .body(Body::empty())
+                .unwrap());
+        };
+        offset = *range.start();
+        body_len = *range.end() - offset + 1;
+        response = response.status(StatusCode::PARTIAL_CONTENT).header(
+            header::CONTENT_RANGE,
+            format!("bytes {offset}-{}/{len}", range.end()),
+        );
+    }
+
+    let body = if method == Method::HEAD || body_len == 0 {
+        Body::empty()
+    } else {
+        let mut file = tokio::fs::File::from_std(file);
+        if offset != 0 {
+            file.seek(io::SeekFrom::Start(offset)).await?;
+        }
+        Body::from_stream(ReaderStream::new(file.take(body_len)))
+    };
+    Ok(response
+        .header(header::CONTENT_LENGTH, body_len)
+        .body(body)
+        .unwrap())
 }
 
 // ── health / profile ───────────────────────────────────────────────────────
@@ -71,8 +337,104 @@ pub fn server_planning_clock() -> (Date, TimeZone) {
     operation_id = "health",
     responses((status = 200, body = HealthResponse))
 )]
-pub async fn health() -> Json<HealthResponse> {
-    Json(HealthResponse { status: "ok" })
+pub async fn health(State(state): State<ServerState>) -> Json<HealthResponse> {
+    Json(health_response(state.instance_id(), state.maintenance()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/maintenance/status",
+    operation_id = "get_maintenance_status",
+    responses(
+        (status = 200, body = MaintenanceStatusResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_maintenance_status(
+    State(state): State<ServerState>,
+) -> Json<MaintenanceStatusResponse> {
+    Json(maintenance_status_response(state.maintenance()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/recovery/status",
+    operation_id = "get_recovery_status",
+    responses((status = 200, body = RecoveryStatusResponse))
+)]
+pub async fn get_recovery_status(State(state): State<ServerState>) -> Json<RecoveryStatusResponse> {
+    Json(recovery_status_response(state.maintenance()))
+}
+
+fn health_response(instance_id: &str, gate: &crate::MaintenanceGate) -> HealthResponse {
+    let lifecycle = gate.lifecycle_status();
+    HealthResponse {
+        status: if lifecycle.recovery_mode {
+            "recovery"
+        } else {
+            "ok"
+        },
+        instance_id: instance_id.to_owned(),
+        maintenance_active: lifecycle.maintenance_active,
+        restart_required: lifecycle.restart_required,
+    }
+}
+
+fn recovery_status_response(gate: &crate::MaintenanceGate) -> RecoveryStatusResponse {
+    let lifecycle = gate.lifecycle_status();
+    RecoveryStatusResponse {
+        mode: if lifecycle.recovery_mode {
+            "recovery"
+        } else {
+            "normal"
+        },
+        restart_required: lifecycle.restart_required,
+    }
+}
+
+fn maintenance_status_response(gate: &crate::MaintenanceGate) -> MaintenanceStatusResponse {
+    let lifecycle = gate.lifecycle_status();
+    MaintenanceStatusResponse {
+        maintenance_active: lifecycle.maintenance_active,
+        restart_required: lifecycle.restart_required,
+        recovery_mode: lifecycle.recovery_mode,
+        admitted_requests: gate.admitted_requests(),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/principal",
+    operation_id = "get_principal",
+    responses(
+        (status = 200, body = PrincipalResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_principal(Extension(principal): Extension<Principal>) -> Json<PrincipalResponse> {
+    match principal {
+        Principal::Operator | Principal::Desktop => Json(PrincipalResponse {
+            kind: if matches!(principal, Principal::Desktop) {
+                PrincipalKindDto::Desktop
+            } else {
+                PrincipalKindDto::Operator
+            },
+            // Operator is treated as holding every routine automation scope.
+            scopes: vec![
+                AutomationScope::Read,
+                AutomationScope::Write,
+                AutomationScope::Data,
+            ],
+        }),
+        Principal::Automation { scopes, .. } => Json(PrincipalResponse {
+            kind: PrincipalKindDto::Automation,
+            scopes: scopes.into_iter().collect(),
+        }),
+    }
 }
 
 #[utoipa::path(
@@ -90,13 +452,39 @@ pub async fn get_profile(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Json<ProfileResponse>, ApiError> {
-    let catalog = state
+    let sync = state
         .service
-        .list_catalog()
+        .get_sync_state()
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(ProfileResponse {
-        revision: catalog.revision,
+        revision: sync.revision,
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/sync-state",
+    operation_id = "get_sync_state",
+    responses(
+        (status = 200, body = SyncStateResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_sync_state(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Result<Json<SyncStateResponse>, ApiError> {
+    let sync = state
+        .service
+        .get_sync_state()
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(SyncStateResponse {
+        event_epoch: sync.event_epoch,
+        revision: sync.revision,
     }))
 }
 
@@ -105,9 +493,11 @@ pub async fn get_profile(
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListTasksQuery {
-    /// Exact built-in view preset. Structured filters are applied in addition.
+    /// Apply a view preset plus any filters. Today includes pending tasks due today or earlier.
     pub view: Option<TaskViewPresetDto>,
+    /// Search title and description for text. Check the returned titles and IDs before editing.
     pub search: Option<String>,
+    /// Comma-separated pending, completed, or cancelled. Omit for no additional status filter.
     pub status: Option<String>,
     /// Omitted = any; `-` = null; UUID = exact match.
     pub project_id: Option<String>,
@@ -117,14 +507,26 @@ pub struct ListTasksQuery {
     pub tag_id: Option<String>,
     /// Comma-separated tag IDs. Tasks must include every listed tag (AND).
     pub tag_ids: Option<String>,
+    /// Task priority P1 (highest) through P4 (lowest).
+    #[param(minimum = 1, maximum = 4)]
     pub priority: Option<u8>,
+    /// Match exactly this civil due date (YYYY-MM-DD), not overdue dates.
+    #[param(value_type = Option<String>, format = Date)]
     pub due_on: Option<String>,
+    /// Inclusive upper bound on due date (`YYYY-MM-DD`).
+    #[param(value_type = Option<String>, format = Date)]
     pub due_before: Option<String>,
+    /// Inclusive lower bound on due date (`YYYY-MM-DD`).
+    #[param(value_type = Option<String>, format = Date)]
     pub due_after: Option<String>,
     pub someday: Option<bool>,
+    /// True matches pending tasks due strictly before the owner's current civil date.
     pub overdue: Option<bool>,
     pub sort: Option<TaskSortDto>,
+    /// Pass the previous page's next_cursor with unchanged filters and sort.
     pub cursor: Option<String>,
+    /// Page size in `1..=100`. Defaults to 100 when omitted.
+    #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,
 }
 
@@ -302,7 +704,7 @@ pub async fn list_tasks(
     Extension(request_id): Extension<RequestId>,
     Query(params): Query<ListTasksQuery>,
 ) -> Result<Json<TaskListResponse>, ApiError> {
-    let as_of = server_list_as_of().map_err(|e| validation_error(e, &request_id))?;
+    let as_of = list_as_of(&state).map_err(|e| validation_error(e, &request_id))?;
     let (query, sort) = build_task_query(&params, &request_id)?;
     let page = state
         .service
@@ -338,11 +740,88 @@ pub async fn create_task(
     payload: Result<Json<CreateTaskRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
     let operation_id = operation_id(&headers, &request_id)?;
-    let payload = extract_json(payload, &request_id)?;
+    let payload = crate::error::extract_task_json(payload, &request_id)?;
     let draft = payload.into_draft(&request_id)?;
     let mutation = state
         .service
         .create_task(operation_id, draft)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok((StatusCode::CREATED, Json(mutation.into())))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureTaskRequest {
+    pub input: String,
+    /// An otherwise unscheduled task created from Today belongs on the owner's current day.
+    #[serde(default)]
+    pub today_default: bool,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/tasks/capture", operation_id = "capture_task",
+    request_body = CaptureTaskRequest,
+    params(("Idempotency-Key" = String, Header, format = Uuid)),
+    responses(
+        (status = 201, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn capture_task(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    payload: Result<Json<CaptureTaskRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
+    let op = operation_id(&headers, &request_id)?;
+    let payload = extract_json(payload, &request_id)?;
+    let receipt = state
+        .service
+        .capture_task(op, payload.input, payload.today_default)
+        .await
+        .map_err(|e| ApiError::from_app(e, &request_id))?;
+    Ok((StatusCode::CREATED, Json(receipt.into())))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/tasks/{task_id}/duplicate",
+    operation_id = "duplicate_task",
+    request_body = DuplicateTaskRequest,
+    params(("task_id" = String, Path, format = Uuid), ("Idempotency-Key" = String, Header, format = Uuid)),
+    responses(
+        (status = 201, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 404, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn duplicate_task(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    AxumPath(task_id): AxumPath<String>,
+    headers: HeaderMap,
+    payload: Result<Json<DuplicateTaskRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
+    let source_id = parse_path_id(&task_id, TaskId::parse, &request_id)?;
+    let operation_id = operation_id(&headers, &request_id)?;
+    let payload = crate::error::extract_task_json(payload, &request_id)?;
+    let mutation = state
+        .service
+        .duplicate_task(operation_id, source_id, payload.expected_revision)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok((StatusCode::CREATED, Json(mutation.into())))
@@ -406,7 +885,7 @@ pub async fn patch_task(
 ) -> Result<Json<MutationResponse>, ApiError> {
     let task_id = parse_path_id(&task_id, TaskId::parse, &request_id)?;
     let operation_id = operation_id(&headers, &request_id)?;
-    let payload = extract_json(payload, &request_id)?;
+    let payload = crate::error::extract_task_json(payload, &request_id)?;
     let patch = payload.into_patch(&request_id)?;
     let mutation = state
         .service
@@ -580,10 +1059,15 @@ pub async fn reorder_tasks(
 ) -> Result<Json<MutationResponse>, ApiError> {
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json(payload, &request_id)?;
-    let (scope, ordered_ids) = payload.into_parts(&request_id)?;
+    let reorder = payload.into_reorder(&request_id)?;
     let mutation = state
         .service
-        .reorder_tasks(operation_id, scope, ordered_ids)
+        .reorder_tasks(
+            operation_id,
+            reorder.scope,
+            reorder.ordered_ids,
+            reorder.expected_order,
+        )
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(mutation.into()))
@@ -1214,6 +1698,8 @@ pub struct RelationKindQuery {
 pub struct ActivityQuery {
     pub after_revision: Option<u64>,
     pub after_sequence: Option<u32>,
+    /// Page size in `1..=100`. Defaults to 50 when omitted.
+    #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,
 }
 
@@ -1319,10 +1805,21 @@ pub async fn parse_quick_entry_route(
     payload: Result<Json<ParseQuickEntryRequest>, JsonRejection>,
 ) -> Result<Json<QuickEntryDto>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
-    let as_of_date = server_as_of_date();
-    let entry = parse_quick_entry(&payload.input, as_of_date)
-        .map_err(|e| validation_error(e, &request_id))?;
-    Ok(Json(entry.into()))
+    let now = ZonedDateTime::now();
+    let (entry, tokens) = if payload.include_tokens {
+        let (entry, tokens) = junban_domain::parse_quick_entry_with_tokens(&payload.input, &now)
+            .map_err(|error| validation_error(error, &request_id))?;
+        (entry, Some(tokens.into_iter().map(Into::into).collect()))
+    } else {
+        let entry = parse_quick_entry(&payload.input, &now)
+            .map_err(|error| validation_error(error, &request_id))?;
+        (entry, None)
+    };
+    let mut dto = QuickEntryDto::from_entry(entry, now.time_zone())
+        .map_err(|error| validation_error(error, &request_id))?;
+    dto.as_of_date = payload.include_tokens.then_some(now.date());
+    dto.tokens = tokens;
+    Ok(Json(dto))
 }
 
 #[utoipa::path(
@@ -1340,11 +1837,12 @@ pub async fn parse_quick_entry_route(
     security(("bearer_auth" = []))
 )]
 pub async fn parse_filter_route(
+    State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
     payload: Result<Json<ParseFilterRequest>, JsonRejection>,
 ) -> Result<Json<ParsedFilterResponse>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
-    let as_of_date = server_as_of_date();
+    let as_of_date = state.temporal().sampled_completion_date;
     let query =
         parse_filter(&payload.input, as_of_date).map_err(|e| validation_error(e, &request_id))?;
     let mut response = ParsedFilterResponse::from(query);
@@ -1379,7 +1877,11 @@ pub async fn parse_text_import_route(
 
 #[derive(Debug, Default, Deserialize)]
 pub struct EventQuery {
-    since: Option<u64>,
+    since: Option<String>,
+    /// Client-held event epoch. Mismatch returns `409 event_reset_required`.
+    event_epoch: Option<String>,
+    /// Browser transport: one origin-wide live reader, or one finite catch-up page.
+    browser: Option<browser_events::Delivery>,
 }
 
 #[utoipa::path(
@@ -1388,12 +1890,15 @@ pub struct EventQuery {
     operation_id = "events",
     params(
         ("since" = Option<u64>, Query),
+        ("event_epoch" = String, Query),
+        ("browser" = Option<String>, Query, description = "live multiplexes workspace and control events; snapshot returns one finite page and current control cursors"),
         ("Last-Event-ID" = Option<u64>, Header)
     ),
     responses(
         (status = 200, description = "Revisioned committed-event stream", content_type = "text/event-stream"),
         (status = 400, body = crate::error::ErrorEnvelope),
         (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
         (status = 503, body = crate::error::ErrorEnvelope)
     ),
     security(("bearer_auth" = []))
@@ -1401,454 +1906,190 @@ pub struct EventQuery {
 pub async fn events(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(authority): Extension<crate::sse::StreamAuthority>,
+    Extension(principal): Extension<Principal>,
     Query(query): Query<EventQuery>,
     headers: HeaderMap,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
+    let client_epoch = query
+        .event_epoch
+        .as_deref()
+        .ok_or_else(|| event_reset_required(&request_id))?;
+    if Uuid::parse_str(client_epoch).is_err() {
+        return Err(event_reset_required(&request_id));
+    }
+
     let since = if let Some(since) = query.since {
         since
+            .parse::<u64>()
+            .map_err(|_| event_reset_required(&request_id))?
     } else if let Some(value) = headers.get("last-event-id") {
         value
             .to_str()
             .ok()
             .and_then(|value| value.parse().ok())
-            .ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_event_cursor",
-                    "Last-Event-ID must be an unsigned revision",
-                    false,
-                    &request_id,
-                )
-            })?
+            .ok_or_else(|| event_reset_required(&request_id))?
     } else {
-        0
+        return Err(event_reset_required(&request_id));
     };
 
-    let permit = state.try_acquire_sse().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "sse_connection_limit",
-            "too many concurrent event streams",
-            true,
-            &request_id,
-        )
-    })?;
+    let sync = authority
+        .until_cancelled(state.service.get_sync_state())
+        .await
+        .ok_or_else(|| stream_ended(&request_id))?
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    if client_epoch != sync.event_epoch || since > sync.revision {
+        return Err(event_reset_required(&request_id));
+    }
+
+    let permit = stream_permit(&state, &request_id)?;
 
     // Subscribe first so commits racing with durable catch-up remain queued.
     let receiver = state.events.subscribe();
-    let catch_up = state
-        .service
-        .list_events(since)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    let catch_up = if matches!(query.browser, Some(browser_events::Delivery::Snapshot))
+        && since == sync.revision
+    {
+        // The snapshot ends at this sample; a racing commit belongs to the next read.
+        junban_app::EventCatchUp::Page {
+            events: Vec::new(),
+            has_more: false,
+            latest_revision: since,
+        }
+    } else {
+        authority
+            .until_cancelled(state.service.list_events(since))
+            .await
+            .ok_or_else(|| stream_ended(&request_id))?
+            .map_err(|error| ApiError::from_app(error, &request_id))?
+    };
+    if matches!(catch_up, junban_app::EventCatchUp::ResyncRequired { .. }) {
+        return Err(event_reset_required(&request_id));
+    }
 
-    Ok(open_sse_stream(
-        state.service.clone(),
-        receiver,
-        catch_up,
-        since,
-        state.shutdown_token(),
-        permit,
-        std::sync::Arc::clone(&state.active_forwarders),
-    ))
+    let mut response = if let Some(delivery) = query.browser {
+        browser_events::open(
+            &state,
+            delivery,
+            &principal,
+            receiver,
+            catch_up,
+            since,
+            (authority, permit),
+        )
+    } else {
+        open_sse_stream(
+            state.service.clone(),
+            receiver,
+            catch_up,
+            since,
+            authority,
+            permit,
+            std::sync::Arc::clone(&state.active_forwarders),
+        )
+        .into_response()
+    };
+    if let Ok(epoch) = HeaderValue::from_str(&sync.event_epoch) {
+        response.headers_mut().insert("x-junban-event-epoch", epoch);
+    }
+    Ok(response)
 }
 
-// ── reminders ──────────────────────────────────────────────────────────────
+pub(crate) fn event_reset_required(request_id: &RequestId) -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "event_reset_required",
+        "event history was reset; full resync is required",
+        false,
+        request_id,
+    )
+}
 
-fn parse_fence_term(
-    raw: &str,
+pub(crate) fn stream_permit(
+    state: &ServerState,
     request_id: &RequestId,
-) -> Result<junban_domain::ReminderFenceTerm, ApiError> {
-    junban_domain::ReminderFenceTerm::parse(raw).map_err(|e| validation_error(e, request_id))
-}
-
-#[utoipa::path(
-    get,
-    path = "/api/v1/tasks/{task_id}/reminders",
-    operation_id = "list_task_reminders",
-    params(("task_id" = String, Path, format = Uuid)),
-    responses(
-        (status = 200, body = ReminderListResponse),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 404, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn list_task_reminders(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    AxumPath(task_id): AxumPath<String>,
-) -> Result<Json<ReminderListResponse>, ApiError> {
-    let task_id = parse_path_id(&task_id, TaskId::parse, &request_id)?;
-    let reminders = state
-        .service
-        .list_task_reminders(task_id)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    Ok(Json(ReminderListResponse {
-        reminders: reminders
-            .into_iter()
-            .map(ReminderOccurrenceDto::from)
-            .collect(),
-    }))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/tasks/{task_id}/reminders/reschedule",
-    operation_id = "reschedule_reminder",
-    request_body = RescheduleReminderRequest,
-    params(
-        ("task_id" = String, Path, format = Uuid),
-        ("Idempotency-Key" = String, Header, format = Uuid)
-    ),
-    responses(
-        (status = 200, body = MutationResponse),
-        (status = 400, body = crate::error::ErrorEnvelope),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 404, body = crate::error::ErrorEnvelope),
-        (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 413, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn reschedule_reminder(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    AxumPath(task_id): AxumPath<String>,
-    headers: HeaderMap,
-    payload: Result<Json<RescheduleReminderRequest>, JsonRejection>,
-) -> Result<Json<MutationResponse>, ApiError> {
-    let task_id = parse_path_id(&task_id, TaskId::parse, &request_id)?;
-    let operation_id = operation_id(&headers, &request_id)?;
-    let payload = extract_json(payload, &request_id)?;
-    let mutation = state
-        .service
-        .reschedule_reminder(operation_id, task_id, payload.remind_at)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    Ok(Json(mutation.into()))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/tasks/{task_id}/reminders/dismiss",
-    operation_id = "dismiss_reminder",
-    params(
-        ("task_id" = String, Path, format = Uuid),
-        ("Idempotency-Key" = String, Header, format = Uuid)
-    ),
-    responses(
-        (status = 200, body = MutationResponse),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 404, body = crate::error::ErrorEnvelope),
-        (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 413, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn dismiss_reminder(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    AxumPath(task_id): AxumPath<String>,
-    headers: HeaderMap,
-) -> Result<Json<MutationResponse>, ApiError> {
-    let task_id = parse_path_id(&task_id, TaskId::parse, &request_id)?;
-    let operation_id = operation_id(&headers, &request_id)?;
-    let mutation = state
-        .service
-        .dismiss_reminder(operation_id, task_id)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    Ok(Json(mutation.into()))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/reminders/lease",
-    operation_id = "acquire_reminder_lease",
-    request_body = AcquireReminderLeaseRequest,
-    responses(
-        (status = 200, body = ReminderDeliveryLeaseDto),
-        (status = 400, body = crate::error::ErrorEnvelope),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 413, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn acquire_reminder_lease(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    payload: Result<Json<AcquireReminderLeaseRequest>, JsonRejection>,
-) -> Result<Json<ReminderDeliveryLeaseDto>, ApiError> {
-    let payload = extract_json(payload, &request_id)?;
-    let lease = state
-        .service
-        .acquire_reminder_lease(payload.lease_secs)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    state.notify_reminder_wake();
-    Ok(Json(lease.into()))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/reminders/lease/renew",
-    operation_id = "renew_reminder_lease",
-    request_body = RenewReminderLeaseRequest,
-    responses(
-        (status = 200, body = ReminderDeliveryLeaseDto),
-        (status = 400, body = crate::error::ErrorEnvelope),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 413, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn renew_reminder_lease(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    payload: Result<Json<RenewReminderLeaseRequest>, JsonRejection>,
-) -> Result<Json<ReminderDeliveryLeaseDto>, ApiError> {
-    let payload = extract_json(payload, &request_id)?;
-    let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
-    let lease = state
-        .service
-        .renew_reminder_lease(fence_term, payload.lease_secs)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    state.notify_reminder_wake();
-    Ok(Json(lease.into()))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/reminders/lease/release",
-    operation_id = "release_reminder_lease",
-    request_body = ReleaseReminderLeaseRequest,
-    responses(
-        (status = 204),
-        (status = 400, body = crate::error::ErrorEnvelope),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 413, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn release_reminder_lease(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    payload: Result<Json<ReleaseReminderLeaseRequest>, JsonRejection>,
-) -> Result<StatusCode, ApiError> {
-    let payload = extract_json(payload, &request_id)?;
-    let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
-    state
-        .service
-        .release_reminder_lease(fence_term)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    state.notify_reminder_wake();
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/reminders/claim",
-    operation_id = "claim_due_reminders",
-    request_body = ClaimRemindersRequest,
-    responses(
-        (status = 200, body = ClaimRemindersResponse),
-        (status = 400, body = crate::error::ErrorEnvelope),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 413, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn claim_due_reminders(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    payload: Result<Json<ClaimRemindersRequest>, JsonRejection>,
-) -> Result<Json<ClaimRemindersResponse>, ApiError> {
-    let payload = extract_json(payload, &request_id)?;
-    let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
-    let reminders = state
-        .service
-        .claim_due_reminders(fence_term, payload.limit, payload.claim_secs)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    state.notify_reminder_wake();
-    Ok(Json(ClaimRemindersResponse {
-        reminders: reminders.into_iter().map(Into::into).collect(),
-    }))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/reminders/settle/delivered",
-    operation_id = "settle_reminder_delivered",
-    request_body = SettleReminderDeliveredRequest,
-    responses(
-        (status = 204),
-        (status = 400, body = crate::error::ErrorEnvelope),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 404, body = crate::error::ErrorEnvelope),
-        (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 413, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn settle_reminder_delivered(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    payload: Result<Json<SettleReminderDeliveredRequest>, JsonRejection>,
-) -> Result<StatusCode, ApiError> {
-    let payload = extract_json(payload, &request_id)?;
-    let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
-    let task_id = TaskId::parse(&payload.task_id).map_err(|e| validation_error(e, &request_id))?;
-    state
-        .service
-        .settle_reminder_delivered(
-            fence_term,
-            task_id,
-            payload.remind_at,
-            payload.claim_attempt,
-            payload.channel.into(),
-        )
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    state.notify_reminder_wake();
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/reminders/settle/failed",
-    operation_id = "settle_reminder_failed",
-    request_body = SettleReminderFailedRequest,
-    responses(
-        (status = 204),
-        (status = 400, body = crate::error::ErrorEnvelope),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 404, body = crate::error::ErrorEnvelope),
-        (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 413, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn settle_reminder_failed(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    payload: Result<Json<SettleReminderFailedRequest>, JsonRejection>,
-) -> Result<StatusCode, ApiError> {
-    let payload = extract_json(payload, &request_id)?;
-    let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
-    let task_id = TaskId::parse(&payload.task_id).map_err(|e| validation_error(e, &request_id))?;
-    state
-        .service
-        .settle_reminder_failed(
-            fence_term,
-            task_id,
-            payload.remind_at,
-            payload.claim_attempt,
-            payload.error.into(),
-        )
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    state.notify_reminder_wake();
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/reminders/owner-lost",
-    operation_id = "mark_owner_lost_reminders",
-    request_body = MarkOwnerLostRemindersRequest,
-    responses(
-        (status = 200, body = MarkOwnerLostRemindersResponse),
-        (status = 400, body = crate::error::ErrorEnvelope),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 409, body = crate::error::ErrorEnvelope),
-        (status = 413, body = crate::error::ErrorEnvelope),
-        (status = 422, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn mark_owner_lost_reminders(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-    payload: Result<Json<MarkOwnerLostRemindersRequest>, JsonRejection>,
-) -> Result<Json<MarkOwnerLostRemindersResponse>, ApiError> {
-    let payload = extract_json(payload, &request_id)?;
-    let fence_term = parse_fence_term(&payload.fence_term, &request_id)?;
-    let marked = state
-        .service
-        .mark_owner_lost_reminders(fence_term, payload.limit)
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
-    state.notify_reminder_wake();
-    Ok(Json(MarkOwnerLostRemindersResponse { marked }))
-}
-
-#[utoipa::path(
-    get,
-    path = "/api/v1/reminders/events",
-    operation_id = "reminder_events",
-    responses(
-        (
-            status = 200,
-            description = "Ephemeral reminder wake stream (not revisioned task events)",
-            content_type = "text/event-stream",
-            body = crate::reminder_wake::ReminderWakeEventDto
-        ),
-        (status = 401, body = crate::error::ErrorEnvelope),
-        (status = 503, body = crate::error::ErrorEnvelope)
-    ),
-    security(("bearer_auth" = []))
-)]
-pub async fn reminder_events(
-    State(state): State<ServerState>,
-    Extension(request_id): Extension<RequestId>,
-) -> Result<impl IntoResponse, ApiError> {
-    let permit = state.try_acquire_sse().ok_or_else(|| {
+) -> Result<crate::sse::SseConnectionPermit, ApiError> {
+    state.try_acquire_sse().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "sse_connection_limit",
             "too many concurrent event streams",
             true,
-            &request_id,
+            request_id,
         )
-    })?;
+    })
+}
 
-    // Subscribe before the immediate snapshot so live wakes stay queued.
-    let receiver = state.reminder_wakes.subscribe();
-    Ok(open_reminder_sse_stream(
-        std::sync::Arc::clone(&state.reminder_wakes),
-        receiver,
-        state.shutdown_token(),
+pub(crate) fn stream_ended(request_id: &RequestId) -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "authentication_required",
+        "stream authorization ended",
+        false,
+        request_id,
+    )
+}
+
+/// A null ID requests a full refresh after connect or lag; otherwise only the named plugin changed.
+#[cfg(feature = "plugin-sdk")]
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct PluginContributionEventDto {
+    #[schema(required = true)]
+    pub plugin_id: Option<String>,
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[utoipa::path(
+    get, path = "/api/v1/plugins/contributions/events", operation_id = "plugin_contribution_events",
+    responses(
+        (status = 200, description = "Ephemeral contribution invalidations", content_type = "text/event-stream", body = PluginContributionEventDto),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ), security(("bearer_auth" = []))
+)]
+pub async fn plugin_contribution_events(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(authority): Extension<crate::sse::StreamAuthority>,
+) -> Result<impl IntoResponse, ApiError> {
+    let permit = stream_permit(&state, &request_id)?;
+    let changes = state.plugin_runtime.subscribe_contribution_changes();
+    Ok(crate::sse::authorized_sse(
+        16,
+        authority,
         permit,
-        std::sync::Arc::clone(&state.active_forwarders),
+        state.active_forwarders,
+        move |sender| forward_contribution_changes(changes, sender, None),
     ))
+}
+
+#[cfg(feature = "plugin-sdk")]
+pub(crate) async fn forward_contribution_changes(
+    mut changes: tokio::sync::broadcast::Receiver<junban_plugin_sdk::PluginId>,
+    sender: tokio::sync::mpsc::Sender<Result<axum::response::sse::Event, std::convert::Infallible>>,
+    name: Option<&'static str>,
+) {
+    use axum::response::sse::Event;
+    use tokio::sync::broadcast::error::RecvError;
+    let mut plugin_id = None;
+    loop {
+        let Ok(event) = Event::default().json_data(PluginContributionEventDto { plugin_id }) else {
+            return;
+        };
+        let event = if let Some(name) = name {
+            event.event(name)
+        } else {
+            event
+        };
+        if sender.send(Ok(event)).await.is_err() {
+            return;
+        }
+        plugin_id = match changes.recv().await {
+            Ok(id) => Some(id.into_string()),
+            Err(RecvError::Lagged(_)) => None,
+            Err(RecvError::Closed) => return,
+        };
+    }
 }
 
 // ── time blocks / time slots ───────────────────────────────────────────────
@@ -1857,15 +2098,18 @@ pub async fn reminder_events(
 #[into_params(parameter_in = Query)]
 pub struct ListTimeBlocksQuery {
     /// Inclusive civil start date (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
     pub from: Option<String>,
     /// Inclusive civil end date (`YYYY-MM-DD`). Defaults to `from`.
+    #[param(value_type = Option<String>, format = Date)]
     pub to: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListTimeSlotsQuery {
-    /// Civil date filter (`YYYY-MM-DD`). Defaults to server-local today.
+    /// One civil date (YYYY-MM-DD). Omit to use the owner's current local date.
+    #[param(value_type = Option<String>, format = Date)]
     pub date: Option<String>,
     /// Optional project filter. Use `-` for unscoped slots.
     pub project_id: Option<String>,
@@ -1889,7 +2133,7 @@ pub async fn list_time_blocks(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<ListTimeBlocksQuery>,
 ) -> Result<Json<TimeBlockListResponse>, ApiError> {
-    let today = server_as_of_date();
+    let today = state.temporal().sampled_completion_date;
     let from = parse_date_param(query.from.as_deref(), "from", &request_id)?.unwrap_or(today);
     let to = parse_date_param(query.to.as_deref(), "to", &request_id)?.unwrap_or(from);
     let page = state
@@ -2111,7 +2355,7 @@ pub async fn preview_replan_time_blocks(
 ) -> Result<Json<ReplanTimeBlocksPreviewResponse>, ApiError> {
     let preview = state
         .service
-        .preview_replan_past_blocks()
+        .preview_replan_past_blocks_with(state.temporal())
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(ReplanTimeBlocksPreviewResponse {
@@ -2157,11 +2401,12 @@ pub async fn replan_time_blocks(
         .collect::<Result<Vec<_>, _>>()?;
     let mutation = state
         .service
-        .replan_past_blocks(
+        .replan_past_blocks_with(
             operation_id,
             payload.action.into(),
             payload.expected_as_of_date,
             expected_candidate_ids,
+            state.temporal(),
         )
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
@@ -2187,7 +2432,7 @@ pub async fn list_time_slots(
     Query(query): Query<ListTimeSlotsQuery>,
 ) -> Result<Json<TimeSlotListResponse>, ApiError> {
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?
-        .unwrap_or_else(server_as_of_date);
+        .unwrap_or_else(|| state.temporal().sampled_completion_date);
     let project_filter =
         parse_nullable_id_filter(query.project_id.as_deref(), ProjectId::parse, &request_id)?;
     let page = state
@@ -2444,8 +2689,10 @@ pub async fn remove_time_slot_task(
 #[into_params(parameter_in = Query)]
 pub struct CalendarTasksQuery {
     /// Inclusive civil start date (`YYYY-MM-DD`). Required.
+    #[param(required = true, value_type = String, format = Date)]
     pub from: Option<String>,
     /// Inclusive civil end date (`YYYY-MM-DD`). Required.
+    #[param(required = true, value_type = String, format = Date)]
     pub to: Option<String>,
     /// Optional exact project filter.
     pub project_id: Option<String>,
@@ -2455,8 +2702,10 @@ pub struct CalendarTasksQuery {
 #[into_params(parameter_in = Query)]
 pub struct PlanningDateQuery {
     /// Civil date (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
     pub date: Option<String>,
-    /// Daily capacity in whole minutes. Defaults to 480.
+    /// Daily capacity in whole minutes (`60..=1440`). Defaults to 480.
+    #[param(minimum = 60, maximum = 1440)]
     pub capacity_minutes: Option<u32>,
 }
 
@@ -2464,6 +2713,7 @@ pub struct PlanningDateQuery {
 #[into_params(parameter_in = Query)]
 pub struct WeeklyReviewQuery {
     /// Civil date inside the current week (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
     pub date: Option<String>,
     /// Week start: `sunday` (default) or `monday`.
     pub week_start: Option<String>,
@@ -2473,8 +2723,10 @@ pub struct WeeklyReviewQuery {
 #[into_params(parameter_in = Query)]
 pub struct StatsQuery {
     /// Inclusive civil start date (`YYYY-MM-DD`). Required.
+    #[param(required = true, value_type = String, format = Date)]
     pub from: Option<String>,
     /// Inclusive civil end date (`YYYY-MM-DD`). Required.
+    #[param(required = true, value_type = String, format = Date)]
     pub to: Option<String>,
 }
 
@@ -2482,7 +2734,18 @@ pub struct StatsQuery {
 #[into_params(parameter_in = Query)]
 pub struct MotivationDateQuery {
     /// Civil date (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
     pub date: Option<String>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FrogQuery {
+    /// Civil date (`YYYY-MM-DD`). Defaults to server-local today.
+    #[param(value_type = Option<String>, format = Date)]
+    pub date: Option<String>,
+    /// Set to `today` to consider only tasks due on or before the selected date.
+    pub scope: Option<String>,
 }
 
 fn require_date_param(
@@ -2510,10 +2773,12 @@ fn parse_capacity_param(
 fn parse_week_start_param(
     raw: Option<&str>,
     request_id: &RequestId,
-) -> Result<WeekStart, ApiError> {
+) -> Result<Option<WeekStart>, ApiError> {
     match raw {
-        None => Ok(WeekStart::Sunday),
-        Some(value) => WeekStart::parse(value).map_err(|error| validation_error(error, request_id)),
+        None => Ok(None),
+        Some(value) => WeekStart::parse(value)
+            .map(Some)
+            .map_err(|error| validation_error(error, request_id)),
     }
 }
 
@@ -2545,7 +2810,7 @@ pub async fn calendar_tasks(
         None => None,
         Some(raw) => Some(ProjectId::parse(raw).map_err(|e| validation_error(e, &request_id))?),
     };
-    let as_of = server_list_as_of().map_err(|error| validation_error(error, &request_id))?;
+    let as_of = list_as_of(&state).map_err(|error| validation_error(error, &request_id))?;
     let page = state
         .service
         .calendar_tasks(from, to, project_id, as_of)
@@ -2575,7 +2840,10 @@ pub async fn planning_daily(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<PlanningDateQuery>,
 ) -> Result<Json<DailyPlanResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let capacity = parse_capacity_param(query.capacity_minutes, &request_id)?;
     let page = state
@@ -2613,7 +2881,10 @@ pub async fn planning_end_of_day(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<PlanningDateQuery>,
 ) -> Result<Json<EndOfDayResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let capacity = parse_capacity_param(query.capacity_minutes, &request_id)?;
     let page = state
@@ -2655,7 +2926,10 @@ pub async fn planning_weekly(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<WeeklyReviewQuery>,
 ) -> Result<Json<WeeklyReviewResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let week_start = parse_week_start_param(query.week_start.as_deref(), &request_id)?;
     let page = state
@@ -2664,6 +2938,190 @@ pub async fn planning_weekly(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(WeeklyReviewResponse::from_page(page, date)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings",
+    operation_id = "get_settings",
+    responses(
+        (status = 200, body = AppSettingsResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_settings(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Result<Json<AppSettingsResponse>, ApiError> {
+    let settings = state
+        .service
+        .get_settings()
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(settings.into()))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/settings",
+    operation_id = "patch_settings",
+    request_body = PatchSettingsRequest,
+    params(
+        ("Idempotency-Key" = String, Header, format = Uuid)
+    ),
+    responses(
+        (status = 200, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn patch_settings(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    payload: Result<Json<PatchSettingsRequest>, JsonRejection>,
+) -> Result<Json<MutationResponse>, ApiError> {
+    let operation_id = operation_id(&headers, &request_id)?;
+    let payload = extract_json(payload, &request_id)?;
+    let patch = payload.into_patch(&request_id)?;
+    let mutation = state
+        .service
+        .patch_settings(operation_id, patch)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(mutation.into()))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/imports/preview",
+    operation_id = "preview_import",
+    request_body = ImportPreviewRequest,
+    responses(
+        (status = 200, body = TransferPreviewResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn preview_import(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    payload: Result<Json<ImportPreviewRequest>, JsonRejection>,
+) -> Result<Json<TransferPreviewResponse>, ApiError> {
+    let payload = extract_json(payload, &request_id)?;
+    let preview = state
+        .service
+        .preview_import(payload.format.into_domain(), payload.content)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(preview.into()))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/imports/apply",
+    operation_id = "apply_import",
+    request_body = ImportApplyRequest,
+    params(
+        ("Idempotency-Key" = String, Header, format = Uuid)
+    ),
+    responses(
+        (status = 200, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn apply_import(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    payload: Result<Json<ImportApplyRequest>, JsonRejection>,
+) -> Result<Json<MutationResponse>, ApiError> {
+    let operation_id = operation_id(&headers, &request_id)?;
+    let payload = extract_json(payload, &request_id)?;
+    let mutation = state
+        .service
+        .apply_import(operation_id, payload.into_apply())
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(mutation.into()))
+}
+
+async fn staged_artifact_permit(
+    state: &ServerState,
+    request_id: &RequestId,
+) -> Result<StagedArtifactPermit, ApiError> {
+    state.acquire_staged_artifact().await.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "staged_artifact_conflict",
+            "another backup, restore, or export operation is already active",
+            false,
+            request_id,
+        )
+    })
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/exports/tasks",
+    operation_id = "export_tasks",
+    params(ExportTasksQuery),
+    responses(
+        (status = 200, description = "Transfer document body"),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn export_tasks(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    Query(query): Query<ExportTasksQuery>,
+) -> Result<Response, ApiError> {
+    let format = ExportFormat::parse(&query.format).map_err(|_| {
+        validation_error(
+            junban_domain::ValidationError::Invalid {
+                field: "format",
+                reason: "unsupported export format",
+            },
+            &request_id,
+        )
+    })?;
+    let permit = staged_artifact_permit(&state, &request_id).await?;
+    let staged = state
+        .service
+        .export_tasks(format)
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    let download = StagedDownload::open(staged, permit).await.map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not open staged export",
+            true,
+            &request_id,
+        )
+    })?;
+    Ok(download.attachment(format.content_type(), format.file_name()))
 }
 
 #[utoipa::path(
@@ -2686,7 +3144,10 @@ pub async fn stats(
 ) -> Result<Json<StatsResponse>, ApiError> {
     let from = require_date_param(query.from.as_deref(), "from", &request_id)?;
     let to = require_date_param(query.to.as_deref(), "to", &request_id)?;
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let page = state
         .service
         .stats(from, to, today, &zone)
@@ -2713,7 +3174,10 @@ pub async fn nudges(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<PlanningDateQuery>,
 ) -> Result<Json<NudgesResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let capacity = parse_capacity_param(query.capacity_minutes, &request_id)?;
     let page = state
@@ -2735,16 +3199,23 @@ pub async fn nudges(
     ),
     security(("bearer_auth" = []))
 )]
-pub async fn get_temporal_settings() -> Json<TemporalSettingsResponse> {
-    let (_, zone) = server_planning_clock();
-    Json(junban_app::default_temporal_settings(&zone).into())
+pub async fn get_temporal_settings(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Result<Json<TemporalSettingsResponse>, ApiError> {
+    let settings = state
+        .service
+        .temporal_settings_from_store()
+        .await
+        .map_err(|error| ApiError::from_app(error, &request_id))?;
+    Ok(Json(settings.into()))
 }
 
 #[utoipa::path(
     get,
     path = "/api/v1/motivation/eat-the-frog",
     operation_id = "motivation_eat_the_frog",
-    params(MotivationDateQuery),
+    params(FrogQuery),
     responses(
         (status = 200, body = EatTheFrogResponse),
         (status = 401, body = crate::error::ErrorEnvelope),
@@ -2756,13 +3227,29 @@ pub async fn get_temporal_settings() -> Json<TemporalSettingsResponse> {
 pub async fn motivation_eat_the_frog(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
-    Query(query): Query<MotivationDateQuery>,
+    Query(query): Query<FrogQuery>,
 ) -> Result<Json<EatTheFrogResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
+    let today_only = match query.scope.as_deref() {
+        None | Some("all") => false,
+        Some("today") => true,
+        Some(_) => {
+            return Err(validation_error(
+                junban_domain::ValidationError::Invalid {
+                    field: "scope",
+                    reason: "expected all or today",
+                },
+                &request_id,
+            ));
+        }
+    };
     let page = state
         .service
-        .eat_the_frog(date, &zone)
+        .eat_the_frog(date, &zone, today_only)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(EatTheFrogResponse {
@@ -2789,7 +3276,10 @@ pub async fn motivation_task_jar(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<MotivationDateQuery>,
 ) -> Result<Json<TaskJarResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let page = state
         .service
@@ -2821,7 +3311,10 @@ pub async fn motivation_dopamine_menu(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<MotivationDateQuery>,
 ) -> Result<Json<DopamineMenuResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let page = state
         .service
@@ -2845,12 +3338,585 @@ pub async fn api_not_found(Extension(request_id): Extension<RequestId>) -> ApiEr
     )
 }
 
+// ── hosted operations: token, hosts, diagnostics ───────────────────────────
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/rotate",
+    operation_id = "rotate_token",
+    params(("Idempotency-Key" = String, Header, format = Uuid)),
+    responses(
+        (status = 200, body = TokenRotationResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn rotate_token(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(authority): Extension<crate::RotationAuthority>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let operation_id = operation_id(&headers, &request_id)?;
+    let token = state
+        .rotate_token(authority, operation_id)
+        .await
+        .map_err(|error| {
+            if matches!(error, crate::RotationError::Superseded) {
+                return ApiError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "authentication_required",
+                    "rotation authority was superseded",
+                    false,
+                    &request_id,
+                );
+            }
+            state.log_diagnostic(
+                crate::diagnostics::DiagnosticSeverity::Error,
+                "token_rotation_failed",
+                Some(&request_id.0),
+                &format!("token rotation failed: {error}"),
+            );
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "token_rotation_failed",
+                "could not rotate access token",
+                true,
+                &request_id,
+            )
+        })?;
+
+    let mut response = Response::new(Body::from(
+        serde_json::to_vec(&TokenRotationResponse { token }).map_err(|_| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "the server could not complete the request",
+                true,
+                &request_id,
+            )
+        })?,
+    ));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/credentials",
+    operation_id = "list_automation_credentials",
+    responses(
+        (status = 200, body = AutomationCredentialListResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn list_automation_credentials(
+    State(state): State<ServerState>,
+) -> Json<AutomationCredentialListResponse> {
+    let credentials = state
+        .automation_credentials
+        .list_metadata()
+        .into_iter()
+        .map(AutomationCredentialDto::from)
+        .collect();
+    Json(AutomationCredentialListResponse { credentials })
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/credentials",
+    operation_id = "create_automation_credential",
+    request_body = CreateAutomationCredentialRequest,
+    responses(
+        (status = 200, body = AutomationCredentialDto),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn create_automation_credential(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    payload: Result<Json<CreateAutomationCredentialRequest>, JsonRejection>,
+) -> Result<Json<AutomationCredentialDto>, ApiError> {
+    let body = extract_json(payload, &request_id)?;
+    let id = Uuid::parse_str(body.id.trim()).map_err(|_| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("id", "must be a UUID")
+    })?;
+    let label = validate_credential_label(&body.label).map_err(|message| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("label", message)
+    })?;
+    let scopes = validate_scope_list(&body.scopes).map_err(|message| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("scopes", message)
+    })?;
+    let token_sha256 = validate_create_token(&body.token, &id.to_string()).map_err(|message| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("token", message)
+    })?;
+    let created_at = Timestamp::now();
+    if let Some(expires_at) = body.expires_at
+        && expires_at <= created_at
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("expires_at", "must be strictly after creation time"));
+    }
+    let record = StoredAutomationCredential {
+        id: id.to_string(),
+        label,
+        created_at,
+        expires_at: body.expires_at,
+        scopes,
+        token_sha256,
+    };
+    match state
+        .admin_write(move |state| state.automation_credentials.create(record))
+        .await
+    {
+        Ok(metadata) => Ok(Json(AutomationCredentialDto::from(metadata))),
+        Err(CredentialStoreError::Conflict) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "credential_conflict",
+            CredentialStoreError::Conflict.to_string(),
+            false,
+            &request_id,
+        )),
+        Err(CredentialStoreError::BoundExceeded) => Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "credential_bound_exceeded",
+            CredentialStoreError::BoundExceeded.to_string(),
+            false,
+            &request_id,
+        )),
+        Err(CredentialStoreError::Invalid(message)) => Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("credential", message)),
+        Err(CredentialStoreError::Io(error)) => {
+            state.log_diagnostic(
+                crate::diagnostics::DiagnosticSeverity::Error,
+                "credential_persist_failed",
+                Some(&request_id.0),
+                &format!("could not persist automation credential: {error}"),
+            );
+            Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "credential_persist_failed",
+                "could not persist automation credential",
+                true,
+                &request_id,
+            ))
+        }
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/auth/credentials/{credential_id}",
+    operation_id = "revoke_automation_credential",
+    params(("credential_id" = String, Path, description = "Credential UUID")),
+    responses(
+        (status = 204, description = "Credential revoked or already absent"),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 403, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn revoke_automation_credential(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    AxumPath(credential_id): AxumPath<String>,
+) -> Result<StatusCode, ApiError> {
+    let id = Uuid::parse_str(credential_id.trim()).map_err(|_| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            &request_id,
+        )
+        .with_field("credential_id", "must be a UUID")
+    })?;
+    match state
+        .admin_write(move |state| state.automation_credentials.revoke(&id.to_string()))
+        .await
+    {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(CredentialStoreError::Io(error)) => {
+            state.log_diagnostic(
+                crate::diagnostics::DiagnosticSeverity::Error,
+                "credential_revoke_failed",
+                Some(&request_id.0),
+                &format!("could not revoke automation credential: {error}"),
+            );
+            Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "credential_revoke_failed",
+                "could not revoke automation credential",
+                true,
+                &request_id,
+            ))
+        }
+        Err(other) => Err(ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            other.to_string(),
+            true,
+            &request_id,
+        )),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/hosts",
+    operation_id = "get_allowed_hosts",
+    responses(
+        (status = 200, body = HostListResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_allowed_hosts(State(state): State<ServerState>) -> Json<HostListResponse> {
+    Json(state.host_list_response())
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/hosts",
+    operation_id = "put_allowed_hosts",
+    request_body = HostListRequest,
+    responses(
+        (status = 200, body = HostListResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn put_allowed_hosts(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    payload: Result<Json<HostListRequest>, JsonRejection>,
+) -> Result<Json<HostListResponse>, ApiError> {
+    let body = extract_json(payload, &request_id)?;
+    if body.enabled == Some(true)
+        && let Some(port) = state.unavailable_hosting_port
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "hosting_port_unavailable",
+            format!(
+                "Hosted access requires port {port}. Free that port, restart Junban, then apply again."
+            ),
+            false,
+            &request_id,
+        ));
+    }
+    for (index, host) in body.hosts.iter().enumerate() {
+        validate_persisted_host(host, index, &request_id)?;
+    }
+    let effective = state
+        .set_persisted_hosts(body.hosts, body.enabled)
+        .await
+        .map_err(|error| {
+            state.log_diagnostic(
+                crate::diagnostics::DiagnosticSeverity::Error,
+                "hosts_update_failed",
+                Some(&request_id.0),
+                &format!("could not persist hosts: {error}"),
+            );
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "hosts_update_failed",
+                "could not persist allowed hosts",
+                true,
+                &request_id,
+            )
+        })?;
+    Ok(Json(effective))
+}
+
+fn validate_persisted_host(
+    host: &str,
+    index: usize,
+    request_id: &RequestId,
+) -> Result<(), ApiError> {
+    let field = format!("hosts[{index}]");
+    if host.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "must not be empty"));
+    }
+    if !host.is_ascii() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "must be ASCII-only"));
+    }
+    if host.contains('*') {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "wildcards are not allowed"));
+    }
+    if host.contains(':') {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "ports are not allowed in persisted hosts"));
+    }
+    if host.contains('/') || host.contains(' ') || host.contains('@') {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "must be a plain hostname"));
+    }
+    // Hostname labels: alphanumerics, hyphen, dot only.
+    if !host
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field(field, "contains invalid hostname characters"));
+    }
+    Ok(())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/diagnostics",
+    operation_id = "get_diagnostics",
+    responses(
+        (status = 200, body = DiagnosticsResponse),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_diagnostics(State(state): State<ServerState>) -> Json<DiagnosticsResponse> {
+    Json(DiagnosticsResponse {
+        entries: state.diagnostics.snapshot(),
+        counts: state.service.support_counts().await.ok().map(|counts| {
+            crate::dto::SupportCountsDto {
+                tasks: counts.tasks,
+                plugins: counts.plugins,
+            }
+        }),
+    })
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/diagnostics",
+    operation_id = "clear_diagnostics",
+    responses(
+        (status = 204, description = "diagnostic ring cleared"),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn clear_diagnostics(State(state): State<ServerState>) -> StatusCode {
+    state.diagnostics.clear();
+    state.log_diagnostic(
+        crate::diagnostics::DiagnosticSeverity::Info,
+        "diagnostics_cleared",
+        None,
+        "diagnostic ring cleared",
+    );
+    StatusCode::NO_CONTENT
+}
+
 // Silence unused import warnings for types referenced only by utoipa macros in some builds.
 const _: fn() = || {
     let _: Option<CommentDto> = None;
     let _: Option<RelationDto> = None;
     let _: Option<TaskActivityDto> = None;
     let _: Option<TextImportDraftDto> = None;
-    let _: Option<ReminderOccurrenceDto> = None;
     let _: usize = MAX_SSE_CONNECTIONS;
+    let _: Option<RestoreResponse> = None;
 };
+
+// ── complete backup / restore ──────────────────────────────────────────────
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/backup",
+    operation_id = "create_backup",
+    responses(
+        (status = 200, description = "Framed .junban-backup artifact"),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn create_backup(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Result<Response, ApiError> {
+    use crate::diagnostics::DiagnosticSeverity::{Info, Warning};
+
+    state.log_diagnostic(
+        Info,
+        "backup_requested",
+        Some(&request_id.0),
+        "Backup request started.",
+    );
+    let result = prepare_backup_response(&state, &request_id).await;
+    let status = match &result {
+        Ok(response) => response.status(),
+        Err(error) => error.status,
+    };
+    state.log_diagnostic(
+        if status.is_success() { Info } else { Warning },
+        "backup_response",
+        Some(&request_id.0),
+        &format!("Backup response headers ready: HTTP {}.", status.as_u16()),
+    );
+    result
+}
+
+async fn prepare_backup_response(
+    state: &ServerState,
+    request_id: &RequestId,
+) -> Result<Response, ApiError> {
+    if state.maintenance().maintenance_active() || !state.maintenance().is_normal() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "maintenance_mode",
+            "server is temporarily unavailable for maintenance",
+            true,
+            request_id,
+        ));
+    }
+    let permit = staged_artifact_permit(state, request_id).await?;
+    let staged = state
+        .service
+        .create_backup()
+        .await
+        .map_err(|error| ApiError::from_app(error, request_id))?;
+    let download = StagedDownload::open(staged, permit).await.map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_error",
+            "could not open staged backup",
+            true,
+            request_id,
+        )
+    })?;
+    let stamp = Timestamp::now().to_string().replace(':', "-");
+    let filename = format!("junban-{stamp}.junban-backup");
+    Ok(download.attachment("application/octet-stream", &filename))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/backup/restore",
+    operation_id = "restore_backup",
+    request_body(content_type = "application/octet-stream"),
+    responses(
+        (status = 200, body = RestoreResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn restore_backup(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    body: Body,
+) -> Result<Json<RestoreResponse>, ApiError> {
+    recovery::restore_backup(state, request_id, body).await
+}

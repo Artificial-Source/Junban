@@ -1,4 +1,4 @@
-//! Development-only Phase 2 scale fixture seeder.
+//! Development-only scale fixture seeder.
 //!
 //! Build: `cargo build -p junban-storage --features scale-bench --bin junban-scale-seed`
 //! Never linked into `junban-server` release artifacts.

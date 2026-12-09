@@ -1,8 +1,6 @@
-/**
- * Mutation feedback alert with pending/error/outcome-unknown semantics.
- * Preserves the legacy alert pattern.
- */
-import { AlertCircle, Loader2 } from "lucide-react";
+/** Inline result for the submitting control. Its button owns pending feedback. */
+import { AlertCircle } from "lucide-react";
+import { UNCONFIRMED_SAVE } from "../hooks/useMutations";
 
 export type MutationFeedbackState = "idle" | "pending" | "error" | "outcome-unknown";
 
@@ -21,35 +19,36 @@ export function TaskMutationFeedback({
   onRefresh,
   className = "",
 }: TaskMutationFeedbackProps) {
-  if (state === "idle") return null;
-
-  if (state === "pending") {
-    return (
-      <p
-        role="status"
-        className={`flex items-center gap-1.5 text-xs text-on-surface-muted ${className}`}
-      >
-        <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-        Saving…
-      </p>
-    );
-  }
+  if (state === "idle" || state === "pending") return null;
 
   if (state === "outcome-unknown") {
     return (
       <div
         role="alert"
-        className={`rounded-md border border-warning/30 bg-warning/10 p-2 text-xs text-on-warning ${className}`}
+        className={`rounded-md border border-warning/30 bg-warning/10 p-2 text-xs text-(color:--text-color-warning) ${className}`}
       >
-        <p>{message ?? "The request may or may not have succeeded."}</p>
-        {onRefresh && (
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="mt-1 rounded border border-border px-2 py-0.5 text-xs font-medium text-on-surface-secondary hover:bg-surface-secondary"
-          >
-            Refresh from server
-          </button>
+        <p>{message ?? UNCONFIRMED_SAVE}</p>
+        {(onRetry || onRefresh) && (
+          <div className="mt-1 flex flex-wrap gap-2">
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="min-h-11 rounded-md px-2 font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
+              >
+                Retry same change
+              </button>
+            )}
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                className="min-h-11 rounded-md px-2 font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
+              >
+                Check the list
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -58,7 +57,7 @@ export function TaskMutationFeedback({
   return (
     <div
       role="alert"
-      className={`flex items-start gap-1.5 rounded-md border border-error/30 bg-error/5 p-2 text-xs text-error ${className}`}
+      className={`flex items-start gap-1.5 rounded-md border border-error/30 bg-error/5 p-2 text-xs text-(color:--text-color-error) ${className}`}
     >
       <AlertCircle size={12} className="mt-0.5 flex-shrink-0" aria-hidden="true" />
       <div className="flex-1">
@@ -67,7 +66,7 @@ export function TaskMutationFeedback({
           <button
             type="button"
             onClick={onRetry}
-            className="mt-1 rounded border border-border px-2 py-0.5 text-xs font-medium text-on-surface-secondary hover:bg-surface-secondary"
+            className="mt-1 min-h-11 rounded-md px-2 font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
           >
             Retry
           </button>

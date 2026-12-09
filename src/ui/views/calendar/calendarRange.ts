@@ -9,8 +9,33 @@ export { todayKey };
 
 export type CalendarMode = "day" | "week" | "month";
 
+/** Map confirmed week_start onto JS getDay() numbers (Sun=0 … Sat=6). */
+export function weekStartToDayNumber(weekStart: string): number {
+  switch (weekStart) {
+    case "monday":
+      return 1;
+    case "saturday":
+      return 6;
+    case "sunday":
+    default:
+      return 0;
+  }
+}
+
 /** Inclusive civil day span bound for calendar and timeblocking reads. */
 export const CALENDAR_MAX_RANGE_DAYS = 42;
+
+const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+});
+
+/** Spoken date for day controls, e.g. "Thursday, July 23, 2026". */
+export function formatFullDate(date: Date): string {
+  return FULL_DATE_FORMATTER.format(date);
+}
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -27,6 +52,12 @@ export function parseCivilDate(key: string): Date | null {
   if (!isValidDateOnly(key)) return null;
   const [year, month, day] = key.split("-").map(Number);
   return new Date(year, month - 1, day);
+}
+
+/** Spoken date for a civil YYYY-MM-DD key; malformed keys are read as-is. */
+export function formatCivilFullDate(key: string): string {
+  const date = parseCivilDate(key);
+  return date ? formatFullDate(date) : key;
 }
 
 /** Add whole civil days to a YYYY-MM-DD key. */
@@ -139,17 +170,8 @@ export function splitDayTasks(tasks: TaskDto[]): {
   return { allDayTasks, timedTasks };
 }
 
-/** Format a civil wall-clock `HH:MM[:SS]` for display. */
-export function formatCivilTime(time: string, hour12 = true): string {
-  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(time);
-  if (!match) return time;
-  const hour = Number(match[1]);
-  const minute = match[2]!;
-  if (!hour12) return `${match[1]}:${minute}`;
-  const suffix = hour >= 12 ? "PM" : "AM";
-  const hour12Value = hour % 12 === 0 ? 12 : hour % 12;
-  return `${hour12Value}:${minute} ${suffix}`;
-}
+/** Format a civil wall-clock `HH:MM[:SS]` using confirmed time_format (re-export). */
+export { formatCivilTime } from "../../lib/dates";
 
 export function isTodayCivil(key: string, now: Date = new Date()): boolean {
   return key === todayKey(now);

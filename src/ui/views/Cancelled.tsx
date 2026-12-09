@@ -4,11 +4,14 @@
  */
 import { useMemo } from "react";
 import { XCircle } from "lucide-react";
-import { EmptyState } from "../components/Skeleton";
+import { EmptyState } from "../components/EmptyState";
+import { TaskPagination } from "../components/TaskList";
+import { useTaskMenu } from "../hooks/useTaskMenu";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
-import { calendarDayKey } from "../lib/dates";
+import { calendarDayKey, formatTimestampTime } from "../lib/dates";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface CancelledProps {
   onSelectTask: (id: string) => void;
@@ -20,12 +23,14 @@ function formatGroupDate(dateStr: string): string {
 }
 
 function formatTime(isoStr: string): string {
-  return new Date(isoStr).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return formatTimestampTime(isoStr);
 }
 
 export function Cancelled({ onSelectTask }: CancelledProps) {
+  const menuProps = useTaskMenu();
   const { catalog } = useWorkspace();
-  const { tasks, loading, error, reload } = useViewTasks({ view: "cancelled", limit: 100 });
+  const query = useViewTasks({ view: "cancelled", status: "cancelled", limit: 100 });
+  const { tasks, loading, error, reload, nextCursor } = query;
   const { reopenTask } = useTaskMutations();
 
   const projectMap = useMemo(() => {
@@ -70,7 +75,9 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
       <div>
         <div className="flex items-center gap-3 mb-4 md:mb-6">
           <XCircle size={24} className="text-error" />
-          <h1 className="text-xl md:text-2xl font-bold text-on-surface">Cancelled</h1>
+          <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+            Cancelled
+          </h1>
         </div>
         <p className="text-sm text-on-surface-muted" role="status">
           Loading…
@@ -79,7 +86,7 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
     );
   }
 
-  if (error) {
+  if (error && !nextCursor) {
     return (
       <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
         <p className="text-sm font-medium text-error">Could not load cancelled tasks: {error}</p>
@@ -97,7 +104,9 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <XCircle size={24} className="text-error" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Cancelled</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Cancelled
+        </h1>
       </div>
 
       {cancelledTasks.length === 0 ? (
@@ -120,11 +129,18 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
                   return (
                     <div
                       key={task.id}
+                      data-task-focus-control
+                      data-task-id={task.id}
+                      aria-keyshortcuts="Shift+F10"
+                      {...menuProps(task)}
                       role="button"
                       tabIndex={0}
-                      onClick={() => onSelectTask(task.id)}
+                      onClick={(e) => {
+                        e.currentTarget.focus();
+                        onSelectTask(task.id);
+                      }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
+                        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                           e.preventDefault();
                           onSelectTask(task.id);
                         }
@@ -166,6 +182,7 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
           ))}
         </div>
       )}
+      <TaskPagination query={query} />
     </div>
   );
 }

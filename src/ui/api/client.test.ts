@@ -6,6 +6,7 @@ import {
   acquireReminderLease,
   addRelation,
   appendTimeSlotTask,
+  authenticatedJson,
   bootstrapFragmentToken,
   bulkTasks,
   claimDueReminders,
@@ -22,6 +23,19 @@ import {
   getWeeklyReview,
   getStoredToken,
   getTemporalSettings,
+  getSettings,
+  patchSettings,
+  previewImport,
+  applyImport,
+  exportTasks,
+  createBackup,
+  validateBackup,
+  restoreBackup,
+  getHosts,
+  putHosts,
+  rotateToken,
+  getDiagnostics,
+  clearDiagnostics,
   hasStoredToken,
   listCalendarTasks,
   listTaskReminders,
@@ -39,13 +53,10 @@ import {
   undoOperation,
   type SseEvent,
 } from "./client";
+import { applyScheduledBlock } from "./timeblocking";
 
 function setLocation(hash: string, search = "") {
-  vi.stubGlobal("location", {
-    hash,
-    pathname: "/today",
-    search,
-  });
+  history.replaceState(null, "", `/today${search}${hash}`);
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -53,6 +64,10 @@ function jsonResponse(status: number, body: unknown): Response {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+function syncStateResponse(revision = 0, eventEpoch = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") {
+  return jsonResponse(200, { event_epoch: eventEpoch, revision });
 }
 
 function mutationEvent(overrides: Record<string, unknown> = {}) {
@@ -63,7 +78,7 @@ function mutationEvent(overrides: Record<string, unknown> = {}) {
       event_type: "task.created",
       occurred_at: "2026-07-28T00:00:00Z",
       affected: { task_ids: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] },
-      resync: { tasks: false, catalog: false },
+      resync: { tasks: false, catalog: false, settings: false },
       primary: {
         resource_type: "task",
         id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -90,14 +105,22 @@ function mutationEvent(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function mutationReply(_url: unknown, init: RequestInit) {
+  const operation_id = new Headers(init.headers).get("Idempotency-Key");
+  return Promise.resolve(jsonResponse(200, mutationEvent({ operation_id })));
+}
+
 describe("fragment token bootstrap", () => {
   beforeEach(() => {
     sessionStorage.clear();
     localStorage.clear();
-    vi.stubGlobal("history", { ...history, replaceState: vi.fn() });
+    vi.spyOn(history, "replaceState");
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    history.replaceState(null, "", "/");
+  });
 
   it("accepts one decoded fragment token, strips query tokens, and uses session storage only", () => {
     setLocation("#access_token=test%2Dsecret+token", "?view=compact&access_token=query-token");
@@ -168,25 +191,56 @@ describe("mutation transport retries", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it("retries one transport failure with the same idempotency key and body", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockRejectedValueOnce(new TypeError("connection reset"))
-      .mockResolvedValueOnce(jsonResponse(201, mutationEvent()));
+  it("does not replay an unfenced mutation on a lost response", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection reset"));
     vi.stubGlobal("fetch", fetchMock);
-
     const body = { title: "Retry task", due_date: null };
-    await createTask(body, "11111111-1111-4111-8111-111111111111");
+    const operation = "11111111-1111-4111-8111-111111111111";
+    await expect(createTask(body, operation)).rejects.toBeInstanceOf(NetworkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = fetchMock.mock.calls[0]![1] as RequestInit;
+    expect(init.credentials).toBe("same-origin");
+    expect(init.headers).toMatchObject({ "Idempotency-Key": operation });
+    expect(init.body).toBe(JSON.stringify(body));
+  });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    for (const [, init] of fetchMock.mock.calls) {
-      const requestInit = init as RequestInit;
-      expect(requestInit.credentials).toBe("same-origin");
-      expect(requestInit.headers).toMatchObject({
-        "Idempotency-Key": "11111111-1111-4111-8111-111111111111",
-      });
-      expect(requestInit.body).toBe(JSON.stringify(body));
-    }
+  it.each([
+    ["no content", new Response(null, { status: 204 })],
+    ["missing event", jsonResponse(200, {})],
+    ["another save", jsonResponse(200, mutationEvent({ operation_id: "other" }))],
+  ])("treats %s as an uncertain save before returning to the form", async (_name, response) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    await expect(createTask({ title: "Keep this" }, "my-save")).rejects.toBeInstanceOf(
+      NetworkError,
+    );
+  });
+
+  it("does not infer permission to replay an operator or provider effect", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection reset"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      authenticatedJson("/api/v1/plugins/community-policy", {
+        method: "PUT",
+        body: { enabled: false },
+        retryNetwork: true,
+      }),
+    ).rejects.toBeInstanceOf(NetworkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a fenced write single-shot so only its caller can replay it", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection lost"));
+    vi.stubGlobal("fetch", fetchMock);
+    const operation = "11111111-1111-4111-8111-111111111111";
+    const epoch = "22222222-2222-4222-8222-222222222222";
+    await expect(createTask({ title: "Keep my draft" }, operation, epoch)).rejects.toBeInstanceOf(
+      NetworkError,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![1].headers).toMatchObject({
+      "Idempotency-Key": operation,
+      "X-Junban-Event-Epoch": epoch,
+    });
   });
 
   it("does not retry an HTTP error envelope", async () => {
@@ -232,6 +286,77 @@ describe("mutation transport retries", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("retains a newer bearer when an older request returns 401, and keeps it on 403", async () => {
+    let deliver!: (response: Response) => void;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            deliver = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(403, {
+          request_id: "scope",
+          error: { code: "scope_denied", message: "Scope is restricted", retryable: false },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const stale = listTasks();
+    storeToken("replacement");
+    deliver(
+      jsonResponse(401, {
+        request_id: "stale",
+        error: { code: "unauthorized", message: "Rejected", retryable: false },
+      }),
+    );
+    await expect(stale).rejects.toMatchObject({ status: 401 });
+    expect(getStoredToken()).toBe("replacement");
+    await expect(listTasks()).rejects.toMatchObject({ status: 403 });
+    expect(getStoredToken()).toBe("replacement");
+  });
+
+  it("enforces the implicit deadline and external abort on JSON bodies after headers", async () => {
+    vi.useFakeTimers();
+    try {
+      const stopped = vi.fn();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init: RequestInit) =>
+          Promise.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  init.signal?.addEventListener("abort", () => {
+                    stopped();
+                    controller.error(init.signal?.reason);
+                  });
+                },
+              }),
+              { headers: { "Content-Type": "application/json" } },
+            ),
+          ),
+        ),
+      );
+      const response = authenticatedJson("/api/v1/body", { timeoutMs: undefined });
+      const rejected = expect(response).rejects.toThrow("Request timed out");
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+      await rejected;
+      expect(stopped).toHaveBeenCalledTimes(1);
+
+      const abort = new AbortController();
+      const explicit = authenticatedJson("/api/v1/body", { signal: abort.signal });
+      const cancelled = expect(explicit).rejects.toThrow("Request aborted");
+      await Promise.resolve();
+      abort.abort();
+      await cancelled;
+      expect(stopped).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("captures optional error details without treating them as retryable transport failures", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse(409, {
@@ -257,7 +382,7 @@ describe("mutation transport retries", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("times out hanging ordinary fetches once per attempt and retries mutations with the same key", async () => {
+  it("reports an ordinary write timeout without dispatching a second request", async () => {
     vi.useFakeTimers();
     const body = { title: "Hanging create" };
     const opId = "22222222-2222-4222-8222-222222222222";
@@ -278,7 +403,7 @@ describe("mutation transport retries", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const pending = createTask(body, opId);
-    // Attach rejection handler before advancing timers so the retry rejection is not unhandled.
+    // Attach the handler before advancing the synthetic deadline.
     const expectation = expect(pending).rejects.toMatchObject({
       name: "NetworkError",
       message: "Request timed out",
@@ -287,11 +412,9 @@ describe("mutation transport retries", () => {
     } satisfies Partial<NetworkError>);
 
     await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
-    await Promise.resolve();
-    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
     await expectation;
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     for (const [, init] of fetchMock.mock.calls) {
       const requestInit = init as RequestInit;
       expect(requestInit.headers).toMatchObject({ "Idempotency-Key": opId });
@@ -335,9 +458,11 @@ describe("mutation transport retries", () => {
   });
 
   it("leaves the authenticated event stream unbounded by the ordinary request timeout", async () => {
+    grantLiveReader();
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
-    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/v1/sync-state") return Promise.resolve(syncStateResponse());
       signal = init?.signal ?? undefined;
       return new Promise<Response>(() => {
         /* intentionally never settles */
@@ -346,8 +471,7 @@ describe("mutation transport retries", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const cleanup = subscribeToEvents(vi.fn(), vi.fn(), vi.fn());
-    await Promise.resolve();
-    expect(fetchMock).toHaveBeenCalled();
+    await vi.waitFor(() => expect(signal).toBeDefined());
     expect(signal?.aborted).toBe(false);
 
     // Far beyond DEFAULT_REQUEST_TIMEOUT_MS — stream must stay open.
@@ -407,9 +531,7 @@ describe("endpoint request shapes", () => {
   });
 
   it("omits client-generated ids from create bodies", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(201, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await createTask(
@@ -430,9 +552,7 @@ describe("endpoint request shapes", () => {
   });
 
   it("patches tasks, moves with explicit anchors, and posts nested bulk actions", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(200, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await patchTask(
@@ -536,8 +656,17 @@ describe("endpoint request shapes", () => {
   });
 });
 
+function grantLiveReader() {
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (_name: string, _options: unknown, run: (lock: object) => Promise<void>) => run({}),
+    },
+  });
+}
+
 describe("event stream lifecycle", () => {
   beforeEach(() => {
+    grantLiveReader();
     sessionStorage.clear();
     storeToken("test-token");
   });
@@ -568,7 +697,10 @@ describe("event stream lifecycle", () => {
     const onTerminal = vi.fn();
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(jsonResponse(401, { error: "not used by stream parsing" })),
+      vi
+        .fn()
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(jsonResponse(401, { error: "not used by stream parsing" })),
     );
 
     const cleanup = subscribeToEvents(vi.fn(), onReconnect, onTerminal);
@@ -590,7 +722,8 @@ describe("event stream lifecycle", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValue(
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(
           new Response("not an event stream", { headers: { "content-type": "application/json" } }),
         ),
     );
@@ -611,7 +744,8 @@ describe("event stream lifecycle", () => {
     let signal: AbortSignal | undefined;
     vi.stubGlobal(
       "fetch",
-      vi.fn((_url: string, init: RequestInit) => {
+      vi.fn((url: string, init: RequestInit) => {
+        if (url === "/api/v1/sync-state") return Promise.resolve(syncStateResponse());
         signal = init.signal as AbortSignal;
         return new Promise<Response>((_resolve, reject) => {
           signal?.addEventListener("abort", () =>
@@ -627,6 +761,70 @@ describe("event stream lifecycle", () => {
     expect(signal?.aborted).toBe(true);
   });
 
+  it("recovers from 503 and EOF, then cancels the active body on unsubscribe", async () => {
+    vi.useFakeTimers();
+    const cancelled = vi.fn();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(syncStateResponse())
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(streamResponse([]))
+      .mockResolvedValueOnce(
+        new Response(new ReadableStream<Uint8Array>({ cancel: cancelled }), {
+          headers: { "content-type": "text/event-stream" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const onTerminal = vi.fn();
+    const onConnected = vi.fn();
+    const stop = subscribeToEvents(vi.fn(), vi.fn(), onTerminal, 0, undefined, { onConnected });
+    try {
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(onConnected).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(onTerminal).not.toHaveBeenCalled();
+      stop();
+      expect(cancelled).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reopens at the same cursor when handling a resync marker fails", async () => {
+    vi.useFakeTimers();
+    const marker = mutationEvent({
+      event_type: "sync.resync_required",
+      revision: 12,
+      primary: null,
+      snapshot: null,
+    }).event;
+    const frames = `id: 12\ndata: ${JSON.stringify(marker)}\n\n`;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(syncStateResponse(12))
+      .mockResolvedValueOnce(streamResponse([frames]))
+      .mockResolvedValueOnce(streamResponse([frames]));
+    vi.stubGlobal("fetch", fetchMock);
+    const onResync = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("snapshot failed"))
+      .mockResolvedValueOnce(undefined);
+    const onCheckpoint = vi.fn();
+    const stop = subscribeToEvents(vi.fn(), vi.fn(), vi.fn(), 10, onResync, { onCheckpoint });
+    try {
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(onResync).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[2]?.[0]).toContain("since=10");
+      expect(onCheckpoint.mock.calls.map(([, revision]) => revision)).toEqual([10, 12]);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("parses committed envelopes, dedupes by revision, and sends Last-Event-ID on reconnect", async () => {
     vi.useFakeTimers();
     const onEvent = vi.fn();
@@ -638,13 +836,14 @@ describe("event stream lifecycle", () => {
       event_type: "task.updated",
       occurred_at: "2026-07-28T00:00:00Z",
       affected: { task_ids: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] },
-      resync: { tasks: false, catalog: false },
+      resync: { tasks: false, catalog: false, settings: false },
       primary: { resource_type: "task", id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
       snapshot: null,
     };
     const duplicate = { ...eventPayload };
     const fetchMock = vi
       .fn()
+      .mockResolvedValueOnce(syncStateResponse())
       .mockResolvedValueOnce(
         streamResponse([
           `id: 3\nevent: revision\ndata: ${JSON.stringify(eventPayload)}\n\n`,
@@ -654,7 +853,7 @@ describe("event stream lifecycle", () => {
       .mockImplementationOnce(() => new Promise(() => undefined));
     vi.stubGlobal("fetch", fetchMock);
 
-    const cleanup = subscribeToEvents(onEvent, onReconnect, vi.fn(), 0, onResync);
+    const cleanup = subscribeToEvents(onEvent, onReconnect, vi.fn(), 2, onResync);
 
     await vi.waitFor(() => expect(onEvent).toHaveBeenCalledTimes(1));
     const firstEvent = onEvent.mock.calls[0]?.[0] as SseEvent | undefined;
@@ -662,20 +861,92 @@ describe("event stream lifecycle", () => {
 
     await vi.waitFor(() => expect(onReconnect).toHaveBeenCalled());
     await vi.advanceTimersByTimeAsync(1000);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
 
-    const secondCall = fetchMock.mock.calls[1];
+    const secondCall = fetchMock.mock.calls[2];
     expect(secondCall).toBeDefined();
     const secondInit = secondCall![1] as RequestInit;
     const secondHeaders = secondInit.headers as Record<string, string>;
     expect(secondHeaders["Last-Event-ID"]).toBe("3");
     expect(String(secondCall![0])).toContain("since=3");
+    expect(String(secondCall![0])).toContain("event_epoch=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     cleanup();
     vi.useRealTimers();
   });
 
+  it("handles one 409 with authoritative resync and reconnects using the new epoch", async () => {
+    const secondStream = new ReadableStream<Uint8Array>({
+      start() {
+        // Keep the reconnected stream open until cleanup.
+      },
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(syncStateResponse(8, "11111111-1111-4111-8111-111111111111"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { code: "event_reset_required" } }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(syncStateResponse(3, "22222222-2222-4222-8222-222222222222"))
+      .mockResolvedValueOnce(
+        new Response(secondStream, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const onReconnect = vi.fn();
+    const onResync = vi.fn(async () => undefined);
+
+    const cleanup = subscribeToEvents(vi.fn(), onReconnect, vi.fn(), 8, onResync);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+
+    expect(onResync).toHaveBeenCalledTimes(1);
+    expect(onResync).toHaveBeenCalledWith(
+      { tasks: true, catalog: true, settings: true },
+      "event_reset_required",
+    );
+    expect(onReconnect).not.toHaveBeenCalled();
+    const reconnectCall = fetchMock.mock.calls[3];
+    expect(reconnectCall).toBeDefined();
+    expect(String(reconnectCall![0])).toContain("event_epoch=22222222-2222-4222-8222-222222222222");
+    expect(String(reconnectCall![0])).toContain("since=3");
+    const reconnectInit = reconnectCall![1] as RequestInit;
+    expect((reconnectInit.headers as Record<string, string>)["Last-Event-ID"]).toBe("3");
+    cleanup();
+  });
+
+  it("fails closed without advancing when the 409 authoritative resync fails", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(syncStateResponse(8, "11111111-1111-4111-8111-111111111111"))
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockResolvedValueOnce(syncStateResponse(3, "22222222-2222-4222-8222-222222222222"));
+    vi.stubGlobal("fetch", fetchMock);
+    const onReconnect = vi.fn();
+    const onTerminal = vi.fn();
+    const onResync = vi.fn(async () => {
+      throw new Error("snapshot failed");
+    });
+
+    const cleanup = subscribeToEvents(vi.fn(), onReconnect, onTerminal, 8, onResync);
+    await vi.waitFor(() =>
+      expect(onTerminal).toHaveBeenCalledWith({
+        kind: "protocol",
+        message: "Event stream reset could not converge.",
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onResync).toHaveBeenCalledTimes(1);
+    expect(onReconnect).not.toHaveBeenCalled();
+    cleanup();
+  });
+
   it("treats sync.resync_required and unknown event types as resync, not fatal", async () => {
     const onEvent = vi.fn();
+    const onCommit = vi.fn();
     const onTerminal = vi.fn();
     const onResync = vi.fn();
     const resyncEvent = {
@@ -684,7 +955,7 @@ describe("event stream lifecycle", () => {
       event_type: "sync.resync_required",
       occurred_at: "2026-07-28T00:00:00Z",
       affected: {},
-      resync: { tasks: true, catalog: true },
+      resync: { tasks: true, catalog: true, settings: false },
     };
     const unknownEvent = {
       revision: 5,
@@ -692,13 +963,14 @@ describe("event stream lifecycle", () => {
       event_type: "future.capability",
       occurred_at: "2026-07-28T00:00:01Z",
       affected: {},
-      resync: { tasks: true, catalog: false },
+      resync: { tasks: true, catalog: false, settings: false },
     };
     vi.stubGlobal(
       "fetch",
       vi
         .fn()
-        .mockResolvedValue(
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(
           streamResponse([
             `id: 4\ndata: ${JSON.stringify(resyncEvent)}\n\n`,
             `id: 5\ndata: ${JSON.stringify(unknownEvent)}\n\n`,
@@ -706,22 +978,231 @@ describe("event stream lifecycle", () => {
         ),
     );
 
-    const cleanup = subscribeToEvents(onEvent, vi.fn(), onTerminal, 0, onResync);
+    const cleanup = subscribeToEvents(onEvent, vi.fn(), onTerminal, 0, onResync, { onCommit });
 
     await vi.waitFor(() => expect(onResync).toHaveBeenCalledTimes(2));
     expect(onResync).toHaveBeenNthCalledWith(
       1,
-      { tasks: true, catalog: true },
+      { tasks: true, catalog: true, settings: true },
       "sync.resync_required",
     );
     expect(onResync).toHaveBeenNthCalledWith(
       2,
-      { tasks: true, catalog: false },
+      { tasks: true, catalog: false, settings: false },
       "unknown_event_type",
     );
     expect(onEvent).not.toHaveBeenCalled();
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(unknownEvent, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     expect(onTerminal).not.toHaveBeenCalled();
     cleanup();
+  });
+
+  it("hands a time block event to its views instead of resyncing every view", async () => {
+    const onEvent = vi.fn();
+    const onResync = vi.fn();
+    const blockEvent = {
+      revision: 1,
+      operation_id: "22222222-2222-4222-8222-222222222222",
+      event_type: "time_block.created",
+      occurred_at: "2026-07-28T00:00:00Z",
+      affected: { time_block_ids: ["33333333-3333-4333-8333-333333333333"] },
+      resync: { tasks: false, catalog: false, settings: false },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(streamResponse([`id: 1\ndata: ${JSON.stringify(blockEvent)}\n\n`])),
+    );
+
+    const cleanup = subscribeToEvents(onEvent, vi.fn(), vi.fn(), 0, onResync);
+
+    await vi.waitFor(() =>
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ data: blockEvent })),
+    );
+    expect(onResync).not.toHaveBeenCalled();
+    cleanup();
+  });
+
+  describe("finite follower reads", () => {
+    let stop: (() => void) | undefined;
+    const headers = { "content-type": "text/event-stream", "x-junban-page": "end" };
+    const frame = `data: ${JSON.stringify(mutationEvent().event)}\n\n`;
+
+    beforeEach(() => {
+      vi.stubGlobal("navigator", {});
+      vi.useFakeTimers();
+      // Native AbortSignal.timeout uses the host clock, not Vitest's clock.
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+        return controller.signal;
+      });
+    });
+    afterEach(() => {
+      stop?.();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    it("applies a 2 MiB page received over 20 seconds of steady progress", async () => {
+      let writer!: ReadableStreamDefaultController<Uint8Array>;
+      const body = new ReadableStream<Uint8Array>({ start: (c) => (writer = c) });
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockResolvedValueOnce(syncStateResponse())
+          .mockResolvedValueOnce(new Response(body, { headers })),
+      );
+      const applied = vi.fn();
+      const reconnect = vi.fn();
+      stop = subscribeToEvents(applied, reconnect, vi.fn());
+      const event = mutationEvent().event;
+      event.snapshot.task.description = "x".repeat(2 * 1024 * 1024 - frame.length);
+      const page = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+      for (let offset = 0; offset < page.length; offset += page.length / 4) {
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(reconnect).not.toHaveBeenCalled();
+        writer.enqueue(page.subarray(offset, offset + page.length / 4));
+      }
+      writer.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(applied).toHaveBeenCalledWith(expect.objectContaining({ id: "1" }));
+    });
+
+    it("discards a stalled page and retries from the last applied revision", async () => {
+      const cancel = vi.fn();
+      let writer!: ReadableStreamDefaultController<Uint8Array>;
+      const body = new ReadableStream<Uint8Array>({ start: (c) => (writer = c), cancel });
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(syncStateResponse())
+        .mockResolvedValueOnce(new Response(body, { headers }))
+        .mockResolvedValueOnce(new Response(frame, { headers }));
+      vi.stubGlobal("fetch", fetch);
+      const applied = vi.fn();
+      stop = subscribeToEvents(applied, vi.fn(), vi.fn());
+      await vi.advanceTimersByTimeAsync(5000);
+      writer.enqueue(new TextEncoder().encode(frame));
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS - 1);
+      expect(cancel).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(applied).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(String(fetch.mock.calls[2]?.[0])).toContain("since=0");
+      expect(applied).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "1" }));
+    });
+
+    it("keeps following the resampled epoch after the next header wait times out", async () => {
+      const epoch = "22222222-2222-4222-8222-222222222222";
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(syncStateResponse(8))
+        .mockResolvedValueOnce(new Response(null, { status: 409 }))
+        .mockResolvedValueOnce(syncStateResponse(0, epoch))
+        .mockImplementationOnce(
+          (_url, { signal }: RequestInit) =>
+            new Promise<Response>((_, reject) => {
+              signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+            }),
+        )
+        .mockResolvedValueOnce(new Response(frame, { headers }));
+      vi.stubGlobal("fetch", fetch);
+      const applied = vi.fn();
+      const terminal = vi.fn();
+      stop = subscribeToEvents(applied, vi.fn(), terminal, 8, vi.fn());
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS + 1000);
+      expect(terminal).not.toHaveBeenCalled();
+      expect(String(fetch.mock.calls[4]?.[0])).toContain(`event_epoch=${epoch}&since=0`);
+      expect(applied).toHaveBeenCalledWith(expect.objectContaining({ id: "1" }));
+    });
+  });
+
+  it("finishes a follower response before an event handler needs its connection for a read", async () => {
+    vi.stubGlobal("navigator", {}); // No Web Locks: every tab must use finite pages.
+    let releaseSlot!: () => void;
+    const available = new Promise<void>((resolve) => {
+      releaseSlot = resolve;
+    });
+    let sent = false;
+    const event = mutationEvent().event;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent) {
+            controller.close();
+            releaseSlot();
+          } else {
+            sent = true;
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+          }
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/v1/sync-state") return syncStateResponse();
+        if (url.includes("browser=snapshot"))
+          return new Response(body, {
+            headers: {
+              "Content-Type": "text/event-stream",
+              "x-junban-page": "end",
+              "x-junban-instance": "owner",
+            },
+          });
+        throw new Error("An unbounded subscription is not available");
+      }),
+    );
+    const applied = vi.fn();
+    const stop = subscribeToEvents(
+      async ({ data }) => {
+        await available;
+        applied(data.operation_id);
+      },
+      vi.fn(),
+      vi.fn(),
+    );
+    try {
+      await vi.waitFor(() => expect(applied).toHaveBeenCalledWith(event.operation_id));
+    } finally {
+      stop();
+      releaseSlot();
+    }
+  });
+
+  it("drops the old response on credential replacement and resyncs using the new bearer", async () => {
+    const cancelled = vi.fn();
+    const onResync = vi.fn();
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url === "/api/v1/sync-state") return syncStateResponse();
+        calls.push(new Headers(init.headers).get("Authorization")!);
+        return new Response(new ReadableStream({ cancel: cancelled }), {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }),
+    );
+    const stop = subscribeToEvents(vi.fn(), vi.fn(), vi.fn(), 0, onResync);
+    try {
+      await vi.waitFor(() => expect(calls).toEqual(["Bearer test-token"]));
+      storeToken("replacement");
+      await vi.waitFor(() => expect(calls).toEqual(["Bearer test-token", "Bearer replacement"]));
+      expect(cancelled).toHaveBeenCalledTimes(1);
+      expect(onResync).toHaveBeenCalledWith(
+        { tasks: true, catalog: true, settings: true },
+        "stream_restarted",
+      );
+    } finally {
+      stop();
+    }
   });
 });
 
@@ -868,10 +1349,39 @@ describe("Phase 3 endpoint request shapes", () => {
     expect(fetchMock.mock.calls[3]![0]).toBe("/api/v1/motivation/dopamine-menu");
   });
 
-  it("creates time blocks and replans with idempotency keys", async () => {
+  it("keeps a reviewed block retryable until the same operation is confirmed", async () => {
+    const id = generateOperationId();
     const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(201, mutationEvent())));
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse(201, mutationEvent()))
+      .mockResolvedValueOnce(jsonResponse(201, mutationEvent({ operation_id: id })));
+    vi.stubGlobal("fetch", fetchMock);
+    const preview = {
+      revision: 1,
+      event_epoch: "epoch",
+      unplaced_tasks: 0,
+      unplaced_minutes: 0,
+      proposed_blocks: [
+        {
+          task_id: "task",
+          title: "Review",
+          date: "2027-01-15",
+          start: "09:00",
+          end: "10:00",
+          time_zone: "UTC",
+          estimated_minutes: 60,
+        },
+      ],
+    };
+    const apply = () => applyScheduledBlock(preview, 0, id);
+    await expect(apply()).rejects.toBeInstanceOf(NetworkError);
+    await expect(apply()).rejects.toBeInstanceOf(NetworkError);
+    await expect(apply()).resolves.toHaveProperty("event.operation_id", id);
+  });
+
+  it("creates time blocks and replans with idempotency keys", async () => {
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await createTimeBlock(
@@ -945,9 +1455,7 @@ describe("Phase 3 endpoint request shapes", () => {
   });
 
   it("reschedules and dismisses task reminders with idempotency keys", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(jsonResponse(200, mutationEvent())));
+    const fetchMock = vi.fn(mutationReply);
     vi.stubGlobal("fetch", fetchMock);
 
     await rescheduleReminder(
@@ -1018,5 +1526,221 @@ describe("Phase 3 endpoint request shapes", () => {
     const [settleUrl, settleInit] = fetchMock.mock.calls[3] as [string, RequestInit];
     expect(settleUrl).toBe("/api/v1/reminders/settle/delivered");
     expect(settleInit.headers).not.toHaveProperty("Idempotency-Key");
+  });
+});
+
+describe("Phase 4 endpoint request shapes", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    storeToken("test-token");
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads and patches settings", async () => {
+    const settingsBody = {
+      appearance: {
+        theme: "dark",
+        accent: "#3b82f6",
+        density: "comfortable",
+        font_size: "medium",
+        font_family: "outfit",
+        reduced_motion: false,
+      },
+      date_time: {
+        week_start: "sunday",
+        calendar_default: "week",
+        date_format: "iso",
+        time_format: "h24",
+      },
+      task_defaults: {
+        default_priority: null,
+        default_view: "today",
+        default_estimated_minutes: null,
+        confirm_before_delete: true,
+      },
+      notifications: {
+        channels: ["in_app"],
+        sound_enabled: true,
+        volume_percent: 70,
+        task_completed_sound: true,
+        task_created_sound: true,
+        task_deleted_sound: true,
+        reminder_sound: true,
+      },
+      features: {
+        nudges_enabled: true,
+        eat_the_frog_enabled: false,
+        task_jar_enabled: false,
+        focus_mode_enabled: true,
+        daily_planning_enabled: true,
+        weekly_review_enabled: true,
+      },
+      planning: {
+        capacity_minutes: 480,
+        work_hours: null,
+        nudge_rules: [],
+      },
+      keyboard_shortcuts: [{ action: "quick-add", chord: "cmd+k" }],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, settingsBody))
+      .mockResolvedValueOnce(jsonResponse(200, mutationEvent({ event_type: "settings.updated" })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getSettings();
+    await patchSettings(
+      {
+        appearance: {
+          theme: "dark",
+          accent: "#3b82f6",
+          density: "comfortable",
+          font_size: "medium",
+          font_family: "outfit",
+          reduced_motion: false,
+        },
+      },
+      "11111111-1111-4111-8111-111111111111",
+    );
+
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/settings");
+    const patchCall = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(patchCall[0]).toBe("/api/v1/settings");
+    expect(patchCall[1].method).toBe("PATCH");
+    expect(patchCall[1].headers).toMatchObject({
+      Authorization: "Bearer test-token",
+      "Idempotency-Key": "11111111-1111-4111-8111-111111111111",
+      "Content-Type": "application/json",
+    });
+  });
+
+  it("previews and applies imports", async () => {
+    const preview = {
+      format: "json",
+      content_fingerprint: "abc",
+      drafts: [],
+      project_names: [],
+      tag_names: [],
+      warnings: [],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, preview))
+      .mockImplementationOnce(mutationReply);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await previewImport({ format: "json", content: "[]" });
+    await applyImport(
+      { format: "json", content: "[]", fingerprint: "abc" },
+      "22222222-2222-4222-8222-222222222222",
+      "original-epoch",
+    );
+
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/imports/preview");
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).method).toBe("POST");
+    const applyCall = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(applyCall[0]).toBe("/api/v1/imports/apply");
+    expect(applyCall[1].headers).toMatchObject({
+      "Idempotency-Key": "22222222-2222-4222-8222-222222222222",
+      "X-Junban-Event-Epoch": "original-epoch",
+    });
+  });
+
+  it("exports tasks and creates backups as download artifacts", async () => {
+    const exportResponse = new Response("title\nA", {
+      status: 200,
+      headers: {
+        "content-type": "text/csv",
+        "content-disposition": 'attachment; filename="tasks.csv"',
+      },
+    });
+    const backupBytes = new Uint8Array([1, 2, 3]);
+    const backupResponse = new Response(backupBytes, {
+      status: 200,
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-disposition": 'attachment; filename="junban.junban-backup"',
+      },
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(exportResponse)
+      .mockResolvedValueOnce(backupResponse);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const exported = await exportTasks({ format: "csv" });
+    expect(exported.filename).toBe("tasks.csv");
+    expect(exported.contentType).toContain("text/csv");
+    expect(await exported.blob.text()).toBe("title\nA");
+
+    const backup = await createBackup();
+    expect(backup.filename).toBe("junban.junban-backup");
+    expect(backup.blob.size).toBe(3);
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/v1/exports/tasks?format=csv");
+    expect(fetchMock.mock.calls[1]![0]).toBe("/api/v1/backup");
+  });
+
+  it("checks the selected file without a restore or a success receipt from any other status", async () => {
+    const file = new File(["same bytes"], "selected.junban-backup");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse(200, { restart_required: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(validateBackup(file)).resolves.toBeUndefined();
+    await expect(validateBackup(file)).rejects.toThrow();
+    for (const [url, init] of fetchMock.mock.calls) {
+      expect(url).toBe("/api/v1/backup/validate");
+      expect(init.body).toBe(file);
+    }
+  });
+
+  it("does not replay a restore if the response is lost", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("connection lost"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(restoreBackup(new Blob(["backup"]))).rejects.toBeInstanceOf(NetworkError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores backups, manages hosts, rotates tokens, and clears diagnostics", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { restart_required: true }))
+      .mockResolvedValueOnce(jsonResponse(200, { hosts: ["a.example"] }))
+      .mockResolvedValueOnce(jsonResponse(200, { hosts: ["a.example", "b.example"] }))
+      .mockResolvedValueOnce(jsonResponse(200, { token: "new-token-value" }))
+      .mockResolvedValueOnce(jsonResponse(200, { entries: [] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const restore = await restoreBackup(new Blob([new Uint8Array([9])]));
+    expect(restore.restart_required).toBe(true);
+    const restoreCall = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(restoreCall[0]).toBe("/api/v1/backup/restore");
+    expect(restoreCall[1].method).toBe("POST");
+    expect(restoreCall[1].headers).toMatchObject({
+      Authorization: "Bearer test-token",
+      "Content-Type": "application/octet-stream",
+    });
+
+    await getHosts();
+    await putHosts({ hosts: ["a.example", "b.example"] });
+    const putCall = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(putCall[0]).toBe("/api/v1/hosts");
+    expect(putCall[1].method).toBe("PUT");
+
+    const rotated = await rotateToken("33333333-3333-4333-8333-333333333333");
+    expect(rotated.token).toBe("new-token-value");
+    const rotateCall = fetchMock.mock.calls[3] as [string, RequestInit];
+    expect(rotateCall[0]).toBe("/api/v1/auth/rotate");
+    expect(rotateCall[1].headers).toMatchObject({
+      "Idempotency-Key": "33333333-3333-4333-8333-333333333333",
+    });
+
+    await getDiagnostics();
+    await clearDiagnostics();
+    expect(fetchMock.mock.calls[4]![0]).toBe("/api/v1/diagnostics");
+    expect((fetchMock.mock.calls[5] as [string, RequestInit])[1].method).toBe("DELETE");
   });
 });

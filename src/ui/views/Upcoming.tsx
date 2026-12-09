@@ -5,15 +5,15 @@
 import { useMemo } from "react";
 import { Clock } from "lucide-react";
 import { TaskInput } from "../components/TaskInput";
-import { TaskList } from "../components/TaskList";
+import { TaskList, TaskViewResults } from "../components/TaskList";
 import { OverdueSection } from "../components/OverdueSection";
-import { EmptyState } from "../components/Skeleton";
+import { EmptyState } from "../components/EmptyState";
 import { useViewTasks } from "../hooks/useViewTasks";
-import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useToday } from "../hooks/useToday";
 import { calendarDayKey } from "../lib/dates";
 import type { TaskDto, TagDto } from "../api/client";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface UpcomingProps {
   onSelectTask: (id: string) => void;
@@ -39,8 +39,12 @@ function formatDateGroupHeader(dateStr: string, todayStr: string): string {
   return label;
 }
 
-function formatMonthHeader(): string {
-  return new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" });
+function formatMonthHeader(date: string): string {
+  return new Date(date).toLocaleDateString(undefined, {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 }
 
 /** Partition Upcoming rows with the list response as-of day (browser today only as fallback). */
@@ -75,11 +79,8 @@ export function Upcoming({
 }: UpcomingProps) {
   const today = useToday();
   const { catalog } = useWorkspace();
-  const { parseQuickEntry, createFromQuickEntry, patchTask } = useTaskMutations();
-  const { tasks, loading, error, reload, asOfDate } = useViewTasks({
-    view: "upcoming",
-    limit: 100,
-  });
+  const query = useViewTasks({ view: "upcoming", status: "pending", limit: 100 });
+  const { tasks, loading, error, asOfDate, nextCursor } = query;
   // Prefer the server list as_of_date so overdue/future buckets match query membership.
   const effectiveToday = asOfDate ?? today;
 
@@ -122,116 +123,84 @@ export function Upcoming({
 
   const totalCount = overdueTasks.length + upcomingTasks.length;
 
-  const handleParseAndCreate = async (input: string): Promise<boolean> => {
-    const parsed = await parseQuickEntry(input);
-    const result = await createFromQuickEntry(parsed);
-    if (!result) {
-      throw new Error("The task could not be created.");
-    }
-    return true;
-  };
-
-  const handleReschedule = async () => {
-    for (const task of overdueTasks) {
-      await patchTask(task.id, { due_date: effectiveToday });
-    }
-  };
-
+  const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const projectName = (taskId: string) => {
-    const task = tasks.find((t) => t.id === taskId);
+    const task = tasksById.get(taskId);
     if (!task?.project_id) return null;
     return projectMap.get(task.project_id)?.name ?? null;
   };
   const projectColor = (taskId: string) => {
-    const task = tasks.find((t) => t.id === taskId);
+    const task = tasksById.get(taskId);
     if (!task?.project_id) return null;
     return projectMap.get(task.project_id)?.color ?? null;
   };
-
-  if (loading) {
-    return (
-      <div>
-        <div className="flex items-center gap-3 mb-1">
-          <Clock size={24} className="text-accent-foreground" />
-          <h1 className="text-xl md:text-2xl font-bold text-on-surface">Upcoming</h1>
-        </div>
-        <p className="text-sm text-on-surface-muted mb-4 md:mb-6" role="status">
-          Loading…
-        </p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
-        <p className="text-sm font-medium text-error">Could not load upcoming tasks: {error}</p>
-        <button
-          onClick={reload}
-          className="mt-2 rounded-md bg-accent-action px-3 py-1.5 text-sm text-on-accent-action"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
 
   return (
     <div>
       <div className="flex items-center gap-3 mb-1">
         <Clock size={24} className="text-accent-foreground" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Upcoming</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Upcoming
+        </h1>
       </div>
-      <p className="text-sm text-on-surface-muted mb-4 md:mb-6">
-        {totalCount} {totalCount === 1 ? "task" : "tasks"}
-      </p>
+      {!loading && (!error || nextCursor) && (
+        <p className="text-sm text-on-surface-muted mb-4 md:mb-6">
+          {totalCount} {totalCount === 1 ? "task" : "tasks"}
+          {nextCursor && " loaded"}
+        </p>
+      )}
 
       <TaskInput
-        onParseAndCreate={handleParseAndCreate}
-        placeholder='Add an upcoming task... (e.g., "plan trip next monday p2")'
+        origin={{ name: "upcoming" }}
+        ownerDate={asOfDate}
         autoFocusTrigger={autoFocusTrigger}
       />
 
-      <OverdueSection
-        tasks={overdueTasks}
-        onToggleTask={onToggleTask}
-        onSelectTask={onSelectTask}
-        onReschedule={handleReschedule}
-        selectedTaskId={selectedTaskId}
-      />
-
-      <h2 className="text-lg font-semibold text-on-surface mb-4">{formatMonthHeader()}</h2>
-
-      {dateGroups.length === 0 ? (
-        <EmptyState
-          icon={<Clock size={40} strokeWidth={1.25} />}
-          title="No upcoming tasks"
-          description="Tasks with future due dates will appear here."
+      <TaskViewResults query={query}>
+        <OverdueSection
+          tasks={overdueTasks}
+          onToggleTask={onToggleTask}
+          onSelectTask={onSelectTask}
+          today={effectiveToday}
+          selectedTaskId={selectedTaskId}
         />
-      ) : (
-        <div className="space-y-6">
-          {dateGroups.map((group) => (
-            <div key={group.date}>
-              <h3 className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2 px-1">
-                {formatDateGroupHeader(group.date, effectiveToday)}
-              </h3>
-              <TaskList
-                tasks={group.tasks}
-                onToggle={onToggleTask}
-                onSelect={onSelectTask}
-                selectedTaskId={selectedTaskId}
-                selectedTaskIds={selectedTaskIds}
-                onMultiSelect={onMultiSelect}
-                emptyMessage="No tasks"
-                todayKey={effectiveToday}
-                tagMap={tagMap}
-                projectName={projectName}
-                projectColor={projectColor}
-              />
-            </div>
-          ))}
-        </div>
-      )}
+        <h2 className="text-lg font-semibold text-on-surface mb-4">
+          {formatMonthHeader(effectiveToday)}
+        </h2>
+        {dateGroups.length === 0 ? (
+          !nextCursor &&
+          !error && (
+            <EmptyState
+              icon={<Clock size={40} strokeWidth={1.25} />}
+              title="No upcoming tasks."
+              description="Add a future date to a task to see it here."
+            />
+          )
+        ) : (
+          <div className="space-y-6">
+            {dateGroups.map((group) => (
+              <div key={group.date}>
+                <h3 className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2 px-1">
+                  {formatDateGroupHeader(group.date, effectiveToday)}
+                </h3>
+                <TaskList
+                  tasks={group.tasks}
+                  onToggle={onToggleTask}
+                  onSelect={onSelectTask}
+                  selectedTaskId={selectedTaskId}
+                  selectedTaskIds={selectedTaskIds}
+                  onMultiSelect={onMultiSelect}
+                  emptyMessage="No tasks"
+                  todayKey={effectiveToday}
+                  tagMap={tagMap}
+                  projectName={projectName}
+                  projectColor={projectColor}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </TaskViewResults>
     </div>
   );
 }

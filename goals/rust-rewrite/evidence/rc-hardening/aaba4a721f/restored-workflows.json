@@ -1,0 +1,186 @@
+{
+  "source": "aaba4a721f2429fc21a2635af606c7be25768962",
+  "raw_playwright_sha256": "d6b4462be7f5492ed3d62da987970675ea8bf882f842cb231da87d95161267af",
+  "stats": {
+    "expected": 29,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "cases": [
+    {
+      "file": "rc-ai-workflows.spec.ts",
+      "line": 5,
+      "title": "offline extraction cancels without writes and creates only the reviewed task",
+      "ok": true
+    },
+    {
+      "file": "rc-capture.spec.ts",
+      "line": 37,
+      "title": "inline saves the reviewed owner clock, spoken repeats and guide fields",
+      "ok": true
+    },
+    {
+      "file": "rc-capture.spec.ts",
+      "line": 37,
+      "title": "modal saves the reviewed owner clock, spoken repeats and guide fields",
+      "ok": true
+    },
+    {
+      "file": "rc-capture.spec.ts",
+      "line": 122,
+      "title": "a weekly template creates two independent recurring tasks with different variables",
+      "ok": true
+    },
+    {
+      "file": "rc-diagnostics.spec.ts",
+      "line": 12,
+      "title": "copies a private support report manually and clears retained errors across reloads",
+      "ok": true
+    },
+    {
+      "file": "rc-forced-colors.spec.ts",
+      "line": 5,
+      "title": "Today nudge and Add task labels remain readable in forced colors",
+      "ok": true
+    },
+    {
+      "file": "rc-organization.spec.ts",
+      "line": 32,
+      "title": "saved filter edits and deletion follow its open deep link in another tab",
+      "ok": true
+    },
+    {
+      "file": "rc-organization.spec.ts",
+      "line": 68,
+      "title": "opening a label by keyboard or pointer uses its ID, not its query-like name",
+      "ok": true
+    },
+    {
+      "file": "rc-organization.spec.ts",
+      "line": 88,
+      "title": "project hierarchy, icon, color and archive survive reopening without removing tasks",
+      "ok": true
+    },
+    {
+      "file": "rc-organization.spec.ts",
+      "line": 130,
+      "title": "section rename and order persist and deletion keeps the assigned task",
+      "ok": true
+    },
+    {
+      "file": "rc-organization.spec.ts",
+      "line": 155,
+      "title": "pinned views survive reload and project progress follows another client's completion",
+      "ok": true
+    },
+    {
+      "file": "rc-organization.spec.ts",
+      "line": 178,
+      "title": "turning off sections and board keeps section tasks accessible and restores their grouping",
+      "ok": true
+    },
+    {
+      "file": "rc-planning.spec.ts",
+      "line": 10,
+      "title": "Quick Wins draws eligible tasks, redraws without repeating and opens the keyboard selection",
+      "ok": true
+    },
+    {
+      "file": "rc-planning.spec.ts",
+      "line": 10,
+      "title": "Today draws eligible tasks, redraws without repeating and opens the keyboard selection",
+      "ok": true
+    },
+    {
+      "file": "rc-plugin-keyboard.spec.ts",
+      "line": 16,
+      "title": "mobile plugin detail keeps keyboard focus on its own controls",
+      "ok": true
+    },
+    {
+      "file": "rc-plugin-keyboard.spec.ts",
+      "line": 63,
+      "title": "desktop install keeps keyboard focus through permission review",
+      "ok": true
+    },
+    {
+      "file": "rc-presets.spec.ts",
+      "line": 14,
+      "title": "skipping inline setup keeps the capture draft and never writes workspace choices",
+      "ok": true
+    },
+    {
+      "file": "rc-presets.spec.ts",
+      "line": 36,
+      "title": "a first-run preset and appearance survive reopening without enabling AI",
+      "ok": true
+    },
+    {
+      "file": "rc-presets.spec.ts",
+      "line": 80,
+      "title": "hiding and restoring deadlines keeps the original task deadline",
+      "ok": true
+    },
+    {
+      "file": "rc-timeblocking.spec.ts",
+      "line": 9,
+      "title": "without a provider, preview around locked work, cancel, reject a stale schedule and resume reviewed blocks after a lost reply",
+      "ok": true
+    },
+    {
+      "file": "rc-timeblocking.spec.ts",
+      "line": 109,
+      "title": "focus uses the recurring occurrence\u2019s actual remaining time across the New York fall fold",
+      "ok": true
+    },
+    {
+      "file": "rc-triage.spec.ts",
+      "line": 28,
+      "title": "dragging the Move grip transfers the intended card and keeps keyboard Move available",
+      "ok": true
+    },
+    {
+      "file": "rc-triage.spec.ts",
+      "line": 63,
+      "title": "j and k focus visible rows; detail arrows guard drafts and return focus to the last row",
+      "ok": true
+    },
+    {
+      "file": "rc-triage.spec.ts",
+      "line": 99,
+      "title": "keyboard and pointer menus duplicate independently and copy only the original task URL",
+      "ok": true
+    },
+    {
+      "file": "rc-triage.spec.ts",
+      "line": 127,
+      "title": "row menu is readable and keyboard-operable at 390px",
+      "ok": true
+    },
+    {
+      "file": "rc-triage.spec.ts",
+      "line": 127,
+      "title": "row menu is readable and keyboard-operable at 1280px",
+      "ok": true
+    },
+    {
+      "file": "rc-triage.spec.ts",
+      "line": 149,
+      "title": "only a confirmed completion animates, including after the row leaves the list",
+      "ok": true
+    },
+    {
+      "file": "rc-triage.spec.ts",
+      "line": 191,
+      "title": "initial main focus waits until the workspace's project shortcut is usable",
+      "ok": true
+    },
+    {
+      "file": "rc-triage.spec.ts",
+      "line": 216,
+      "title": "hidden views and chords stay out of commands without disabling task keys or theme",
+      "ok": true
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+project,test,file,line,status
+visual-product,connection instructions collapsed then expanded by keyboard,product-visual.spec.ts,183,expected
+visual-product,a pristine Today teaches inline entry without opening a modal,product-visual.spec.ts,196,expected
+visual-product,seeded production Today shows the tasks for a real project day,product-visual.spec.ts,218,skipped
+visual-product,the workspace keeps its rows when live updates pause,product-visual.spec.ts,266,expected
+visual-product,checking a downloaded backup and opening the restore confirmation are separate,product-visual.spec.ts,276,expected
+visual-product,the task editor shows the recurrence and device-local snooze options,product-visual.spec.ts,304,expected
+visual-product,inline Today shows the corrected title before adding,product-visual.spec.ts,335,expected
+visual-product,Extensions shows a keyboard-reachable author guide without enabling anything,product-visual.spec.ts,341,expected
+visual-product,the inline correction fits at a 200%-equivalent CSS viewport in Nord,product-visual.spec.ts,539,expected
+visual-product,uncertain save keeps the draft and the five navigation targets,product-visual.spec.ts,375,expected
+visual-product,a real nudge fits above the five mobile navigation targets,product-visual.spec.ts,396,expected
+visual-product,More opens in the phone menu while projects stay reachable,product-visual.spec.ts,422,expected
+visual-product,modal Quick Add uses the same touch correction,product-visual.spec.ts,433,expected
+visual-product,Calendar Week shows a readable selected lane and its neighbor in light,product-visual.spec.ts,447,expected
+visual-product,Calendar Week shows a readable selected lane and its neighbor in dark,product-visual.spec.ts,447,expected
+visual-product,an empty board lane visibly peeks into the populated next lane,product-visual.spec.ts,476,expected
+visual-product,connection details stay reachable on a short narrow phone,product-visual.spec.ts,500,expected
+visual-phase-2,visual phase-2: today-org-desktop-light,visual-phase-2.spec.ts,243,expected
+visual-phase-2,visual phase-2: inbox-org-desktop-dark,visual-phase-2.spec.ts,256,expected
+visual-phase-2,visual phase-2: today-org-mobile-light,visual-phase-2.spec.ts,268,expected
+visual-phase-2,visual phase-2: upcoming-desktop-dark,visual-phase-2.spec.ts,283,expected
+visual-phase-2,visual phase-2: project-list-desktop-light,visual-phase-2.spec.ts,294,expected
+visual-phase-2,visual phase-2: project-board-nord,visual-phase-2.spec.ts,307,expected
+visual-phase-2,visual phase-2: cancelled-desktop-light,visual-phase-2.spec.ts,319,expected
+visual-phase-2,visual phase-2: task-detail-desktop-dark,visual-phase-2.spec.ts,331,expected
+visual-phase-2,visual phase-2: filters-labels-desktop-dark,visual-phase-2.spec.ts,343,expected
+visual-phase-2,visual phase-2: command-palette-desktop-light,visual-phase-2.spec.ts,354,expected
+visual-phase-2,visual phase-2: mobile-drawer-dark,visual-phase-2.spec.ts,369,expected
+visual-phase-2,visual phase-2: quick-add-template-light,visual-phase-2.spec.ts,387,expected
+visual-phase-3,visual phase-3: calendar-day-desktop-light,visual-phase-3.spec.ts,591,expected
+visual-phase-3,visual phase-3: calendar-week-desktop-dark,visual-phase-3.spec.ts,608,expected
+visual-phase-3,visual phase-3: calendar-month-mobile-light,visual-phase-3.spec.ts,621,expected
+visual-phase-3,visual phase-3: matrix-desktop-nord,visual-phase-3.spec.ts,640,expected
+visual-phase-3,visual phase-3: plan-my-day-desktop-light,visual-phase-3.spec.ts,655,expected
+visual-phase-3,visual phase-3: end-of-day-desktop-dark,visual-phase-3.spec.ts,668,expected
+visual-phase-3,visual phase-3: weekly-review-desktop-light,visual-phase-3.spec.ts,681,expected
+visual-phase-3,visual phase-3: focus-mobile-light,visual-phase-3.spec.ts,693,expected
+visual-phase-3,visual phase-3: task-reminder-recurrence-desktop-light,visual-phase-3.spec.ts,705,expected
+visual-phase-3,visual phase-3: stats-smart-nudge-desktop-light,visual-phase-3.spec.ts,732,expected
+visual-phase-3,visual phase-3: timeblocking-day-slots-desktop-light,visual-phase-3.spec.ts,758,expected
+visual-phase-3,visual phase-3: timeblocking-week-desktop-dark,visual-phase-3.spec.ts,772,unexpected
+visual-phase-4,phase 4 legacy authority files match their immutable manifest,visual-phase-4.spec.ts,94,expected
+visual-phase-4,visual phase-4: essentials-desktop-light,visual-phase-4.spec.ts,106,expected
+visual-phase-4,visual phase-4: appearance-desktop-dark,visual-phase-4.spec.ts,112,expected
+visual-phase-4,visual phase-4: features-desktop-light,visual-phase-4.spec.ts,117,unexpected
+visual-phase-4,visual phase-4: keyboard-desktop-dark,visual-phase-4.spec.ts,122,expected
+visual-phase-4,visual phase-4: templates-desktop-light,visual-phase-4.spec.ts,127,expected
+visual-phase-4,visual phase-4: data-desktop-light,visual-phase-4.spec.ts,132,expected
+visual-phase-4,visual phase-4: hosted-desktop-dark,visual-phase-4.spec.ts,137,expected
+visual-phase-4,visual phase-4: diagnostics-desktop-light,visual-phase-4.spec.ts,142,unexpected
+visual-phase-4,visual phase-4: data-mobile-light,visual-phase-4.spec.ts,147,expected
+visual-phase-4,visual phase-4: appearance-mobile-dark,visual-phase-4.spec.ts,152,expected
+visual-phase-6,phase 6 legacy authority files match their immutable manifest,visual-phase-6.spec.ts,121,expected
+visual-phase-6,visual phase-6: ai-not-configured-panel-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: ai-welcome-briefing-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: ai-conversation-tools-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: ai-chat-history-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: ai-mobile-view-nav-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: settings-ai-unconfigured-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: settings-ai-configured-masked-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: settings-voice-defaults-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: settings-voice-cloud-desktop-dark,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: ptt-listening-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: ptt-transcribing-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: ptt-error-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: vad-grace-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: voice-call-states-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: focused-task-launch-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-6,visual phase-6: onboarding-step-ai-desktop-light,visual-phase-6.spec.ts,131,expected
+visual-phase-7,phase-7 visual: settings-extensions-main-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: settings-extensions-safety-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: settings-extensions-permission-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: registry-browser-list-detail-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: registry-browser-empty-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: registry-browser-loading-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: registry-browser-error-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: plugin-settings-pomodoro-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: pomodoro-view-status-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: declarative-panel-action-desktop-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: settings-extensions-mobile-category-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: settings-extensions-mobile-detail-light,visual-phase-7.spec.ts,120,expected
+visual-phase-7,phase-7 visual: pomodoro-view-status-desktop-dark,visual-phase-7.spec.ts,120,expected
+axe,axe: Today desktop has no serious/critical violations,axe.spec.ts,70,expected
+axe,axe: Inbox desktop has no serious/critical violations,axe.spec.ts,86,expected
+axe,axe: Today mobile has no serious/critical violations,axe.spec.ts,102,expected
+axe,axe: Inbox mobile has no serious/critical violations,axe.spec.ts,118,expected
+axe,axe: 320x240 representative check has no serious/critical violations,axe.spec.ts,134,expected
+axe,keyboard: navigation and skip focus main; the next control keeps its visible focus,axe.spec.ts,150,expected
+axe,keyboard: task input is focusable and operable,axe.spec.ts,179,expected
+axe,"keyboard: task dialog traps focus, escapes, and restores its opener",axe.spec.ts,203,expected
+axe,"a11y: mobile drawer traps focus, escapes, and restores menu trigger (P2-A11Y-001)",axe.spec.ts,242,expected
+axe,a11y: command palette combobox is labelled without nested option buttons (P2-A11Y-006),axe.spec.ts,270,expected
+axe,a11y: Add Project closes on Escape (P2-A11Y-004),axe.spec.ts,292,unexpected
+axe,axe: Calendar desktop has no serious/critical violations,axe.spec.ts,374,expected
+axe,axe: Calendar mobile has no serious/critical violations,axe.spec.ts,385,expected
+axe,axe: Matrix desktop has no serious/critical violations,axe.spec.ts,391,expected
+axe,axe: Stats desktop has no serious/critical violations,axe.spec.ts,397,expected
+axe,axe: Timeblocking desktop has no serious/critical violations,axe.spec.ts,403,expected
+axe,axe: Dopamine Menu desktop has no serious/critical violations,axe.spec.ts,409,expected
+axe,axe: Matrix mobile has no serious/critical violations,axe.spec.ts,415,expected
+axe,axe: Timeblocking mobile has no serious/critical violations,axe.spec.ts,421,expected
+axe,"a11y: Plan My Day dialog name, focus containment, shell inert, keyboard controls",axe.spec.ts,427,expected
+axe,"a11y: End of Day dialog name, focus containment, shell inert, keyboard controls",axe.spec.ts,442,expected
+axe,"a11y: Weekly Review dialog name, focus containment, shell inert, keyboard controls",axe.spec.ts,455,expected
+axe,"a11y: Focus Mode dialog name, focus containment, shell inert, keyboard controls",axe.spec.ts,468,expected
+axe,axe: Plan My Day open dialog has no serious/critical violations,axe.spec.ts,485,expected
+axe,axe: End of Day open dialog has no serious/critical violations,axe.spec.ts,495,expected
+axe,axe: Weekly Review open dialog has no serious/critical violations,axe.spec.ts,503,expected
+axe,axe: Focus Mode open dialog has no serious/critical violations,axe.spec.ts,511,expected
+axe,a11y: Settings desktop dialog isolates the shell and restores focus,axe.spec.ts,520,expected
+axe,axe: Settings mobile detail has no serious/critical violations,axe.spec.ts,533,expected
+axe-phase-6,axe phase-6: ai-welcome-briefing-desktop-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,axe phase-6: ai-conversation-tools-desktop-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,axe phase-6: ai-chat-history-desktop-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,axe phase-6: settings-ai-unconfigured-desktop-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,axe phase-6: settings-voice-defaults-desktop-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,axe phase-6: ptt-error-desktop-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,axe phase-6: ptt-listening-desktop-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,axe phase-6: vad-grace-desktop-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,axe phase-6: voice-call-states-desktop-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,axe phase-6: ai-mobile-view-nav-light has no serious/critical violations,axe-phase-6.spec.ts,103,expected
+axe-phase-6,a11y phase-6: history close control and list semantics,axe-phase-6.spec.ts,109,expected
+axe-phase-6,a11y phase-6: PTT error guidance and retry are keyboard reachable,axe-phase-6.spec.ts,119,expected
+axe-phase-6,a11y phase-6: call overlay End control is distinct and labelled,axe-phase-6.spec.ts,130,expected
+axe-phase-6,a11y phase-6: settings keyboard path reaches AI provider control,axe-phase-6.spec.ts,139,expected
+axe-phase-6,a11y phase-6: mobile AI nav raised control is named,axe-phase-6.spec.ts,150,expected
+functional,the desktop titlebar follows the theme and reads window state from named native controls,desktop-renderer.functional.spec.ts,562,expected
+functional,a weekly template creates two independent recurring tasks with different variables,rc-capture.spec.ts,122,expected
+functional,row menu is readable and keyboard-operable at 390px,rc-triage.spec.ts,127,expected
+functional,row menu is readable and keyboard-operable at 1280px,rc-triage.spec.ts,127,expected

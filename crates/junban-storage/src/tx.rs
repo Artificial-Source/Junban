@@ -1,12 +1,17 @@
 //! Atomic mutation transactions: receipt, effect, activity, event, revision.
 
+use std::{
+    ffi::CStr,
+    sync::{Arc, Mutex, Weak},
+};
+
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
     AffectedIds, CommittedEvent, CommittedMutation, EVENT_RETAIN_MAX_BYTES, EVENT_RETAIN_MAX_COUNT,
-    EventType, RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope,
+    EventSink, EventType, RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope,
 };
 use junban_domain::{OperationId, TaskActivity, UncompleteOutcome};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::rows::{activity_action_str, revision_to_i64, storage_error};
@@ -14,6 +19,53 @@ use crate::rows::{activity_action_str, revision_to_i64, storage_error};
 pub(crate) const EVENT_JSON_MAX_BYTES: usize = 512 * 1024;
 pub(crate) const RECEIPT_MATERIAL_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const RECEIPT_TTL_DAYS: i64 = 30;
+
+type Subscription = Weak<dyn EventSink>;
+
+/// Attach to the live connection only: backups and restore candidates on the same
+/// worker must never emit events. SQLite owns the attached Arc until it closes.
+#[derive(Default)]
+pub(super) struct CommitSubscribers(Mutex<Arc<Vec<Subscription>>>);
+
+impl CommitSubscribers {
+    const KEY: &'static CStr = c"junban.live_commit_subscribers";
+
+    pub(super) fn attach(
+        connection: &mut Connection,
+        subscribers: Arc<Self>,
+    ) -> rusqlite::Result<()> {
+        // SAFETY: this private key is distinct from rusqlite's callback keys. Its only
+        // writer stores Arc<Self> and holds exclusive access to the live connection.
+        #[allow(unsafe_code)]
+        unsafe { connection.set_clientdata(Self::KEY, Some(subscribers)) }.map(|_| ())
+    }
+
+    pub(super) fn subscribe(&self, sink: Subscription) {
+        let mut snapshot = self.0.lock().expect("commit subscriptions poisoned");
+        if snapshot.iter().any(|existing| existing.ptr_eq(&sink)) {
+            return;
+        }
+        let subscriptions = Arc::make_mut(&mut snapshot);
+        subscriptions.retain(|existing| existing.strong_count() != 0);
+        subscriptions.push(sink);
+    }
+
+    fn publish(connection: &Connection, event: &CommittedEvent) {
+        // SAFETY: attach is the only writer for KEY, stores exactly Arc<Self>, and
+        // cannot replace it while this shared connection borrow is in use.
+        #[allow(unsafe_code)]
+        let subscribers = unsafe { connection.get_clientdata::<Arc<Self>, _>(Self::KEY) }
+            .expect("static C string key");
+        if let Some(subscribers) = subscribers {
+            // Do not hold the registration mutex while invoking a sink.
+            let snapshot =
+                Arc::clone(&subscribers.0.lock().expect("commit subscriptions poisoned"));
+            for sink in snapshot.iter().filter_map(Weak::upgrade) {
+                sink.publish(event.clone());
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct UndoRecord {
@@ -41,8 +93,12 @@ pub(crate) fn mutate(
     operation_id: OperationId,
     request_json: String,
     now: Timestamp,
-    apply: impl FnOnce(&Transaction<'_>, u64) -> Result<MutationEffect, RepositoryError>,
+    apply: impl FnOnce(&Connection, u64) -> Result<MutationEffect, RepositoryError>,
 ) -> Result<CommittedMutation, RepositoryError> {
+    if !connection.is_autocommit() {
+        return mutate_in_transaction(connection, operation_id, request_json, now, apply);
+    }
+
     // Expiry is an authority boundary, not best-effort housekeeping. Commit cleanup
     // before receipt/undo lookup so stale operations cannot replay after 30 days,
     // even when the requested mutation later fails.
@@ -50,14 +106,43 @@ pub(crate) fn mutate(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage_error)?;
+    let response = mutate_in_transaction(&transaction, operation_id, request_json, now, apply)?;
+    transaction.commit().map_err(storage_error)?;
+    after_mutation_commit(connection, &response);
+    Ok(response)
+}
 
-    if let Some(replay) = read_receipt(&transaction, operation_id, &request_json)? {
-        // Drop the open transaction without writing; replay is never newly committed.
-        drop(transaction);
+/// Called only by the owner of a successful outer COMMIT, before it replies.
+/// A replay or a nested effect alone is not a new durable workspace revision.
+pub(crate) fn after_mutation_commit(connection: &Connection, mutation: &CommittedMutation) {
+    debug_assert!(connection.is_autocommit());
+    if mutation.newly_committed {
+        CommitSubscribers::publish(connection, &mutation.event);
+        // Pruning is housekeeping; failure cannot undo this durable operation.
+        let _ = prune_retained_events(connection);
+    }
+}
+
+/// Apply the ordinary receipt/revision/event protocol inside a caller-owned
+/// SQLite transaction. Plugin effect terminalization uses this exact primitive
+/// so its cursor and invocation cleanup share the child operation commit.
+pub(crate) fn mutate_in_transaction(
+    connection: &Connection,
+    operation_id: OperationId,
+    request_json: String,
+    now: Timestamp,
+    apply: impl FnOnce(&Connection, u64) -> Result<MutationEffect, RepositoryError>,
+) -> Result<CommittedMutation, RepositoryError> {
+    if connection.is_autocommit() {
+        return Err(RepositoryError::Storage(
+            "caller-owned mutation transaction is not active".to_owned(),
+        ));
+    }
+    if let Some(replay) = read_receipt(connection, operation_id, &request_json)? {
         return Ok(replay);
     }
 
-    let current_revision: i64 = transaction
+    let current_revision: i64 = connection
         .query_row(
             "SELECT global_revision FROM app_state WHERE singleton = 1",
             [],
@@ -69,23 +154,22 @@ pub(crate) fn mutate(
         .and_then(|value| value.checked_add(1))
         .ok_or_else(|| RepositoryError::Storage("global revision overflow".to_owned()))?;
 
-    let effect = apply(&transaction, revision)?;
-    let event = CommittedEvent {
-        revision,
-        operation_id,
-        event_type: effect.event_type.clone(),
-        occurred_at: now,
-        primary: effect.primary.clone(),
-        snapshot: effect.snapshot.clone(),
-        affected: effect.affected.clone(),
-        resync: effect.resync,
-    };
+    let effect = apply(connection, revision)?;
     let response = CommittedMutation {
-        event: event.clone(),
+        event: CommittedEvent {
+            revision,
+            operation_id,
+            event_type: effect.event_type,
+            occurred_at: now,
+            primary: effect.primary,
+            snapshot: effect.snapshot,
+            affected: effect.affected,
+            resync: effect.resync,
+        },
         uncomplete_outcome: effect.uncomplete_outcome,
         newly_committed: true,
     };
-    let event_json = serde_json::to_string(&event).map_err(storage_error)?;
+    let event_json = serde_json::to_string(&response.event).map_err(storage_error)?;
     if event_json.len() > EVENT_JSON_MAX_BYTES {
         return Err(RepositoryError::OperationTooLarge);
     }
@@ -109,7 +193,7 @@ pub(crate) fn mutate(
         return Err(RepositoryError::OperationTooLarge);
     }
 
-    transaction
+    connection
         .execute(
             "UPDATE app_state SET global_revision = ?1 WHERE singleton = 1",
             [revision_to_i64(revision)?],
@@ -117,7 +201,7 @@ pub(crate) fn mutate(
         .map_err(storage_error)?;
 
     for activity in &effect.task_activity {
-        transaction
+        connection
             .execute(
                 "INSERT INTO task_activity(
                     revision, sequence, operation_id, task_id, action, field,
@@ -142,7 +226,7 @@ pub(crate) fn mutate(
         Some((kind, id)) => (Some(kind.as_str()), Some(id.as_str())),
         None => (None, None),
     };
-    transaction
+    connection
         .execute(
             "INSERT INTO activity(
                 revision, operation_id, kind, subject_type, subject_id, created_at
@@ -150,7 +234,7 @@ pub(crate) fn mutate(
             params![
                 revision_to_i64(revision)?,
                 operation_id.to_string(),
-                effect.event_type.as_str(),
+                response.event.event_type.as_str(),
                 subject_type,
                 subject_id,
                 now.to_string(),
@@ -158,13 +242,13 @@ pub(crate) fn mutate(
         )
         .map_err(storage_error)?;
 
-    transaction
+    connection
         .execute(
             "INSERT INTO events(revision, event_type, operation_id, event_json, occurred_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 revision_to_i64(revision)?,
-                effect.event_type.as_str(),
+                response.event.event_type.as_str(),
                 operation_id.to_string(),
                 event_json,
                 now.to_string(),
@@ -176,7 +260,7 @@ pub(crate) fn mutate(
     let expires_at = now
         .checked_add((RECEIPT_TTL_DAYS * 24).hours())
         .map_err(|error| RepositoryError::Storage(error.to_string()))?;
-    transaction
+    connection
         .execute(
             "INSERT INTO operation_receipts(
                 operation_id, request_json, response_json, created_at, expires_at
@@ -192,7 +276,7 @@ pub(crate) fn mutate(
         .map_err(storage_error)?;
 
     if let Some(undo) = effect.undo {
-        transaction
+        connection
             .execute(
                 "INSERT INTO operation_undo(
                     source_operation_id, source_revision, inverse_json, post_image_json
@@ -208,7 +292,7 @@ pub(crate) fn mutate(
     }
 
     if let Some(source_operation_id) = effect.mark_undone {
-        transaction
+        connection
             .execute(
                 "UPDATE operation_undo
                  SET undone_by_operation_id = ?1, undone_at = ?2
@@ -223,21 +307,46 @@ pub(crate) fn mutate(
             .map_err(storage_error)?;
     }
 
-    transaction.commit().map_err(storage_error)?;
-
-    // Event pruning is housekeeping after the mutation is durable; failure cannot
-    // roll back the committed user operation.
-    let _ = prune_retained_events(connection);
-
     Ok(response)
 }
 
+/// Recovery-only receipt lookup by a server-owned operation identity.
+///
+/// Ordinary idempotency must continue through `read_receipt`, which exact-matches request bytes.
+pub(crate) fn recover_operation_receipt(
+    connection: &Connection,
+    operation_id: OperationId,
+) -> Result<CommittedMutation, RepositoryError> {
+    let response = connection
+        .query_row(
+            "SELECT response_json FROM operation_receipts WHERE operation_id = ?1",
+            [operation_id.to_string()],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(storage_error)?
+        .ok_or(RepositoryError::NotFound)?;
+    serde_json::from_str(&response).map_err(storage_error)
+}
+
 fn read_receipt(
-    transaction: &Transaction<'_>,
+    transaction: &Connection,
     operation_id: OperationId,
     request_json: &str,
 ) -> Result<Option<CommittedMutation>, RepositoryError> {
-    let receipt = transaction
+    read_receipt_response(transaction, operation_id, request_json)?
+        .map(|response| serde_json::from_str(&response).map_err(storage_error))
+        .transpose()
+}
+
+/// Read exact request-matched response material from the ordinary receipt
+/// authority. Callers deserialize only their own closed response type.
+pub(crate) fn read_receipt_response(
+    connection: &Connection,
+    operation_id: OperationId,
+    request_json: &str,
+) -> Result<Option<String>, RepositoryError> {
+    let receipt = connection
         .query_row(
             "SELECT request_json, response_json FROM operation_receipts WHERE operation_id = ?1",
             [operation_id.to_string()],
@@ -251,11 +360,47 @@ fn read_receipt(
     if stored_request != request_json {
         return Err(RepositoryError::IdempotencyMismatch);
     }
-    let response = serde_json::from_str(&stored_response).map_err(storage_error)?;
-    Ok(Some(response))
+    Ok(Some(stored_response))
 }
 
-fn cleanup_expired_receipts(
+/// Store a bounded non-event terminal response in the existing ordinary
+/// receipt table inside a caller-owned transaction.
+pub(crate) fn write_receipt_response_in_transaction(
+    connection: &Connection,
+    operation_id: OperationId,
+    request_json: &str,
+    response_json: &str,
+    now: Timestamp,
+) -> Result<(), RepositoryError> {
+    if connection.is_autocommit() {
+        return Err(RepositoryError::Storage(
+            "caller-owned receipt transaction is not active".to_owned(),
+        ));
+    }
+    if request_json.len().saturating_add(response_json.len()) > RECEIPT_MATERIAL_MAX_BYTES {
+        return Err(RepositoryError::OperationTooLarge);
+    }
+    let expires_at = now
+        .checked_add((RECEIPT_TTL_DAYS * 24).hours())
+        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+    connection
+        .execute(
+            "INSERT INTO operation_receipts(
+                operation_id, request_json, response_json, created_at, expires_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                operation_id.to_string(),
+                request_json,
+                response_json,
+                now.to_string(),
+                expires_at.to_string(),
+            ],
+        )
+        .map_err(storage_error)?;
+    Ok(())
+}
+
+pub(crate) fn cleanup_expired_receipts(
     connection: &mut Connection,
     now: Timestamp,
 ) -> Result<(), RepositoryError> {
@@ -263,8 +408,20 @@ fn cleanup_expired_receipts(
     let has_expired: bool = connection
         .query_row(
             "SELECT EXISTS(
-                SELECT 1 FROM operation_receipts
-                WHERE expires_at IS NOT NULL AND expires_at <= ?1
+                SELECT 1 FROM operation_receipts receipt
+                WHERE receipt.expires_at IS NOT NULL AND receipt.expires_at <= ?1
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM ai_tool_approvals approval
+                    JOIN ai_run_state run
+                      ON run.run_id = approval.run_id
+                     AND run.approval_id = approval.id
+                    WHERE approval.status = 'consumed'
+                      AND run.state = 'dispatching'
+                      AND receipt.created_at >= approval.updated_at
+                  )
+                UNION ALL
+                SELECT 1 FROM ai_response_invalidations WHERE expires_at <= ?1
             )",
             [&now],
             |row| row.get(0),
@@ -275,26 +432,51 @@ fn cleanup_expired_receipts(
     }
 
     let transaction = connection.transaction().map_err(storage_error)?;
+    transaction
+        .execute(
+            "DELETE FROM ai_response_invalidations WHERE expires_at <= ?1",
+            [&now],
+        )
+        .map_err(storage_error)?;
     // Remove expired undo rows first (by source or undone_by link) so FK RESTRICT cannot
     // pin open, undone, or undo-of-undo receipts past the retention window.
     transaction
         .execute(
-            "DELETE FROM operation_undo
-             WHERE source_operation_id IN (
-                SELECT operation_id FROM operation_receipts
-                WHERE expires_at IS NOT NULL AND expires_at <= ?1
+            "WITH expired(operation_id) AS (
+                SELECT receipt.operation_id
+                FROM operation_receipts receipt
+                WHERE receipt.expires_at IS NOT NULL AND receipt.expires_at <= ?1
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM ai_tool_approvals approval
+                    JOIN ai_run_state run
+                      ON run.run_id = approval.run_id
+                     AND run.approval_id = approval.id
+                    WHERE approval.status = 'consumed'
+                      AND run.state = 'dispatching'
+                      AND receipt.created_at >= approval.updated_at
+                  )
              )
-             OR undone_by_operation_id IN (
-                SELECT operation_id FROM operation_receipts
-                WHERE expires_at IS NOT NULL AND expires_at <= ?1
-             )",
+             DELETE FROM operation_undo
+             WHERE source_operation_id IN (SELECT operation_id FROM expired)
+                OR undone_by_operation_id IN (SELECT operation_id FROM expired)",
             [&now],
         )
         .map_err(storage_error)?;
     transaction
         .execute(
-            "DELETE FROM operation_receipts
-             WHERE expires_at IS NOT NULL AND expires_at <= ?1",
+            "DELETE FROM operation_receipts AS receipt
+             WHERE receipt.expires_at IS NOT NULL AND receipt.expires_at <= ?1
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM ai_tool_approvals approval
+                 JOIN ai_run_state run
+                   ON run.run_id = approval.run_id
+                  AND run.approval_id = approval.id
+                 WHERE approval.status = 'consumed'
+                   AND run.state = 'dispatching'
+                   AND receipt.created_at >= approval.updated_at
+               )",
             [&now],
         )
         .map_err(storage_error)?;
@@ -312,7 +494,7 @@ pub(crate) fn retained_event_bytes(connection: &Connection) -> Result<i64, Repos
         .map_err(storage_error)
 }
 
-fn prune_retained_events(connection: &Connection) -> Result<(), RepositoryError> {
+pub(crate) fn prune_retained_events(connection: &Connection) -> Result<(), RepositoryError> {
     loop {
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
@@ -354,6 +536,141 @@ mod tests {
     use rusqlite::Connection;
 
     use super::retained_event_bytes;
+
+    #[tokio::test]
+    async fn outer_commit_publishes_in_order_despite_dropped_and_reversed_replies() {
+        use std::{
+            future::Future,
+            pin::Pin,
+            sync::{Arc, Mutex, mpsc},
+            task::{Context, Waker},
+            time::Duration,
+        };
+
+        use junban_app::{CommittedEvent, EventCatchUp, EventSink, JunbanService, Repository};
+        use junban_domain::{OperationId, TaskDraft, TaskId, TaskTitle};
+
+        struct Recorder {
+            events: Mutex<Vec<CommittedEvent>>,
+            before_reply: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+        }
+        impl EventSink for Recorder {
+            fn publish(&self, event: CommittedEvent) {
+                if event.revision == 2
+                    && let Some((entered, release)) = self.before_reply.lock().unwrap().take()
+                {
+                    entered.send(()).unwrap();
+                    let _ = release.recv();
+                }
+                self.events.lock().unwrap().push(event);
+            }
+        }
+
+        fn assert_pending<F: Future + ?Sized>(future: Pin<&mut F>) {
+            assert!(
+                future
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+
+        let directory = std::env::temp_dir().join(format!("junban-commit-{}", OperationId::new()));
+        {
+            let owner = crate::ProfileOwner::open(&directory).unwrap();
+            let repo = Arc::new(owner.repository());
+            let (publishing, entered_publish) = mpsc::channel();
+            let (finish_publish, release_publish) = mpsc::channel();
+            let sink = Arc::new(Recorder {
+                events: Mutex::new(Vec::new()),
+                before_reply: Mutex::new(Some((publishing, release_publish))),
+            });
+            let service = JunbanService::new(Arc::clone(&repo), Arc::clone(&sink));
+            // A second facade sharing this sink must not double-register it.
+            let _second_service = JunbanService::new(Arc::clone(&repo), Arc::clone(&sink));
+            let create = |id, title: &str| {
+                service.create_task(id, TaskDraft::new(TaskTitle::new(title).unwrap()))
+            };
+
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let mut blocked = repo.block_worker(entered_tx, release_rx);
+            assert_pending(blocked.as_mut());
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+            let operations = [OperationId::new(), OperationId::new(), OperationId::new()];
+            let mut abandoned = Box::pin(create(operations[0], "abandoned caller"));
+            assert_pending(abandoned.as_mut());
+            drop(abandoned);
+            let mut second = Box::pin(create(operations[1], "second"));
+            let mut third = Box::pin(create(operations[2], "third"));
+            assert_pending(second.as_mut());
+            assert_pending(third.as_mut());
+            release_tx.send(()).unwrap();
+            // Even the second one's reply must still be pending inside its
+            // post-commit notification, not merely delivered sometime later.
+            entered_publish
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            assert_pending(second.as_mut());
+            finish_publish.send(()).unwrap();
+            let third = third.await.unwrap();
+            let second = second.await.unwrap();
+            blocked.await.unwrap();
+            assert_eq!((second.event.revision, third.event.revision), (2, 3));
+
+            let replay = create(operations[1], "second").await.unwrap();
+            assert!(!replay.newly_committed);
+            assert_eq!(
+                serde_json::to_vec(&second).unwrap(),
+                serde_json::to_vec(&replay).unwrap()
+            );
+
+            // Stage a real nested child mutation, then discard its entire outer
+            // transaction, just as an invocation owner can do after effect validation.
+            let rejected = TaskId::new();
+            repo.plugin_request(move |connection, _| {
+                connection
+                    .execute_batch("BEGIN IMMEDIATE")
+                    .map_err(crate::rows::storage_error)?;
+                let child = crate::task_ops::create_task(
+                    connection,
+                    OperationId::new(),
+                    rejected,
+                    TaskDraft::new(TaskTitle::new("rolled back").unwrap()),
+                    jiff::Timestamp::now(),
+                );
+                connection
+                    .execute_batch("ROLLBACK")
+                    .map_err(crate::rows::storage_error)?;
+                child
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                repo.get_task(rejected).await.unwrap_err(),
+                junban_app::RepositoryError::NotFound,
+            );
+            let EventCatchUp::Page {
+                events,
+                latest_revision,
+                has_more,
+            } = repo.list_events(0).await.unwrap()
+            else {
+                panic!("expected retained events");
+            };
+            assert!(!has_more);
+            assert_eq!(latest_revision, 3);
+            assert_eq!(
+                events
+                    .iter()
+                    .map(|event| (event.revision, event.operation_id))
+                    .collect::<Vec<_>>(),
+                [(1, operations[0]), (2, operations[1]), (3, operations[2])]
+            );
+            assert_eq!(*sink.events.lock().unwrap(), events);
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn retained_event_budget_counts_utf8_bytes_not_characters() {

@@ -5,26 +5,34 @@ use junban_app::{
     AffectedIds, BulkAction, BulkSchedule, BulkTagChange, CatalogSnapshot, CommittedEvent,
     CommittedMutation, MoveTarget, OrderAnchor, ProjectDraft, ProjectPatch, ReorderScope,
     ResourceRef, ResourceSnapshot, ResourceType, ResyncScope, SavedFilterDraft, SavedFilterPatch,
-    SectionDraft, SectionPatch, TagDraft, TagPatch, TaskListPage, TaskPatch, TemplateApply,
-    TemplateDraft, TemplatePatch, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch,
+    SectionDraft, SectionPatch, SettingsPatch, TagDraft, TagPatch, TaskListPage, TaskPatch,
+    TemplateApply, TemplateDraft, TemplatePatch, TimeBlockPatch, TimeBlockRangePatch,
+    TimeSlotPatch,
 };
 use junban_domain::{
-    ActualMinutes, CivilTimeRange, Comment, CompletionTimeBucket, CompletionTimeBuckets,
-    DailyStatBucket, DreadLevel, EntityName, EstimatedMinutes, FilterQuery, HexColor, IconText,
-    LocalDueTime, MarkdownText, NeglectedProjectFact, NeglectedProjectReason, NudgeFacts,
-    NudgeRuleFacts, NudgeRuleKind, Priority, Project, ProjectId, ProjectView, QuickEntry,
-    RecurrenceRule, RelationKind, SavedFilter, Section, SectionId, SortOrder, StatsSummary, Tag,
-    TagId, TagName, Task, TaskActivity, TaskActivityAction, TaskDraft, TaskId, TaskQuery,
-    TaskRelation, TaskSort, TaskStatus, TaskTitle, TaskViewPreset, Template, TemplateId,
-    TextImportDraft, TimeBlock, TimeBlockDraft, TimeSlot, TimeSlotDraft, TimeSlotId, TimeZoneName,
-    UncompleteOutcome, ValidationError, WeekStart, WeeklyDayStats, WeeklyReviewSummary,
-    WeeklySuggestion,
+    ActualMinutes, AppSettings, AppearanceSettings, CalendarDefault, CivilTimeRange, Comment,
+    CompletionTimeBucket, CompletionTimeBuckets, DailyStatBucket, DateFormat, DateTimeSettings,
+    Density, DreadLevel, EntityName, EstimatedMinutes, FeatureSettings, FilterQuery, FontFamily,
+    FontSize, HexColor, IconText, ImportDraft, KeyboardShortcut, LocalDueTime, MarkdownText,
+    NeglectedProjectFact, NeglectedProjectReason, NotificationSettings, NudgeFacts, NudgeRuleFacts,
+    NudgeRuleKind, NudgeRuleSettings, PlanningSettings, Priority, Project, ProjectId, ProjectView,
+    QuickEntry, RecurrenceRule, RelationKind, ReminderChannelSet, SavedFilter, Section, SectionId,
+    SortOrder, StatsSummary, Tag, TagId, TagName, Task, TaskActivity, TaskActivityAction,
+    TaskDefaults, TaskDraft, TaskId, TaskQuery, TaskRelation, TaskSort, TaskStatus, TaskTitle,
+    TaskViewPreset, Template, TemplateId, TextImportDraft, Theme, TimeBlock, TimeBlockDraft,
+    TimeFormat, TimeSlot, TimeSlotDraft, TimeSlotId, TimeZoneName, TransferApply, TransferFormat,
+    TransferPreview, TransferWarning, UncompleteOutcome, ValidationError, WeekStart,
+    WeeklyDayStats, WeeklyReviewSummary, WeeklySuggestion, WorkHours,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::RequestId;
 use crate::cursor::encode_task_cursor;
+
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
 use crate::error::{ApiError, validation_error};
 
 // ── shared primitives ──────────────────────────────────────────────────────
@@ -117,7 +125,7 @@ impl From<TaskSort> for TaskSortDto {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskViewPresetDto {
     Inbox,
@@ -139,6 +147,20 @@ impl From<TaskViewPresetDto> for TaskViewPreset {
             TaskViewPresetDto::Completed => Self::Completed,
             TaskViewPresetDto::Cancelled => Self::Cancelled,
             TaskViewPresetDto::Project => Self::Project,
+        }
+    }
+}
+
+impl From<TaskViewPreset> for TaskViewPresetDto {
+    fn from(value: TaskViewPreset) -> Self {
+        match value {
+            TaskViewPreset::Inbox => Self::Inbox,
+            TaskViewPreset::Today => Self::Today,
+            TaskViewPreset::Upcoming => Self::Upcoming,
+            TaskViewPreset::Someday => Self::Someday,
+            TaskViewPreset::Completed => Self::Completed,
+            TaskViewPreset::Cancelled => Self::Cancelled,
+            TaskViewPreset::Project => Self::Project,
         }
     }
 }
@@ -201,6 +223,7 @@ pub struct TaskDto {
     pub id: String,
     pub title: String,
     pub description: String,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
@@ -278,12 +301,21 @@ impl From<Task> for TaskDto {
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+pub struct DuplicateTaskRequest {
+    /// Revision of the source task shown to the user.
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateTaskRequest {
     pub title: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(default)]
     pub priority: Option<u8>,
+    /// First due date for a recurring task; use an owner civil date (YYYY-MM-DD).
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
     #[serde(default)]
     pub due_date: Option<Date>,
@@ -313,6 +345,7 @@ pub struct CreateTaskRequest {
     pub tag_ids: Vec<String>,
     #[serde(default)]
     pub sort_order: Option<i64>,
+    /// Use Junban recurrence syntax, such as `weekly`, `weekdays`, or `every 2 weeks`.
     #[serde(default)]
     pub recurrence_rule: Option<String>,
 }
@@ -344,13 +377,16 @@ impl CreateTaskRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PatchTaskRequest {
+    /// If present, reject a new edit unless the stored task still has this revision.
+    #[serde(default)]
+    pub expected_revision: Option<u64>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
     /// `null` clears priority; omit leaves unchanged.
     #[serde(default, deserialize_with = "double_option::deserialize")]
-    #[schema(nullable = true)]
+    #[schema(minimum = 1, maximum = 4, nullable = true)]
     pub priority: Option<Option<u8>>,
     #[serde(default, deserialize_with = "double_option::deserialize")]
     #[schema(value_type = Option<Option<String>>, format = Date, nullable = true)]
@@ -381,6 +417,7 @@ pub struct PatchTaskRequest {
     #[serde(default, deserialize_with = "double_option::deserialize")]
     #[schema(value_type = Option<Option<String>>, format = Uuid, nullable = true)]
     pub parent_id: Option<Option<String>>,
+    /// Replace the entire tag list with these exact IDs. Omit to keep existing tags.
     #[serde(default)]
     pub tag_ids: Option<Vec<String>>,
     #[serde(default)]
@@ -393,6 +430,7 @@ pub struct PatchTaskRequest {
 impl PatchTaskRequest {
     pub fn into_patch(self, request_id: &RequestId) -> Result<TaskPatch, ApiError> {
         Ok(TaskPatch {
+            expected_revision: self.expected_revision,
             title: map_opt(self.title, TaskTitle::new, request_id)?,
             description: map_opt(self.description, MarkdownText::new, request_id)?,
             priority: map_opt_null(self.priority, Priority::new, request_id)?,
@@ -421,7 +459,7 @@ impl PatchTaskRequest {
             },
             sort_order: self.sort_order.map(SortOrder::new),
             recurrence_rule: map_opt_null(self.recurrence_rule, RecurrenceRule::new, request_id)?,
-            // Phase 3 remind/anchor fields are owned by a later server wave.
+            // Reminder changes use the dedicated reminder operations.
             ..TaskPatch::default()
         })
     }
@@ -431,8 +469,14 @@ impl PatchTaskRequest {
 pub struct TaskListResponse {
     pub tasks: Vec<TaskDto>,
     pub revision: u64,
+    /// Current civil date sampled by the owner for this list.
     #[schema(value_type = String, format = Date)]
     pub as_of_date: Date,
+    /// Tasks completed on `as_of_date` in the owner's time zone, whatever their due
+    /// date. Present only for `view=today`; other filters and paging do not narrow it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_today: Option<u64>,
+    /// Continue with the same filters and sort. Absent when no pages remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
 }
@@ -447,6 +491,7 @@ impl TaskListResponse {
             tasks: page.tasks.into_iter().map(Into::into).collect(),
             revision: page.revision,
             as_of_date: page.as_of_date,
+            completed_today: page.completed_today,
             next_cursor,
         })
     }
@@ -530,25 +575,36 @@ pub struct ReorderTasksRequest {
     pub parent_id: Option<Option<String>>,
     #[schema(value_type = Vec<String>, format = Uuid)]
     pub ordered_ids: Vec<String>,
+    /// Current relative order of the pending siblings to reorder. If present, ordered_ids
+    /// must permute these IDs only; unlisted siblings keep their slots.
+    #[schema(value_type = Option<Vec<String>>, format = Uuid)]
+    pub expected_order: Option<Vec<String>>,
+}
+
+pub(crate) struct TaskReorder {
+    pub scope: ReorderScope,
+    pub ordered_ids: Vec<TaskId>,
+    pub expected_order: Option<Vec<TaskId>>,
 }
 
 impl ReorderTasksRequest {
-    pub fn into_parts(
-        self,
-        request_id: &RequestId,
-    ) -> Result<(ReorderScope, Vec<TaskId>), ApiError> {
+    pub(crate) fn into_reorder(self, request_id: &RequestId) -> Result<TaskReorder, ApiError> {
         let scope = ReorderScope {
             project_id: map_opt_null(self.project_id, |s| ProjectId::parse(&s), request_id)?,
             section_id: map_opt_null(self.section_id, |s| SectionId::parse(&s), request_id)?,
             parent_id: map_opt_null(self.parent_id, |s| TaskId::parse(&s), request_id)?,
         };
-        let ordered_ids = self
-            .ordered_ids
-            .into_iter()
-            .map(|id| TaskId::parse(&id))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| validation_error(e, request_id))?;
-        Ok((scope, ordered_ids))
+        let parse_ids = |ids: Vec<String>| {
+            ids.into_iter()
+                .map(|id| TaskId::parse(&id))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| validation_error(e, request_id))
+        };
+        Ok(TaskReorder {
+            scope,
+            ordered_ids: parse_ids(self.ordered_ids)?,
+            expected_order: self.expected_order.map(parse_ids).transpose()?,
+        })
     }
 }
 
@@ -596,6 +652,7 @@ pub enum BulkActionDto {
     },
     Priority {
         #[serde(default)]
+        #[schema(minimum = 1, maximum = 4)]
         priority: Option<u8>,
     },
 }
@@ -603,7 +660,8 @@ pub enum BulkActionDto {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BulkTasksRequest {
-    #[schema(value_type = Vec<String>, format = Uuid)]
+    /// Supply each selected task UUID exactly once; at most 500 tasks per request.
+    #[schema(value_type = Vec<String>, format = Uuid, max_items = 500)]
     pub task_ids: Vec<String>,
     pub action: BulkActionDto,
 }
@@ -767,6 +825,7 @@ pub struct TemplateDto {
     pub name: String,
     pub title: String,
     pub description: String,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     pub tag_names: Vec<String>,
@@ -830,8 +889,17 @@ impl From<SavedFilter> for SavedFilterDto {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+pub struct ProjectProgressDto {
+    #[schema(format = Uuid)]
+    pub project_id: String,
+    pub completed: u64,
+    pub total: u64,
+}
+#[derive(Debug, Serialize, ToSchema)]
 pub struct CatalogResponse {
     pub projects: Vec<ProjectDto>,
+    /// Direct project totals (pending plus completed); absent projects have zero tasks.
+    pub project_progress: Vec<ProjectProgressDto>,
     pub sections: Vec<SectionDto>,
     pub tags: Vec<TagDto>,
     pub templates: Vec<TemplateDto>,
@@ -843,6 +911,15 @@ impl From<CatalogSnapshot> for CatalogResponse {
     fn from(snapshot: CatalogSnapshot) -> Self {
         Self {
             projects: snapshot.projects.into_iter().map(Into::into).collect(),
+            project_progress: snapshot
+                .project_progress
+                .into_iter()
+                .map(|progress| ProjectProgressDto {
+                    project_id: progress.project_id.to_string(),
+                    completed: progress.completed,
+                    total: progress.total,
+                })
+                .collect(),
             sections: snapshot.sections.into_iter().map(Into::into).collect(),
             tags: snapshot.tags.into_iter().map(Into::into).collect(),
             templates: snapshot.templates.into_iter().map(Into::into).collect(),
@@ -856,6 +933,8 @@ impl From<CatalogSnapshot> for CatalogResponse {
 #[serde(deny_unknown_fields)]
 pub struct CreateProjectRequest {
     pub name: String,
+    /// Six-digit RGB color, for example `#2D6A4F`.
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
     pub color: String,
     #[serde(default)]
     pub icon: Option<String>,
@@ -892,6 +971,8 @@ impl CreateProjectRequest {
 pub struct PatchProjectRequest {
     #[serde(default)]
     pub name: Option<String>,
+    /// Six-digit RGB color, for example `#2D6A4F`.
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
     #[serde(default)]
     pub color: Option<String>,
     #[serde(default, deserialize_with = "double_option::deserialize")]
@@ -974,6 +1055,8 @@ impl PatchSectionRequest {
 #[serde(deny_unknown_fields)]
 pub struct CreateTagRequest {
     pub name: String,
+    /// Six-digit RGB color, for example `#2D6A4F`.
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
     pub color: String,
 }
 
@@ -991,6 +1074,8 @@ impl CreateTagRequest {
 pub struct PatchTagRequest {
     #[serde(default)]
     pub name: Option<String>,
+    /// Six-digit RGB color, for example `#2D6A4F`.
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -1011,6 +1096,7 @@ pub struct CreateTemplateRequest {
     pub title: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(default)]
     pub priority: Option<u8>,
     #[serde(default)]
@@ -1059,7 +1145,7 @@ pub struct PatchTemplateRequest {
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default, deserialize_with = "double_option::deserialize")]
-    #[schema(nullable = true)]
+    #[schema(minimum = 1, maximum = 4, nullable = true)]
     pub priority: Option<Option<u8>>,
     #[serde(default)]
     pub tag_names: Option<Vec<String>>,
@@ -1245,7 +1331,7 @@ impl From<TaskRelation> for RelationDto {
 pub struct AddRelationRequest {
     #[schema(value_type = String, format = Uuid)]
     pub to_task_id: String,
-    /// Only `blocks` is supported in Phase 2.
+    /// The supported relation kind is `blocks`.
     pub kind: String,
 }
 
@@ -1320,6 +1406,11 @@ pub enum ResourceTypeDto {
     Operation,
     TimeBlock,
     TimeSlot,
+    Settings,
+    AiSession,
+    AiMemory,
+    AiApproval,
+    Plugin,
 }
 
 impl From<ResourceType> for ResourceTypeDto {
@@ -1336,6 +1427,11 @@ impl From<ResourceType> for ResourceTypeDto {
             ResourceType::Operation => Self::Operation,
             ResourceType::TimeBlock => Self::TimeBlock,
             ResourceType::TimeSlot => Self::TimeSlot,
+            ResourceType::Settings => Self::Settings,
+            ResourceType::AiSession => Self::AiSession,
+            ResourceType::AiMemory => Self::AiMemory,
+            ResourceType::AiApproval => Self::AiApproval,
+            ResourceType::Plugin => Self::Plugin,
         }
     }
 }
@@ -1367,6 +1463,7 @@ pub enum ResourceSnapshotDto {
     Comment { comment: CommentDto },
     TimeBlock { time_block: TimeBlockDto },
     TimeSlot { time_slot: TimeSlotDto },
+    Plugin { plugin: PluginSummaryDto },
 }
 
 impl From<ResourceSnapshot> for ResourceSnapshotDto {
@@ -1395,6 +1492,65 @@ impl From<ResourceSnapshot> for ResourceSnapshotDto {
             ResourceSnapshot::TimeSlot { time_slot } => Self::TimeSlot {
                 time_slot: time_slot.into(),
             },
+            ResourceSnapshot::Plugin { plugin } => Self::Plugin {
+                plugin: plugin.into(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PluginSummaryDto {
+    pub plugin_id: String,
+    pub name: String,
+    pub version: String,
+    pub package_generation: u64,
+    pub activation_epoch: u64,
+    pub desired_enabled: bool,
+    pub runtime_state: String,
+    pub requested_capabilities: Vec<String>,
+    pub granted_capabilities: Vec<String>,
+    pub dependencies: Vec<String>,
+    pub dependencies_satisfied: bool,
+    pub last_error_code: Option<String>,
+}
+
+impl From<junban_app::PluginSummary> for PluginSummaryDto {
+    fn from(value: junban_app::PluginSummary) -> Self {
+        Self {
+            plugin_id: value.plugin_id.to_string(),
+            name: value.name,
+            version: value.version,
+            package_generation: value.package_generation,
+            activation_epoch: value.activation_epoch,
+            desired_enabled: value.desired_enabled,
+            runtime_state: match value.runtime_state {
+                junban_app::PluginRuntimeState::Disabled => "disabled",
+                junban_app::PluginRuntimeState::Starting => "starting",
+                junban_app::PluginRuntimeState::Active => "active",
+                junban_app::PluginRuntimeState::Degraded => "degraded",
+                junban_app::PluginRuntimeState::Failed => "failed",
+                junban_app::PluginRuntimeState::Suspended => "suspended",
+                junban_app::PluginRuntimeState::ReverifyRequired => "reverify_required",
+            }
+            .to_owned(),
+            requested_capabilities: value
+                .requested_capabilities
+                .into_iter()
+                .map(|capability| capability.as_str().to_owned())
+                .collect(),
+            granted_capabilities: value
+                .granted_capabilities
+                .into_iter()
+                .map(|capability| capability.as_str().to_owned())
+                .collect(),
+            dependencies: value
+                .dependencies
+                .into_iter()
+                .map(|dependency| dependency.to_string())
+                .collect(),
+            dependencies_satisfied: value.dependencies_satisfied,
+            last_error_code: value.last_error_code,
         }
     }
 }
@@ -1411,6 +1567,14 @@ pub struct TimeBlockDto {
     pub start: String,
     pub end: String,
     pub time_zone: String,
+    /// Resolved occurrence bounds for countdowns. Civil fields remain editable
+    /// when a historical zone is unavailable or the DST-adjusted range collapses.
+    #[schema(value_type = Option<String>, format = DateTime)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<Timestamp>,
+    #[schema(value_type = Option<String>, format = DateTime)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     pub locked: bool,
@@ -1436,6 +1600,7 @@ impl From<TimeBlock> for TimeBlockDto {
     fn from(block: TimeBlock) -> Self {
         let id = block.id.to_string();
         let occurrence_key = format!("{id}:{}", block.range.date);
+        let (start_at, end_at) = block.range.instants().unzip();
         Self {
             id,
             occurrence_key,
@@ -1444,6 +1609,8 @@ impl From<TimeBlock> for TimeBlockDto {
             start: block.range.start.to_string(),
             end: block.range.end.to_string(),
             time_zone: block.range.time_zone.to_string(),
+            start_at,
+            end_at,
             color: block.color.map(|color| color.to_string()),
             locked: block.locked,
             task_id: block.task_id.map(|id| id.to_string()),
@@ -1562,6 +1729,8 @@ pub struct CreateTimeBlockRequest {
     pub slot_id: Option<String>,
     #[serde(default)]
     pub recurrence_rule: Option<String>,
+    /// Reject creation if the schedule changed since the reviewed preview.
+    pub expected_schedule_revision: Option<u64>,
 }
 
 impl CreateTimeBlockRequest {
@@ -1581,6 +1750,7 @@ impl CreateTimeBlockRequest {
             task_id: map_opt(self.task_id, |s| TaskId::parse(&s), request_id)?,
             slot_id: map_opt(self.slot_id, |s| TimeSlotId::parse(&s), request_id)?,
             recurrence_rule: map_opt(self.recurrence_rule, RecurrenceRule::new, request_id)?,
+            expected_schedule_revision: self.expected_schedule_revision,
         })
     }
 }
@@ -1811,6 +1981,7 @@ impl AppendTimeSlotTaskRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReplaceTimeSlotTasksRequest {
+    /// All current slot member IDs, exactly once, in their new order. Use append/remove to change membership.
     #[schema(value_type = Vec<String>, format = Uuid)]
     pub task_ids: Vec<String>,
 }
@@ -1845,6 +2016,9 @@ pub struct AffectedIdsDto {
     pub time_block_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub time_slot_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(ignore)]
+    pub plugin_ids: Vec<String>,
 }
 
 impl From<AffectedIds> for AffectedIdsDto {
@@ -1871,6 +2045,7 @@ impl From<AffectedIds> for AffectedIdsDto {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
+            plugin_ids: value.plugin_ids.iter().map(ToString::to_string).collect(),
         }
     }
 }
@@ -1879,6 +2054,10 @@ impl From<AffectedIds> for AffectedIdsDto {
 pub struct ResyncScopeDto {
     pub tasks: bool,
     pub catalog: bool,
+    pub settings: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schema(ignore)]
+    pub plugins: bool,
 }
 
 impl From<ResyncScope> for ResyncScopeDto {
@@ -1886,9 +2065,28 @@ impl From<ResyncScope> for ResyncScopeDto {
         Self {
             tasks: value.tasks,
             catalog: value.catalog,
+            settings: value.settings,
+            plugins: value.plugins,
         }
     }
 }
+
+/// Every event type this server emits in `CommittedEventDto.event_type`.
+pub struct CommittedEventTypeDto;
+
+impl utoipa::PartialSchema for CommittedEventTypeDto {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .enum_values(Some(junban_app::EventType::ALL.iter().copied()))
+            .description(Some(
+                "Every event type this server emits in `CommittedEventDto.event_type`.",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for CommittedEventTypeDto {}
 
 /// Full committed event envelope used by mutations and SSE.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -1896,7 +2094,8 @@ pub struct CommittedEventDto {
     pub revision: u64,
     #[schema(value_type = String, format = Uuid)]
     pub operation_id: String,
-    /// Forward-compatible event type string.
+    /// Open string; `CommittedEventTypeDto` lists the types this server emits. A client
+    /// that meets a type it does not know resyncs instead of failing.
     pub event_type: String,
     #[schema(value_type = String, format = DateTime)]
     pub occurred_at: Timestamp,
@@ -1913,7 +2112,7 @@ impl From<CommittedEvent> for CommittedEventDto {
         Self {
             revision: event.revision,
             operation_id: event.operation_id.to_string(),
-            event_type: event.event_type.as_str().to_owned(),
+            event_type: event.event_type.into_string(),
             occurred_at: event.occurred_at,
             primary: event.primary.map(Into::into),
             snapshot: event.snapshot.map(Into::into),
@@ -1946,6 +2145,26 @@ impl From<CommittedMutation> for MutationResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthResponse {
     pub status: &'static str,
+    /// Random per-process id mirrored from private runtime metadata.
+    pub instance_id: String,
+    pub maintenance_active: bool,
+    pub restart_required: bool,
+}
+
+/// Process-wide maintenance barrier snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MaintenanceStatusResponse {
+    pub maintenance_active: bool,
+    pub restart_required: bool,
+    pub recovery_mode: bool,
+    pub admitted_requests: usize,
+}
+
+/// Narrow recovery-mode status (no auth).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecoveryStatusResponse {
+    pub mode: &'static str,
+    pub restart_required: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1953,10 +2172,183 @@ pub struct ProfileResponse {
     pub revision: u64,
 }
 
+/// Atomic event-stream identity and head revision snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SyncStateResponse {
+    pub event_epoch: String,
+    pub revision: u64,
+}
+
+/// One-time response after a successful access-token rotation.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TokenRotationResponse {
+    /// Fresh bearer token. Never logged or cached by intermediaries.
+    pub token: String,
+}
+
+/// Issuable automation scope values.
+pub use crate::authz::AutomationScope as AutomationScopeDto;
+
+/// Authenticated principal kind (never includes ids, tokens, or secrets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(rename_all = "snake_case")]
+pub enum PrincipalKindDto {
+    Operator,
+    Desktop,
+    Automation,
+}
+
+/// Capability snapshot for the active bearer.
+///
+/// Operator always reports the full routine scope set (`read`, `write`, `data`).
+/// Automation reports only the exact issued scopes. Identifiers and secrets are
+/// intentionally omitted so CLI/MCP clients can filter tools without learning
+/// credential identity material.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PrincipalResponse {
+    pub kind: PrincipalKindDto,
+    pub scopes: Vec<AutomationScopeDto>,
+}
+
+/// Public automation credential metadata (never includes secrets or hashes).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AutomationCredentialDto {
+    pub id: String,
+    pub label: String,
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: jiff::Timestamp,
+    #[schema(value_type = Option<String>, format = DateTime, nullable = true)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<jiff::Timestamp>,
+    pub scopes: Vec<AutomationScopeDto>,
+}
+
+impl From<crate::credentials::AutomationCredentialMetadata> for AutomationCredentialDto {
+    fn from(value: crate::credentials::AutomationCredentialMetadata) -> Self {
+        Self {
+            id: value.id,
+            label: value.label,
+            created_at: value.created_at,
+            expires_at: value.expires_at,
+            scopes: value.scopes,
+        }
+    }
+}
+
+/// Operator-only list of automation credentials.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AutomationCredentialListResponse {
+    pub credentials: Vec<AutomationCredentialDto>,
+}
+
+/// Operator-only create body. The client generates the id and one-time token.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateAutomationCredentialRequest {
+    /// Client-generated credential UUID.
+    pub id: String,
+    /// Human label for operator listing.
+    pub label: String,
+    /// Exact scopes requested (duplicates rejected).
+    pub scopes: Vec<AutomationScopeDto>,
+    /// Optional expiry instant; must be strictly after creation time.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = true)]
+    #[serde(default)]
+    pub expires_at: Option<jiff::Timestamp>,
+    /// Full high-entropy automation bearer. Persisted only as a one-way hash.
+    pub token: String,
+}
+
+/// Effective Host allowlist (CLI hosts plus persisted extras).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HostListResponse {
+    pub enabled: bool,
+    pub hosts: Vec<String>,
+    /// Listener/configuration authorities that cannot be removed via this endpoint.
+    pub cli_hosts: Vec<String>,
+    /// Persisted hostnames which can be replaced by a PUT.
+    pub custom_hosts: Vec<String>,
+}
+
+/// Replace the persisted Host allowlist (CLI hosts are always retained).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostListRequest {
+    /// Omit to replace only the retained hostnames without changing hosting's current state.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    pub hosts: Vec<String>,
+}
+
+/// Bounded diagnostic ring snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DiagnosticsResponse {
+    pub entries: Vec<crate::diagnostics::DiagnosticEntry>,
+    /// Omitted if the store is unavailable; diagnostic entries remain readable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(inline)]
+    pub counts: Option<SupportCountsDto>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SupportCountsDto {
+    pub tasks: u64,
+    pub plugins: u64,
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ParseQuickEntryRequest {
     pub input: String,
+    /// Include exact source spans for interactive editing. Omit for plain parsing.
+    #[serde(default)]
+    pub include_tokens: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QuickEntryFieldDto {
+    DueDate,
+    Priority,
+    ProjectName,
+    TagNames,
+    EstimatedMinutes,
+    Dread,
+    Someday,
+    Deadline,
+    RecurrenceRule,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct QuickEntryTokenDto {
+    pub field: QuickEntryFieldDto,
+    /// Inclusive UTF-16 offset into the original input.
+    pub start: u16,
+    /// Exclusive UTF-16 offset into the original input.
+    pub end: u16,
+}
+
+impl From<junban_domain::QuickEntryToken> for QuickEntryTokenDto {
+    fn from(token: junban_domain::QuickEntryToken) -> Self {
+        use junban_domain::QuickEntryField as Field;
+        let field = match token.field {
+            Field::DueDate => QuickEntryFieldDto::DueDate,
+            Field::Priority => QuickEntryFieldDto::Priority,
+            Field::ProjectName => QuickEntryFieldDto::ProjectName,
+            Field::TagNames => QuickEntryFieldDto::TagNames,
+            Field::EstimatedMinutes => QuickEntryFieldDto::EstimatedMinutes,
+            Field::Dread => QuickEntryFieldDto::Dread,
+            Field::Someday => QuickEntryFieldDto::Someday,
+            Field::Deadline => QuickEntryFieldDto::Deadline,
+            Field::RecurrenceRule => QuickEntryFieldDto::RecurrenceRule,
+        };
+        Self {
+            field,
+            start: token.start,
+            end: token.end,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1965,6 +2357,9 @@ pub struct QuickEntryDto {
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_date: Option<Date>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_time: Option<LocalDueTimeDto>,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1980,22 +2375,35 @@ pub struct QuickEntryDto {
     pub deadline: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recurrence_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Vec<QuickEntryTokenDto>>,
+    /// Owner civil date used for this preview's relative dates.
+    #[schema(value_type = Option<String>, format = Date)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_of_date: Option<Date>,
 }
 
-impl From<QuickEntry> for QuickEntryDto {
-    fn from(entry: QuickEntry) -> Self {
-        Self {
+impl QuickEntryDto {
+    pub fn from_entry(
+        entry: QuickEntry,
+        zone: &jiff::tz::TimeZone,
+    ) -> Result<Self, ValidationError> {
+        let (due_time, deadline) = entry.resolved_times(zone)?;
+        Ok(Self {
             title: entry.title.to_string(),
             due_date: entry.due_date,
+            due_time: due_time.as_ref().map(Into::into),
             priority: entry.priority.map(Priority::get),
             project_name: entry.project_name.map(|name| name.to_string()),
             tag_names: entry.tag_names.iter().map(ToString::to_string).collect(),
             estimated_minutes: entry.estimated_minutes.map(EstimatedMinutes::get),
             dread: entry.dread.map(DreadLevel::get),
             someday: entry.someday,
-            deadline: entry.deadline,
+            deadline,
             recurrence_rule: entry.recurrence_rule.map(|rule| rule.to_string()),
-        }
+            tokens: None,
+            as_of_date: None,
+        })
     }
 }
 
@@ -2018,6 +2426,7 @@ pub struct TaskFilterDto {
     pub statuses: Vec<TaskStatusDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
+    #[schema(minimum = 1, maximum = 4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
     #[schema(value_type = Option<String>, format = Date, nullable = true)]
@@ -2233,6 +2642,7 @@ pub struct ReminderListResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RescheduleReminderRequest {
+    /// Set or replace the reminder at this RFC 3339 instant with offset or Z. Does not change the due date.
     #[schema(value_type = String, format = DateTime)]
     pub remind_at: Timestamp,
 }
@@ -2263,6 +2673,8 @@ pub struct ReleaseReminderLeaseRequest {
 #[serde(deny_unknown_fields)]
 pub struct ClaimRemindersRequest {
     pub fence_term: String,
+    /// Claim batch size in `1..=100`. Defaults to 20 when omitted.
+    #[schema(minimum = 1, maximum = 100)]
     #[serde(default)]
     pub limit: Option<u32>,
     #[serde(default)]
@@ -2299,6 +2711,8 @@ pub struct SettleReminderFailedRequest {
 #[serde(deny_unknown_fields)]
 pub struct MarkOwnerLostRemindersRequest {
     pub fence_term: String,
+    /// Batch size in `1..=100`. Defaults to 20 when omitted.
+    #[schema(minimum = 1, maximum = 100)]
     #[serde(default)]
     pub limit: Option<u32>,
 }
@@ -2401,11 +2815,12 @@ pub struct EndOfDayResponse {
     pub revision: u64,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WeekStartDto {
     Sunday,
     Monday,
+    Saturday,
 }
 
 impl From<WeekStart> for WeekStartDto {
@@ -2413,6 +2828,17 @@ impl From<WeekStart> for WeekStartDto {
         match value {
             WeekStart::Sunday => Self::Sunday,
             WeekStart::Monday => Self::Monday,
+            WeekStart::Saturday => Self::Saturday,
+        }
+    }
+}
+
+impl From<WeekStartDto> for WeekStart {
+    fn from(value: WeekStartDto) -> Self {
+        match value {
+            WeekStartDto::Sunday => Self::Sunday,
+            WeekStartDto::Monday => Self::Monday,
+            WeekStartDto::Saturday => Self::Saturday,
         }
     }
 }
@@ -2695,7 +3121,7 @@ impl StatsResponse {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NudgeRuleKindDto {
     Overdue,
@@ -2713,6 +3139,18 @@ impl From<NudgeRuleKind> for NudgeRuleKindDto {
             NudgeRuleKind::StaleTask => Self::StaleTask,
             NudgeRuleKind::EmptyToday => Self::EmptyToday,
             NudgeRuleKind::OverloadedDay => Self::OverloadedDay,
+        }
+    }
+}
+
+impl From<NudgeRuleKindDto> for NudgeRuleKind {
+    fn from(value: NudgeRuleKindDto) -> Self {
+        match value {
+            NudgeRuleKindDto::Overdue => Self::Overdue,
+            NudgeRuleKindDto::ApproachingDeadline => Self::ApproachingDeadline,
+            NudgeRuleKindDto::StaleTask => Self::StaleTask,
+            NudgeRuleKindDto::EmptyToday => Self::EmptyToday,
+            NudgeRuleKindDto::OverloadedDay => Self::OverloadedDay,
         }
     }
 }
@@ -2782,6 +3220,753 @@ impl From<junban_app::TemporalSettings> for TemporalSettingsResponse {
     }
 }
 
+// ── settings ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeDto {
+    System,
+    Light,
+    Dark,
+    Nord,
+}
+
+impl From<Theme> for ThemeDto {
+    fn from(value: Theme) -> Self {
+        match value {
+            Theme::System => Self::System,
+            Theme::Light => Self::Light,
+            Theme::Dark => Self::Dark,
+            Theme::Nord => Self::Nord,
+        }
+    }
+}
+
+impl From<ThemeDto> for Theme {
+    fn from(value: ThemeDto) -> Self {
+        match value {
+            ThemeDto::System => Self::System,
+            ThemeDto::Light => Self::Light,
+            ThemeDto::Dark => Self::Dark,
+            ThemeDto::Nord => Self::Nord,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DensityDto {
+    Compact,
+    Default,
+    Comfortable,
+}
+
+impl From<Density> for DensityDto {
+    fn from(value: Density) -> Self {
+        match value {
+            Density::Compact => Self::Compact,
+            Density::Default => Self::Default,
+            Density::Comfortable => Self::Comfortable,
+        }
+    }
+}
+
+impl From<DensityDto> for Density {
+    fn from(value: DensityDto) -> Self {
+        match value {
+            DensityDto::Compact => Self::Compact,
+            DensityDto::Default => Self::Default,
+            DensityDto::Comfortable => Self::Comfortable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FontSizeDto {
+    Small,
+    Medium,
+    Large,
+}
+
+impl From<FontSize> for FontSizeDto {
+    fn from(value: FontSize) -> Self {
+        match value {
+            FontSize::Small => Self::Small,
+            FontSize::Medium => Self::Medium,
+            FontSize::Large => Self::Large,
+        }
+    }
+}
+
+impl From<FontSizeDto> for FontSize {
+    fn from(value: FontSizeDto) -> Self {
+        match value {
+            FontSizeDto::Small => Self::Small,
+            FontSizeDto::Medium => Self::Medium,
+            FontSizeDto::Large => Self::Large,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FontFamilyDto {
+    Outfit,
+    Inter,
+    System,
+}
+
+impl From<FontFamily> for FontFamilyDto {
+    fn from(value: FontFamily) -> Self {
+        match value {
+            FontFamily::Outfit => Self::Outfit,
+            FontFamily::Inter => Self::Inter,
+            FontFamily::System => Self::System,
+        }
+    }
+}
+
+impl From<FontFamilyDto> for FontFamily {
+    fn from(value: FontFamilyDto) -> Self {
+        match value {
+            FontFamilyDto::Outfit => Self::Outfit,
+            FontFamilyDto::Inter => Self::Inter,
+            FontFamilyDto::System => Self::System,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarDefaultDto {
+    Day,
+    Week,
+    Month,
+}
+
+impl From<CalendarDefault> for CalendarDefaultDto {
+    fn from(value: CalendarDefault) -> Self {
+        match value {
+            CalendarDefault::Day => Self::Day,
+            CalendarDefault::Week => Self::Week,
+            CalendarDefault::Month => Self::Month,
+        }
+    }
+}
+
+impl From<CalendarDefaultDto> for CalendarDefault {
+    fn from(value: CalendarDefaultDto) -> Self {
+        match value {
+            CalendarDefaultDto::Day => Self::Day,
+            CalendarDefaultDto::Week => Self::Week,
+            CalendarDefaultDto::Month => Self::Month,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DateFormatDto {
+    Relative,
+    Short,
+    Long,
+    Iso,
+}
+
+impl From<DateFormat> for DateFormatDto {
+    fn from(value: DateFormat) -> Self {
+        match value {
+            DateFormat::Relative => Self::Relative,
+            DateFormat::Short => Self::Short,
+            DateFormat::Long => Self::Long,
+            DateFormat::Iso => Self::Iso,
+        }
+    }
+}
+
+impl From<DateFormatDto> for DateFormat {
+    fn from(value: DateFormatDto) -> Self {
+        match value {
+            DateFormatDto::Relative => Self::Relative,
+            DateFormatDto::Short => Self::Short,
+            DateFormatDto::Long => Self::Long,
+            DateFormatDto::Iso => Self::Iso,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeFormatDto {
+    H24,
+    H12,
+}
+
+impl From<TimeFormat> for TimeFormatDto {
+    fn from(value: TimeFormat) -> Self {
+        match value {
+            TimeFormat::H24 => Self::H24,
+            TimeFormat::H12 => Self::H12,
+        }
+    }
+}
+
+impl From<TimeFormatDto> for TimeFormat {
+    fn from(value: TimeFormatDto) -> Self {
+        match value {
+            TimeFormatDto::H24 => Self::H24,
+            TimeFormatDto::H12 => Self::H12,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkHoursDto {
+    pub start_minute: u16,
+    pub end_minute: u16,
+}
+
+impl From<WorkHours> for WorkHoursDto {
+    fn from(value: WorkHours) -> Self {
+        Self {
+            start_minute: value.start_minute,
+            end_minute: value.end_minute,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NudgeRuleSettingsDto {
+    pub kind: NudgeRuleKindDto,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<u32>,
+}
+
+impl From<NudgeRuleSettings> for NudgeRuleSettingsDto {
+    fn from(value: NudgeRuleSettings) -> Self {
+        Self {
+            kind: value.kind.into(),
+            enabled: value.enabled,
+            threshold: value.threshold,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KeyboardShortcutDto {
+    pub action: String,
+    pub chord: String,
+}
+
+impl From<KeyboardShortcut> for KeyboardShortcutDto {
+    fn from(value: KeyboardShortcut) -> Self {
+        Self {
+            action: value.action,
+            chord: value.chord,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AppearanceSettingsDto {
+    pub theme: ThemeDto,
+    #[schema(pattern = r"^#[0-9A-Fa-f]{6}$")]
+    pub accent: String,
+    pub density: DensityDto,
+    pub font_size: FontSizeDto,
+    pub font_family: FontFamilyDto,
+    pub reduced_motion: bool,
+}
+
+impl From<AppearanceSettings> for AppearanceSettingsDto {
+    fn from(value: AppearanceSettings) -> Self {
+        Self {
+            theme: value.theme.into(),
+            accent: value.accent.to_string(),
+            density: value.density.into(),
+            font_size: value.font_size.into(),
+            font_family: value.font_family.into(),
+            reduced_motion: value.reduced_motion,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DateTimeSettingsDto {
+    pub week_start: WeekStartDto,
+    pub calendar_default: CalendarDefaultDto,
+    pub date_format: DateFormatDto,
+    pub time_format: TimeFormatDto,
+}
+
+impl From<DateTimeSettings> for DateTimeSettingsDto {
+    fn from(value: DateTimeSettings) -> Self {
+        Self {
+            week_start: value.week_start.into(),
+            calendar_default: value.calendar_default.into(),
+            date_format: value.date_format.into(),
+            time_format: value.time_format.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskDefaultsDto {
+    #[schema(minimum = 1, maximum = 4)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_priority: Option<u8>,
+    pub default_view: TaskViewPresetDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_estimated_minutes: Option<u32>,
+    pub confirm_before_delete: bool,
+}
+
+impl From<TaskDefaults> for TaskDefaultsDto {
+    fn from(value: TaskDefaults) -> Self {
+        Self {
+            default_priority: value.default_priority.map(Priority::get),
+            default_view: value.default_view.into(),
+            default_estimated_minutes: value.default_estimated_minutes.map(EstimatedMinutes::get),
+            confirm_before_delete: value.confirm_before_delete,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationSettingsDto {
+    pub channels: Vec<ReminderChannelDto>,
+    pub sound_enabled: bool,
+    pub volume_percent: u8,
+    pub task_completed_sound: bool,
+    pub task_created_sound: bool,
+    pub task_deleted_sound: bool,
+    pub reminder_sound: bool,
+}
+
+impl From<NotificationSettings> for NotificationSettingsDto {
+    fn from(value: NotificationSettings) -> Self {
+        Self {
+            channels: value
+                .channels
+                .as_slice()
+                .iter()
+                .copied()
+                .map(Into::into)
+                .collect(),
+            sound_enabled: value.sound_enabled,
+            volume_percent: value.volume_percent.get(),
+            task_completed_sound: value.task_completed_sound,
+            task_created_sound: value.task_created_sound,
+            task_deleted_sound: value.task_deleted_sound,
+            reminder_sound: value.reminder_sound,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureSettingsDto {
+    pub nudges_enabled: bool,
+    pub eat_the_frog_enabled: bool,
+    pub task_jar_enabled: bool,
+    pub focus_mode_enabled: bool,
+    pub daily_planning_enabled: bool,
+    pub weekly_review_enabled: bool,
+}
+
+impl From<FeatureSettings> for FeatureSettingsDto {
+    fn from(value: FeatureSettings) -> Self {
+        Self {
+            nudges_enabled: value.nudges_enabled,
+            eat_the_frog_enabled: value.eat_the_frog_enabled,
+            task_jar_enabled: value.task_jar_enabled,
+            focus_mode_enabled: value.focus_mode_enabled,
+            daily_planning_enabled: value.daily_planning_enabled,
+            weekly_review_enabled: value.weekly_review_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningSettingsDto {
+    pub capacity_minutes: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_hours: Option<WorkHoursDto>,
+    pub nudge_rules: Vec<NudgeRuleSettingsDto>,
+}
+
+impl From<PlanningSettings> for PlanningSettingsDto {
+    fn from(value: PlanningSettings) -> Self {
+        Self {
+            capacity_minutes: value.capacity_minutes,
+            work_hours: value.work_hours.map(Into::into),
+            nudge_rules: value.nudge_rules.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureShortcutDto {
+    pub enabled: bool,
+    pub accelerator: String,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct WorkflowSettingsDto {
+    pub sections_enabled: bool,
+    pub board_enabled: bool,
+    pub deadlines_enabled: bool,
+    pub duration_enabled: bool,
+    pub comments_enabled: bool,
+    pub chords_enabled: bool,
+    pub filters_enabled: bool,
+}
+
+impl From<junban_domain::WorkflowSettings> for WorkflowSettingsDto {
+    fn from(value: junban_domain::WorkflowSettings) -> Self {
+        Self {
+            sections_enabled: value.sections_enabled,
+            board_enabled: value.board_enabled,
+            deadlines_enabled: value.deadlines_enabled,
+            duration_enabled: value.duration_enabled,
+            comments_enabled: value.comments_enabled,
+            chords_enabled: value.chords_enabled,
+            filters_enabled: value.filters_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowPatchDto {
+    pub sections_enabled: Option<bool>,
+    pub board_enabled: Option<bool>,
+    pub deadlines_enabled: Option<bool>,
+    pub duration_enabled: Option<bool>,
+    pub comments_enabled: Option<bool>,
+    pub chords_enabled: Option<bool>,
+    pub filters_enabled: Option<bool>,
+}
+
+impl From<WorkflowPatchDto> for junban_domain::WorkflowPatch {
+    fn from(value: WorkflowPatchDto) -> Self {
+        Self {
+            sections_enabled: value.sections_enabled,
+            board_enabled: value.board_enabled,
+            deadlines_enabled: value.deadlines_enabled,
+            duration_enabled: value.duration_enabled,
+            comments_enabled: value.comments_enabled,
+            chords_enabled: value.chords_enabled,
+            filters_enabled: value.filters_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TimeblockingSettingsDto {
+    #[schema(minimum = 1, maximum = 7)]
+    pub columns: u8,
+    /// Grid spacing in minutes: 15, 30 or 60.
+    pub grid_interval_minutes: u8,
+    /// Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.
+    pub default_duration_minutes: u8,
+}
+
+impl From<junban_domain::TimeblockingSettings> for TimeblockingSettingsDto {
+    fn from(value: junban_domain::TimeblockingSettings) -> Self {
+        Self {
+            columns: value.columns,
+            grid_interval_minutes: value.grid_interval_minutes,
+            default_duration_minutes: value.default_duration_minutes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimeblockingPatchDto {
+    #[schema(minimum = 1, maximum = 7)]
+    pub columns: Option<u8>,
+    /// Grid spacing in minutes: 15, 30 or 60.
+    pub grid_interval_minutes: Option<u8>,
+    /// Length of an unsized block in minutes: 15, 30, 45, 60, 90 or 120.
+    pub default_duration_minutes: Option<u8>,
+}
+
+impl From<TimeblockingPatchDto> for junban_domain::TimeblockingPatch {
+    fn from(value: TimeblockingPatchDto) -> Self {
+        Self {
+            columns: value.columns,
+            grid_interval_minutes: value.grid_interval_minutes,
+            default_duration_minutes: value.default_duration_minutes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FavoriteViewPatchDto {
+    pub view: String,
+    pub favorite: bool,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AppSettingsResponse {
+    pub capture_shortcut: CaptureShortcutDto,
+    pub appearance: AppearanceSettingsDto,
+    pub date_time: DateTimeSettingsDto,
+    pub task_defaults: TaskDefaultsDto,
+    pub notifications: NotificationSettingsDto,
+    pub features: FeatureSettingsDto,
+    pub workflow: WorkflowSettingsDto,
+    pub timeblocking: TimeblockingSettingsDto,
+    pub favorite_views: Vec<String>,
+    pub visible_views: Vec<String>,
+    pub frog_morning_only: bool,
+    pub planning: PlanningSettingsDto,
+    pub keyboard_shortcuts: Vec<KeyboardShortcutDto>,
+}
+
+impl From<AppSettings> for AppSettingsResponse {
+    fn from(value: AppSettings) -> Self {
+        Self {
+            capture_shortcut: CaptureShortcutDto {
+                enabled: value.capture_shortcut.enabled,
+                accelerator: value.capture_shortcut.accelerator,
+            },
+            appearance: value.appearance.into(),
+            date_time: value.date_time.into(),
+            task_defaults: value.task_defaults.into(),
+            notifications: value.notifications.into(),
+            features: value.features.into(),
+            workflow: value.workflow.into(),
+            timeblocking: value.timeblocking.into(),
+            favorite_views: value.favorite_views,
+            visible_views: value.visible_views,
+            frog_morning_only: value.frog_morning_only,
+            planning: value.planning.into(),
+            keyboard_shortcuts: value
+                .keyboard_shortcuts
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsFieldsDto {
+    pub theme: Option<ThemeDto>,
+    #[schema(value_type = Option<String>)]
+    pub accent: Option<HexColor>,
+    pub work_start_minute: Option<u16>,
+    pub work_end_minute: Option<u16>,
+    pub nudges_enabled: Option<bool>,
+    pub eat_the_frog_enabled: Option<bool>,
+    /// Replace which rules are enabled, preserving their thresholds.
+    pub enabled_nudges: Option<Vec<NudgeRuleKindDto>>,
+}
+
+impl From<SettingsFieldsDto> for junban_domain::SettingsFields {
+    fn from(fields: SettingsFieldsDto) -> Self {
+        Self {
+            theme: fields.theme.map(Into::into),
+            accent: fields.accent,
+            work_start_minute: fields.work_start_minute,
+            work_end_minute: fields.work_end_minute,
+            nudges_enabled: fields.nudges_enabled,
+            eat_the_frog_enabled: fields.eat_the_frog_enabled,
+            enabled_nudges: fields
+                .enabled_nudges
+                .map(|kinds| kinds.into_iter().map(Into::into).collect()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchSettingsRequest {
+    /// Change only the supplied controls, after applying any full sections.
+    pub fields: Option<SettingsFieldsDto>,
+    #[serde(default)]
+    pub appearance: Option<AppearanceSettingsDto>,
+    #[serde(default)]
+    pub date_time: Option<DateTimeSettingsDto>,
+    #[serde(default)]
+    pub task_defaults: Option<TaskDefaultsDto>,
+    #[serde(default)]
+    pub notifications: Option<NotificationSettingsDto>,
+    #[serde(default)]
+    pub features: Option<FeatureSettingsDto>,
+    /// Change only the supplied visibility switches.
+    pub workflow: Option<WorkflowPatchDto>,
+    pub timeblocking: Option<TimeblockingPatchDto>,
+    /// Add or remove one sidebar favorite without replacing other pins.
+    pub favorite_view: Option<FavoriteViewPatchDto>,
+    /// Optional sidebar routes: calendar, completed, stats, someday, cancelled, matrix, dopamine-menu.
+    pub visible_views: Option<Vec<String>>,
+    pub frog_morning_only: Option<bool>,
+    #[serde(default)]
+    pub planning: Option<PlanningSettingsDto>,
+    #[serde(default)]
+    pub keyboard_shortcuts: Option<Vec<KeyboardShortcutDto>>,
+}
+
+impl PatchSettingsRequest {
+    pub fn into_patch(self, request_id: &RequestId) -> Result<SettingsPatch, ApiError> {
+        let appearance = self
+            .appearance
+            .map(|value| {
+                Ok(AppearanceSettings {
+                    theme: value.theme.into(),
+                    accent: HexColor::new(value.accent).map_err(|_| {
+                        validation_error(
+                            ValidationError::InvalidFormat {
+                                field: "accent",
+                                expected: "#RRGGBB",
+                            },
+                            request_id,
+                        )
+                    })?,
+                    density: value.density.into(),
+                    font_size: value.font_size.into(),
+                    font_family: value.font_family.into(),
+                    reduced_motion: value.reduced_motion,
+                })
+            })
+            .transpose()?;
+        let date_time = self.date_time.map(|value| DateTimeSettings {
+            week_start: value.week_start.into(),
+            calendar_default: value.calendar_default.into(),
+            date_format: value.date_format.into(),
+            time_format: value.time_format.into(),
+        });
+        let task_defaults = self
+            .task_defaults
+            .map(|value| {
+                Ok(TaskDefaults {
+                    default_priority: value
+                        .default_priority
+                        .map(Priority::new)
+                        .transpose()
+                        .map_err(|error| validation_error(error, request_id))?,
+                    default_view: value.default_view.into(),
+                    default_estimated_minutes: value
+                        .default_estimated_minutes
+                        .map(EstimatedMinutes::new)
+                        .transpose()
+                        .map_err(|error| validation_error(error, request_id))?,
+                    confirm_before_delete: value.confirm_before_delete,
+                })
+            })
+            .transpose()?;
+        let notifications = self
+            .notifications
+            .map(|value| {
+                let channels =
+                    ReminderChannelSet::new(value.channels.into_iter().map(Into::into).collect())
+                        .map_err(|error| validation_error(error, request_id))?;
+                let volume_percent = junban_domain::VolumePercent::new(value.volume_percent)
+                    .map_err(|error| validation_error(error, request_id))?;
+                Ok(NotificationSettings {
+                    channels,
+                    sound_enabled: value.sound_enabled,
+                    volume_percent,
+                    task_completed_sound: value.task_completed_sound,
+                    task_created_sound: value.task_created_sound,
+                    task_deleted_sound: value.task_deleted_sound,
+                    reminder_sound: value.reminder_sound,
+                })
+            })
+            .transpose()?;
+        let features = self.features.map(|value| FeatureSettings {
+            nudges_enabled: value.nudges_enabled,
+            eat_the_frog_enabled: value.eat_the_frog_enabled,
+            task_jar_enabled: value.task_jar_enabled,
+            focus_mode_enabled: value.focus_mode_enabled,
+            daily_planning_enabled: value.daily_planning_enabled,
+            weekly_review_enabled: value.weekly_review_enabled,
+        });
+        let planning = self
+            .planning
+            .map(|value| {
+                let work_hours = value
+                    .work_hours
+                    .map(|hours| WorkHours::new(hours.start_minute, hours.end_minute))
+                    .transpose()
+                    .map_err(|error| validation_error(error, request_id))?;
+                Ok(PlanningSettings {
+                    capacity_minutes: value.capacity_minutes,
+                    work_hours,
+                    nudge_rules: value
+                        .nudge_rules
+                        .into_iter()
+                        .map(|rule| NudgeRuleSettings {
+                            kind: rule.kind.into(),
+                            enabled: rule.enabled,
+                            threshold: rule.threshold,
+                        })
+                        .collect(),
+                })
+            })
+            .transpose()?;
+        let keyboard_shortcuts = self
+            .keyboard_shortcuts
+            .map(|values| {
+                values
+                    .into_iter()
+                    .map(|value| {
+                        KeyboardShortcut::new(value.action, value.chord)
+                            .map_err(|error| validation_error(error, request_id))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        let patch = SettingsPatch {
+            fields: self.fields.map(Into::into),
+            capture_shortcut: None,
+            // Only the operator's backup control may change automatic backups.
+            automatic_backups: None,
+            appearance,
+            date_time,
+            task_defaults,
+            notifications,
+            features,
+            workflow: self.workflow.map(Into::into),
+            timeblocking: self.timeblocking.map(Into::into),
+            favorite_view: self
+                .favorite_view
+                .map(|edit| junban_domain::FavoriteViewPatch {
+                    view: edit.view,
+                    favorite: edit.favorite,
+                }),
+            visible_views: self.visible_views,
+            frog_morning_only: self.frog_morning_only,
+            planning,
+            keyboard_shortcuts,
+            // AI and voice configuration use their dedicated endpoints.
+            ai: None,
+            voice: None,
+        };
+        patch
+            .validate()
+            .map_err(|error| validation_error(error, request_id))?;
+        Ok(patch)
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EatTheFrogResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2803,6 +3988,161 @@ pub struct DopamineMenuResponse {
     pub task_ids: Vec<String>,
     pub tasks: Vec<TaskDto>,
     pub revision: u64,
+}
+
+// ── import / export transfer ───────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferFormatDto {
+    Json,
+    Csv,
+    Markdown,
+    TodoistJson,
+}
+
+impl From<TransferFormat> for TransferFormatDto {
+    fn from(value: TransferFormat) -> Self {
+        match value {
+            TransferFormat::Json => Self::Json,
+            TransferFormat::Csv => Self::Csv,
+            TransferFormat::Markdown => Self::Markdown,
+            TransferFormat::TodoistJson => Self::TodoistJson,
+        }
+    }
+}
+
+impl TransferFormatDto {
+    pub fn into_domain(self) -> TransferFormat {
+        match self {
+            Self::Json => TransferFormat::Json,
+            Self::Csv => TransferFormat::Csv,
+            Self::Markdown => TransferFormat::Markdown,
+            Self::TodoistJson => TransferFormat::TodoistJson,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportPreviewRequest {
+    pub format: TransferFormatDto,
+    pub content: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ImportDraftDto {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[schema(minimum = 1, maximum = 4)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    pub tag_names: Vec<String>,
+    pub line: usize,
+}
+
+impl From<ImportDraft> for ImportDraftDto {
+    fn from(draft: ImportDraft) -> Self {
+        Self {
+            title: draft.title,
+            description: draft.description,
+            priority: draft.priority.map(Priority::get),
+            due_date: draft.due_date,
+            project_name: draft.project_name,
+            tag_names: draft.tag_names,
+            line: draft.line,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TransferWarningDto {
+    pub line: usize,
+    pub message: String,
+}
+
+impl From<TransferWarning> for TransferWarningDto {
+    fn from(warning: TransferWarning) -> Self {
+        Self {
+            line: warning.line,
+            message: warning.message,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TransferPreviewResponse {
+    pub format: TransferFormatDto,
+    pub drafts: Vec<ImportDraftDto>,
+    pub project_names: Vec<String>,
+    pub tag_names: Vec<String>,
+    pub warnings: Vec<TransferWarningDto>,
+    /// Pass this value as `fingerprint` with the same content and format when applying.
+    pub content_fingerprint: String,
+}
+
+impl From<TransferPreview> for TransferPreviewResponse {
+    fn from(preview: TransferPreview) -> Self {
+        Self {
+            format: preview.format.into(),
+            drafts: preview.drafts.into_iter().map(Into::into).collect(),
+            project_names: preview.project_names,
+            tag_names: preview.tag_names,
+            warnings: preview.warnings.into_iter().map(Into::into).collect(),
+            content_fingerprint: preview.content_fingerprint,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NameMappingDto {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportApplyRequest {
+    pub format: TransferFormatDto,
+    pub content: String,
+    /// The preview's `content_fingerprint`; send the same bytes and format.
+    pub fingerprint: String,
+    #[serde(default)]
+    pub project_name_mapping: Vec<NameMappingDto>,
+    #[serde(default)]
+    pub tag_name_mapping: Vec<NameMappingDto>,
+}
+
+impl ImportApplyRequest {
+    pub fn into_apply(self) -> TransferApply {
+        TransferApply {
+            format: self.format.into_domain(),
+            content: self.content,
+            fingerprint: self.fingerprint,
+            project_name_mapping: self
+                .project_name_mapping
+                .into_iter()
+                .map(|entry| (entry.from, entry.to))
+                .collect(),
+            tag_name_mapping: self
+                .tag_name_mapping
+                .into_iter()
+                .map(|entry| (entry.from, entry.to))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+pub struct ExportTasksQuery {
+    /// One of `json`, `csv`, or `markdown`.
+    pub format: String,
 }
 
 // ── optional/nullable helpers ──────────────────────────────────────────────
@@ -2833,7 +4173,7 @@ where
 }
 
 fn default_time_zone_name(request_id: &RequestId) -> Result<TimeZoneName, ApiError> {
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     let name = now.time_zone().iana_name().unwrap_or("UTC");
     TimeZoneName::new(name.to_owned()).map_err(|e| validation_error(e, request_id))
 }
@@ -2991,4 +4331,92 @@ fn build_task_draft(
     }
     draft.recurrence_rule = recurrence_rule.map(RecurrenceRule::new).transpose()?;
     Ok(draft)
+}
+
+// ── complete backup / restore ──────────────────────────────────────────────
+
+/// Inventory snapshot embedded in a backup artifact (wire projection).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackupManifestDto {
+    pub artifact_version: u16,
+    pub schema_version: i64,
+    pub created_at: String,
+    pub payload_sha256: String,
+    pub task_count: u64,
+    pub project_count: u64,
+    pub tag_count: u64,
+    pub event_count: u64,
+    pub revision: u64,
+}
+
+impl From<junban_domain::BackupManifest> for BackupManifestDto {
+    fn from(value: junban_domain::BackupManifest) -> Self {
+        Self {
+            artifact_version: value.artifact_version,
+            schema_version: value.schema_version,
+            created_at: value.created_at,
+            payload_sha256: value.payload_sha256,
+            task_count: value.task_count,
+            project_count: value.project_count,
+            tag_count: value.tag_count,
+            event_count: value.event_count,
+            revision: value.revision,
+        }
+    }
+}
+
+/// Successful restore response; process must restart before normal traffic resumes.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RestoreResponse {
+    pub restart_required: bool,
+}
+
+/// Daily backups Junban keeps by itself in the profile folder.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AutomaticBackupsResponse {
+    /// Whether a backup is made each day.
+    pub enabled: bool,
+    /// Kept backups, newest day first.
+    pub backups: Vec<AutomaticBackupDto>,
+    /// When the latest attempt failed, while no backup has succeeded since.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = true)]
+    pub last_failure_at: Option<Timestamp>,
+}
+
+/// One kept automatic backup.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AutomaticBackupDto {
+    /// Local calendar day the backup belongs to; also how it is chosen for restore.
+    #[schema(value_type = String, format = Date)]
+    pub date: Date,
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: Timestamp,
+    pub size_bytes: u64,
+    /// False when a restore would refuse the file, as after a database upgrade.
+    pub restorable: bool,
+}
+
+impl From<junban_storage::AutomaticBackup> for AutomaticBackupDto {
+    fn from(value: junban_storage::AutomaticBackup) -> Self {
+        Self {
+            date: value.date,
+            created_at: value.created_at,
+            size_bytes: value.size_bytes,
+            restorable: value.restorable,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetAutomaticBackupsRequest {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreAutomaticBackupRequest {
+    /// The `date` of a kept automatic backup.
+    #[schema(value_type = String, format = Date)]
+    pub date: Date,
 }

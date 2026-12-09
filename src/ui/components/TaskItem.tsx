@@ -1,15 +1,19 @@
 /**
- * Phase 2 TaskItem with priority indicator, tags, project badge, multiselect, and drag handle.
+ * TaskItem with priority indicator, tags, project badge, multiselect, and drag handle.
  * Preserves the legacy row layout, checkbox pattern, and hover actions.
  */
 import { useState } from "react";
 import { Calendar, Pencil, GripVertical } from "lucide-react";
 import type { TaskDto, TagDto } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
+import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
+import { useTaskMenu } from "../hooks/useTaskMenu";
+import { ROW_ACTION_REVEAL, TaskMoreButton } from "./TaskMoreButton";
+import { prioritySuffix } from "../lib/priorityLabel";
 
 interface TaskItemProps {
   task: TaskDto;
-  onToggle: (id: string) => Promise<boolean>;
+  onToggle: (id: string, status?: TaskDto["status"]) => Promise<boolean>;
   onSelect: (id: string) => void;
   isSelected: boolean;
   isMultiSelected?: boolean;
@@ -56,6 +60,7 @@ export function TaskItem({
   onDragStart,
 }: TaskItemProps) {
   const [pending, setPending] = useState(false);
+  const menuProps = useTaskMenu();
   const dueDay = task.due_date ? calendarDayKey(task.due_date) : null;
   const isOverdue = dueDay !== null && task.status === "pending" && dueDay < today;
   const isCompleted = task.status === "completed";
@@ -79,13 +84,15 @@ export function TaskItem({
 
   return (
     <div
-      className={`group relative flex items-center gap-2 px-3 py-2 border-b border-border/30 border-l-0 transition-all duration-150 ${priorityBorder} ${
+      data-density-row
+      {...menuProps(task, onMove && ((direction) => onMove(task.id, direction)))}
+      className={`density-row group relative flex items-center gap-2 px-3 border-b border-border/30 border-l-0 transition-all duration-150 ${priorityBorder} ${
         isSelected
           ? "bg-accent-action/5 ring-1 ring-accent-action/50"
           : isMultiSelected
             ? "bg-accent-action/5"
             : "hover:bg-surface-secondary"
-      }`}
+      } ${isMultiSelected ? "outline-2 -outline-offset-2 outline-accent-action" : ""}`}
       style={{ paddingLeft: `${0.75 + depth * 1.5}rem` }}
       onClick={handleRowClick}
     >
@@ -131,7 +138,11 @@ export function TaskItem({
             e.stopPropagation();
             if (pending) return;
             setPending(true);
-            void onToggle(task.id)
+            const origin = !isCompleted ? completionOrigin(e.currentTarget) : null;
+            void onToggle(task.id, task.status)
+              .then((confirmed) => {
+                if (confirmed) playCompletionBurst(origin);
+              })
               .catch(() => false)
               .finally(() => setPending(false));
           }}
@@ -168,8 +179,12 @@ export function TaskItem({
         type="button"
         data-task-focus-control
         data-task-id={task.id}
-        aria-label={`Task: ${task.title}${isMultiSelected ? ", selected" : ""}`}
-        onClick={() => onSelect(task.id)}
+        aria-keyshortcuts="Shift+F10"
+        onClick={(event) => {
+          if (onMultiSelect && (event.ctrlKey || event.metaKey || event.shiftKey)) return;
+          event.currentTarget.focus({ preventScroll: true });
+          onSelect(task.id);
+        }}
         onKeyDown={(e) => {
           if (!onMultiSelect) return;
           // Space / Ctrl+Space toggle; Shift+Space ranges. Enter still opens details.
@@ -204,6 +219,9 @@ export function TaskItem({
             >
               {task.title}
             </span>
+            {task.priority ? (
+              <span className="sr-only">{prioritySuffix(task.priority)}</span>
+            ) : null}
           </div>
           {/* Metadata row: tags + due date + project */}
           {(task.due_date || (task.tag_ids.length > 0 && tagMap) || projectName) && (
@@ -235,7 +253,7 @@ export function TaskItem({
                     isOverdue ? "text-error font-medium" : "text-on-surface-muted"
                   }`}
                 >
-                  <Calendar size={11} />
+                  <Calendar size={11} aria-hidden="true" />
                   {formatDate(task.due_date)}
                 </span>
               )}
@@ -254,14 +272,18 @@ export function TaskItem({
             </div>
           )}
         </div>
+        {isMultiSelected && <span className="sr-only">, selected</span>}
       </button>
 
       {/* Sibling actions */}
-      <div className="relative flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity duration-150 flex-shrink-0">
+      <div
+        className={`relative flex items-center gap-0.5 ${ROW_ACTION_REVEAL} md:has-aria-expanded:opacity-100 transition-opacity duration-150 flex-shrink-0`}
+      >
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
+            e.currentTarget.focus({ preventScroll: true });
             onSelect(task.id);
           }}
           aria-label={`Edit task: ${task.title}`}
@@ -269,6 +291,7 @@ export function TaskItem({
         >
           <Pencil size={14} />
         </button>
+        <TaskMoreButton task={task} move={onMove && ((direction) => onMove(task.id, direction))} />
       </div>
     </div>
   );

@@ -7,16 +7,59 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogResponse, MutationResponse, TaskDto } from "../api/client";
 import { NetworkError } from "../api/client";
 import { WorkspaceProvider, useWorkspace } from "./WorkspaceContext";
+import type { WorkspaceContextValue } from "./WorkspaceContext";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const getCatalog = vi.fn(async (): Promise<CatalogResponse> => ({
   projects: [],
+  project_progress: [],
   sections: [],
   tags: [],
   templates: [],
   saved_filters: [],
   revision: 1,
+}));
+const getSettings = vi.fn(async () => ({
+  appearance: {
+    theme: "dark" as const,
+    accent: "#3b82f6",
+    density: "comfortable" as const,
+    font_size: "medium" as const,
+    font_family: "outfit" as const,
+    reduced_motion: false,
+  },
+  date_time: {
+    week_start: "sunday" as const,
+    calendar_default: "week" as const,
+    date_format: "iso" as const,
+    time_format: "h24" as const,
+  },
+  task_defaults: {
+    default_priority: null,
+    default_view: "today" as const,
+    default_estimated_minutes: null,
+    confirm_before_delete: true,
+  },
+  notifications: {
+    channels: ["in_app" as const],
+    sound_enabled: true,
+    volume_percent: 70,
+    task_completed_sound: true,
+    task_created_sound: true,
+    task_deleted_sound: true,
+    reminder_sound: true,
+  },
+  features: {
+    nudges_enabled: true,
+    eat_the_frog_enabled: false,
+    task_jar_enabled: false,
+    focus_mode_enabled: true,
+    daily_planning_enabled: true,
+    weekly_review_enabled: true,
+  },
+  planning: { capacity_minutes: 480, work_hours: null, nudge_rules: [] },
+  keyboard_shortcuts: [],
 }));
 const hasStoredToken = vi.fn(() => true);
 const undoOperationApi = vi.fn();
@@ -26,6 +69,7 @@ vi.mock("../api/client", async () => {
   return {
     ...actual,
     getCatalog: () => getCatalog(),
+    getSettings: () => getSettings(),
     hasStoredToken: () => hasStoredToken(),
     subscribeToEvents: () => () => {},
     undoOperation: (sourceOperationId: string, operationId: string) =>
@@ -61,7 +105,7 @@ function mutationResponse(
       event_type: eventType,
       occurred_at: "2026-07-23T10:00:00Z",
       affected: { task_ids: [task.id] },
-      resync: { tasks: false, catalog: false },
+      resync: { tasks: false, catalog: false, settings: false },
       snapshot: { resource_type: "task", task },
       primary: { resource_type: "task", id: task.id },
     },
@@ -80,7 +124,7 @@ function undoResponse(
       event_type: "operation.undone",
       occurred_at: "2026-07-23T10:01:00Z",
       affected: { task_ids: [] },
-      resync: { tasks: true, catalog: false },
+      resync: { tasks: true, catalog: false, settings: false },
       primary: { resource_type: "operation", id: sourceOperationId },
     },
   };
@@ -94,6 +138,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   getCatalog.mockClear();
+  getSettings.mockClear();
   hasStoredToken.mockReturnValue(true);
   undoOperationApi.mockReset();
 });
@@ -111,10 +156,8 @@ function mount(ui: ReactNode) {
   });
 }
 
-type WorkspaceApi = ReturnType<typeof useWorkspace>;
-
-function captureWorkspace(): { current: WorkspaceApi | null } {
-  const holder: { current: WorkspaceApi | null } = { current: null };
+function captureWorkspace(): { current: WorkspaceContextValue | null } {
+  const holder: { current: WorkspaceContextValue | null } = { current: null };
   function Probe() {
     holder.current = useWorkspace();
     return null;
@@ -130,47 +173,39 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
       await Promise.resolve();
     });
 
-    const olderOp = "op-older-1111-4111-8111-111111111111";
-    const newerOp = "op-newer-2222-4222-8222-222222222222";
-    const undoOfOlder = "op-undo-older-3333-4333-8333-333333333333";
-
     await act(async () => {
       await ws.current!.runMutation(
-        async () =>
-          mutationResponse(
-            olderOp,
-            makeTask("11111111-1111-4111-8111-111111111111", "Older", 2),
-            2,
-          ),
+        async (id) =>
+          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "Older", 2), 2),
         { undoLabel: "Edit older", successToast: "Older saved" },
       );
     });
     await act(async () => {
       await ws.current!.runMutation(
-        async () =>
-          mutationResponse(
-            newerOp,
-            makeTask("22222222-2222-4222-8222-222222222222", "Newer", 3),
-            3,
-          ),
+        async (id) =>
+          mutationResponse(id, makeTask("22222222-2222-4222-8222-222222222222", "Newer", 3), 3),
         { undoLabel: "Edit newer", successToast: "Newer saved" },
       );
     });
 
-    expect(ws.current!.undoStack.map((e) => e.operationId)).toEqual([newerOp, olderOp]);
+    const [newer, older] = ws.current!.undoStack.map((e) => e.operationId);
+    expect(ws.current!.undoStack.map((entry) => entry.label)).toEqual(["Edit newer", "Edit older"]);
+    expect(ws.current!.toasts.map((toast) => toast.undoOperationId)).toEqual([older, newer]);
 
-    undoOperationApi.mockResolvedValueOnce(undoResponse(olderOp, undoOfOlder, 4));
+    undoOperationApi.mockImplementationOnce(async (sourceId, id) => undoResponse(sourceId, id, 4));
 
     await act(async () => {
       // Mimic ToastContainer: pass the older toast's operation id.
-      await ws.current!.undo(olderOp);
+      await ws.current!.undo(older);
     });
 
     expect(undoOperationApi).toHaveBeenCalledTimes(1);
-    expect(undoOperationApi.mock.calls[0]?.[0]).toBe(olderOp);
+    expect(undoOperationApi.mock.calls[0]?.[0]).toBe(older);
     // Newest remains undoable; older is removed exactly.
-    expect(ws.current!.undoStack.map((e) => e.operationId)).toEqual([newerOp]);
-    expect(ws.current!.redoStack.map((e) => e.operationId)).toEqual([undoOfOlder]);
+    expect(ws.current!.undoStack.map((e) => e.operationId)).toEqual([newer]);
+    expect(ws.current!.redoStack.map((e) => e.operationId)).toEqual([
+      undoOperationApi.mock.calls[0]?.[1],
+    ]);
     expect(ws.current!.redoStack[0]?.label).toBe("Edit older");
   });
 
@@ -180,18 +215,10 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
       await Promise.resolve();
     });
 
-    const sourceOp = "op-source-1111-4111-8111-111111111111";
-    const undoCompensating = "op-undo-comp-2222-4222-8222-222222222222";
-    const redoCompensating = "op-redo-comp-3333-4333-8333-333333333333";
-
     await act(async () => {
       await ws.current!.runMutation(
-        async () =>
-          mutationResponse(
-            sourceOp,
-            makeTask("11111111-1111-4111-8111-111111111111", "Task", 2),
-            2,
-          ),
+        async (id) =>
+          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "Task", 2), 2),
         { undoLabel: "Complete task", successToast: "Completed" },
       );
     });
@@ -199,7 +226,8 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
     expect(ws.current!.canUndo).toBe(true);
     expect(ws.current!.canRedo).toBe(false);
 
-    undoOperationApi.mockResolvedValueOnce(undoResponse(sourceOp, undoCompensating, 3));
+    const sourceOp = ws.current!.undoStack[0]?.operationId;
+    undoOperationApi.mockImplementationOnce(async (sourceId, id) => undoResponse(sourceId, id, 3));
 
     await act(async () => {
       // Keyboard / palette path: no operation id → latest.
@@ -211,22 +239,22 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
     expect(ws.current!.canUndo).toBe(false);
     expect(ws.current!.canRedo).toBe(true);
     expect(ws.current!.redoStack).toEqual([
-      { operationId: undoCompensating, label: "Complete task" },
+      { operationId: undoOperationApi.mock.calls[0]?.[1], label: "Complete task", revision: 3 },
     ]);
 
-    undoOperationApi.mockResolvedValueOnce(undoResponse(undoCompensating, redoCompensating, 4));
+    undoOperationApi.mockImplementationOnce(async (sourceId, id) => undoResponse(sourceId, id, 4));
 
     await act(async () => {
       await ws.current!.redo();
     });
 
     expect(undoOperationApi).toHaveBeenCalledTimes(2);
-    expect(undoOperationApi.mock.calls[1]?.[0]).toBe(undoCompensating);
+    expect(undoOperationApi.mock.calls[1]?.[0]).toBe(undoOperationApi.mock.calls[0]?.[1]);
     expect(ws.current!.canRedo).toBe(false);
     expect(ws.current!.canUndo).toBe(true);
     // Redo success returns the action to undo authority under the new receipt.
     expect(ws.current!.undoStack).toEqual([
-      { operationId: redoCompensating, label: "Complete task" },
+      { operationId: undoOperationApi.mock.calls[1]?.[1], label: "Complete task", revision: 4 },
     ]);
   });
 
@@ -236,65 +264,74 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
       await Promise.resolve();
     });
 
-    const taskOp = "op-task-1111-4111-8111-111111111111";
-    const timeblockOp = "op-timeblock-2222-4222-8222-222222222222";
     await act(async () => {
       await ws.current!.runMutation(
-        async () =>
-          mutationResponse(taskOp, makeTask("11111111-1111-4111-8111-111111111111", "Task", 2), 2),
+        async (id) =>
+          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "Task", 2), 2),
         { undoLabel: "Complete task", successToast: "Completed" },
       );
       await ws.current!.runMutation(
-        async () =>
-          mutationResponse(
-            timeblockOp,
-            makeTask("11111111-1111-4111-8111-111111111111", "Task", 3),
-            3,
-          ),
+        async (id) =>
+          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "Task", 3), 3),
         { successToast: "Delete time block" },
       );
     });
 
-    expect(ws.current!.undoStack).toEqual([{ operationId: taskOp, label: "Complete task" }]);
+    expect(ws.current!.undoStack.map((entry) => entry.label)).toEqual(["Complete task"]);
     expect(ws.current!.canUndo).toBe(true);
   });
 
-  it("clears the redo stack after a new user mutation", async () => {
-    const ws = captureWorkspace();
-    await act(async () => {
-      await Promise.resolve();
-    });
+  it.each([true, false])(
+    "new edit prevents Redo even with a delayed Undo (late: %s)",
+    async (late) => {
+      const ws = captureWorkspace();
+      await act(async () => {
+        await Promise.resolve();
+      });
 
-    const firstOp = "op-first-1111-4111-8111-111111111111";
-    const undoComp = "op-undo-2222-4222-8222-222222222222";
-    const secondOp = "op-second-3333-4333-8333-333333333333";
+      await act(async () => {
+        await ws.current!.runMutation(
+          async (id) =>
+            mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "A", 2), 2),
+          { undoLabel: "Edit A" },
+        );
+      });
 
-    await act(async () => {
-      await ws.current!.runMutation(
-        async () =>
-          mutationResponse(firstOp, makeTask("11111111-1111-4111-8111-111111111111", "A", 2), 2),
-        { undoLabel: "Edit A" },
+      let release!: () => void;
+      undoOperationApi.mockImplementationOnce(
+        (sourceId, id) =>
+          new Promise((resolve) => {
+            release = () => resolve(undoResponse(sourceId, id, 3));
+          }),
       );
-    });
+      let undo!: Promise<void>;
+      await act(async () => {
+        undo = ws.current!.undo();
+      });
+      if (!late)
+        await act(async () => {
+          release();
+          await undo;
+        });
 
-    undoOperationApi.mockResolvedValueOnce(undoResponse(firstOp, undoComp, 3));
-    await act(async () => {
-      await ws.current!.undo();
-    });
-    expect(ws.current!.canRedo).toBe(true);
+      await act(async () => {
+        await ws.current!.runMutation(
+          async (id) =>
+            mutationResponse(id, makeTask("22222222-2222-4222-8222-222222222222", "B", 4), 4),
+          { undoLabel: "Edit B" },
+        );
+      });
+      if (late)
+        await act(async () => {
+          release();
+          await undo;
+        });
 
-    await act(async () => {
-      await ws.current!.runMutation(
-        async () =>
-          mutationResponse(secondOp, makeTask("22222222-2222-4222-8222-222222222222", "B", 4), 4),
-        { undoLabel: "Edit B" },
-      );
-    });
-
-    expect(ws.current!.canRedo).toBe(false);
-    expect(ws.current!.redoStack).toEqual([]);
-    expect(ws.current!.undoStack.map((e) => e.operationId)).toEqual([secondOp]);
-  });
+      expect(ws.current!.canRedo).toBe(false);
+      expect(ws.current!.redoStack).toEqual([]);
+      expect(ws.current!.undoStack.map((entry) => entry.label)).toEqual(["Edit B"]);
+    },
+  );
 
   it("does not mutate undo/redo stacks on outcome-unknown undo", async () => {
     const ws = captureWorkspace();
@@ -302,11 +339,10 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
       await Promise.resolve();
     });
 
-    const sourceOp = "op-source-1111-4111-8111-111111111111";
     await act(async () => {
       await ws.current!.runMutation(
-        async () =>
-          mutationResponse(sourceOp, makeTask("11111111-1111-4111-8111-111111111111", "A", 2), 2),
+        async (id) =>
+          mutationResponse(id, makeTask("11111111-1111-4111-8111-111111111111", "A", 2), 2),
         { undoLabel: "Edit A" },
       );
     });
@@ -317,8 +353,13 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
       await ws.current!.undo();
     });
 
-    expect(ws.current!.undoStack).toEqual([{ operationId: sourceOp, label: "Edit A" }]);
+    expect(ws.current!.undoStack.map((entry) => entry.label)).toEqual(["Edit A"]);
     expect(ws.current!.redoStack).toEqual([]);
-    expect(ws.current!.mutationPhase).toBe("outcome-unknown");
+    expect(Object.values(ws.current!.mutationOperations)).toEqual([
+      { status: "outcome-unknown", canRetry: false },
+    ]);
+    expect(ws.current!.toasts.at(-1)?.message).toContain("Couldn’t confirm the save");
+    await act(async () => ws.current!.undo());
+    expect(undoOperationApi).toHaveBeenCalledOnce();
   });
 });

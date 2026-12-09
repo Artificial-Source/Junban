@@ -1,0 +1,47 @@
+{
+  "arm": "shipped",
+  "artifact_sha256": "1e158e8eed035433d8bbe3e9eea5d7a82335ef067af8cb9dea2bc3557b323064",
+  "method": "Shell.Screenshot.screenshot_window on private Mutter monitor. Verified focused Junban title and PID executable before capture, and same focus after capture.",
+  "shots": {
+    "rows-first": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "e9be1c651c6bbfd0b055cb5929d913235b582466f3b9f133834d2d72b31c7619"
+    },
+    "rows-last": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "916d646e3ea18d309edb82166a3d3015effc93e04157ebe47b8d0b51d0e97600"
+    },
+    "appearance-dialog": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "7c14e43ffd3ed7246da4aa74b2aaa8ee54a02cd2b245bfc7c19254215fae6c52"
+    },
+    "dialog-dismissed": {
+      "pixels": [
+        1200,
+        800
+      ],
+      "sha256": "569b381732fc2af9f4385a3565b56e4cb7319456e39e30a10ccfafbf08ffef4b"
+    },
+    "quick-capture": {
+      "pixels": [
+        680,
+        140
+      ],
+      "sha256": "fd205a409aaea2e78f891d9141bec86724d714f594415a6a412b5530ac372a07"
+    }
+  },
+  "source": "814b2e42b4f0d707cd6ec13d86ed68770dc85589",
+  "tasks": 500,
+  "load_more_interactions": 4,
+  "scroll": "AT-SPI ScrollTo: actual Junban view moved from the first row to the last. These are end-state images, not frame-pacing measurements.",
+  "environment": "Private Mutter headless GPU session, same normal package as linux-webkit-gpu-shipped.json."
+}

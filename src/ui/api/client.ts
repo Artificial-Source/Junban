@@ -1,7 +1,8 @@
 /**
- * Browser-only Phase 2 API facade over checked generated.ts types.
+ * Renderer API facade over checked generated.ts types.
  * Components never know transport details; this is the only fetch boundary.
  */
+import { isDesktop } from "../desktop/bridge";
 
 import { isCommittedEvent, isKnownEventType, isResyncRequired } from "./events";
 import type {
@@ -9,6 +10,8 @@ import type {
   AddRelationRequest,
   AppendTimeSlotTaskRequest,
   ApplyTemplateRequest,
+  AppSettingsResponse,
+  AutomaticBackupsResponse,
   BulkTasksRequest,
   CalendarTasksParams,
   CalendarTasksResponse,
@@ -27,11 +30,19 @@ import type {
   CreateTimeBlockRequest,
   CreateTimeSlotRequest,
   DailyPlanResponse,
+  DiagnosticsResponse,
   DopamineMenuResponse,
+  DownloadArtifact,
+  DuplicateTaskRequest,
   EatTheFrogResponse,
   EndOfDayResponse,
   ErrorEnvelope,
+  ExportTasksParams,
   HealthResponse,
+  HostListRequest,
+  HostListResponse,
+  ImportApplyRequest,
+  ImportPreviewRequest,
   MarkOwnerLostRemindersRequest,
   MarkOwnerLostRemindersResponse,
   MoveTaskRequest,
@@ -46,6 +57,7 @@ import type {
   PatchProjectRequest,
   PatchSavedFilterRequest,
   PatchSectionRequest,
+  PatchSettingsRequest,
   PatchTagRequest,
   PatchTaskRequest,
   PatchTemplateRequest,
@@ -53,6 +65,8 @@ import type {
   PatchTimeSlotRequest,
   ProfileResponse,
   QuickEntryDto,
+  RecurrencePreviewRequest,
+  RecurrencePreviewResponse,
   RelationListResponse,
   ReleaseReminderLeaseRequest,
   ReminderDeliveryLeaseDto,
@@ -64,10 +78,12 @@ import type {
   ReplanTimeBlocksRequest,
   RescheduleReminderRequest,
   ResizeTimeBlockRequest,
+  RestoreResponse,
   SettleReminderDeliveredRequest,
   SettleReminderFailedRequest,
   StatsParams,
   StatsResponse,
+  SyncStateResponse,
   TaskActivityResponse,
   TaskJarResponse,
   TaskListParams,
@@ -78,12 +94,15 @@ import type {
   TimeBlockRangeParams,
   TimeSlotListResponse,
   TimeSlotRangeParams,
+  TokenRotationResponse,
+  TransferPreviewResponse,
   WeeklyReviewResponse,
 } from "./types";
 
 export type * from "./types";
 export {
   KNOWN_EVENT_TYPES,
+  PLUGIN_EVENT_TYPES,
   RESYNC_REQUIRED_TYPE,
   isCommittedEvent,
   isKnownEventType,
@@ -94,6 +113,28 @@ export {
 } from "./events";
 
 const TOKEN_STORAGE_KEY = "junban-access-token";
+const TOKEN_INVALIDATED = "junban:token-invalidated";
+let tokenGeneration = 0;
+let desktopToken: string | null = null;
+let credentialLifetime = new AbortController();
+
+function credentialChanged(): void {
+  tokenGeneration += 1;
+  const previous = credentialLifetime;
+  credentialLifetime = new AbortController();
+  previous.abort();
+}
+
+export function getCredentialGeneration(): number {
+  return tokenGeneration;
+}
+
+/** Set the native launch bearer for this document only. */
+export function setDesktopToken(token: string): void {
+  if (!isDesktop() || !token) throw new Error("Could not connect to the Junban desktop session.");
+  desktopToken = token;
+  credentialChanged();
+}
 const MAX_TASK_PAGE_LIMIT = 100;
 const DEFAULT_SSE_BACKOFF_MS = 1000;
 const MAX_SSE_BACKOFF_MS = 30_000;
@@ -144,8 +185,9 @@ export class NetworkError extends Error {
   }
 }
 
-/** Read the bearer token from sessionStorage. Returns null if absent. */
+/** Read the active bearer from memory on desktop or sessionStorage in a browser. */
 export function getStoredToken(): string | null {
+  if (isDesktop()) return desktopToken;
   try {
     return sessionStorage.getItem(TOKEN_STORAGE_KEY);
   } catch {
@@ -155,17 +197,26 @@ export function getStoredToken(): string | null {
 
 /** Save the bearer token to sessionStorage. */
 export function storeToken(token: string): void {
+  if (isDesktop()) return;
   sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+  credentialChanged();
 }
 
 /** Remove the bearer token from sessionStorage. */
 export function clearStoredToken(): void {
-  sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  if (isDesktop()) desktopToken = null;
+  else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  credentialChanged();
 }
 
 /** Check whether a token is present (without exposing it). */
 export function hasStoredToken(): boolean {
   return getStoredToken() !== null;
+}
+
+export function onStoredTokenInvalidated(listener: () => void): () => void {
+  window.addEventListener(TOKEN_INVALIDATED, listener);
+  return () => window.removeEventListener(TOKEN_INVALIDATED, listener);
 }
 
 function decodeFragmentToken(fragment: string): string | null {
@@ -189,6 +240,7 @@ function decodeFragmentToken(fragment: string): string | null {
  * Tokens are never written to localStorage or logs.
  */
 export function bootstrapFragmentToken(): boolean {
+  if (isDesktop()) return false;
   const fragment = window.location.hash.startsWith("#")
     ? window.location.hash.slice(1)
     : window.location.hash;
@@ -250,56 +302,52 @@ type RawFetchOptions = {
   timeoutMs?: number | null;
 };
 
-async function rawFetch(
+async function rawFetch<T = Response>(
   input: RequestInfo | URL,
   init?: RequestInit,
   options?: RawFetchOptions,
-): Promise<Response> {
+  consume?: (response: Response) => T | Promise<T>,
+): Promise<T> {
   const timeoutMs =
-    options && "timeoutMs" in options ? options.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
-  const externalSignal = init?.signal ?? undefined;
-  const controller = new AbortController();
-  let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  const onExternalAbort = () => {
-    controller.abort();
-  };
-
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      throw new NetworkError("Request aborted", false, true);
-    }
-    externalSignal.addEventListener("abort", onExternalAbort);
-  }
-
-  if (timeoutMs !== null && timeoutMs !== undefined) {
-    const ms = Math.max(1, timeoutMs);
-    timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, ms);
-  }
+    options?.timeoutMs === null ? null : (options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+  const external = init?.signal ?? undefined;
+  if (external?.aborted) throw new NetworkError("Request aborted", false, true);
+  const deadline = timeoutMs === null ? undefined : new AbortController();
+  const signal =
+    deadline && external
+      ? AbortSignal.any([external, deadline.signal])
+      : (deadline?.signal ?? external);
+  const timer =
+    timeoutMs === null ? undefined : setTimeout(() => deadline?.abort(), Math.max(1, timeoutMs));
+  const generation = tokenGeneration;
 
   try {
-    return await fetch(input, {
+    const response = await fetch(input, {
       ...init,
-      signal: controller.signal,
-      // Never send cookies cross-origin; same-origin is enough for the hosted shell.
+      signal,
       credentials: "same-origin",
+      ...(isDesktop() ? { redirect: "error" } : {}),
     });
-  } catch (error) {
-    if (timedOut) {
-      // Retryable transport failure — not a caller abort. Outcome may be unknown.
-      throw new NetworkError("Request timed out", true, false);
+    if (consume && signal?.aborted) throw signal.reason;
+    if (!signal?.aborted && response.status === 401 && generation === tokenGeneration) {
+      const token = getStoredToken();
+      if (token && new Headers(init?.headers).get("Authorization") === `Bearer ${token}`) {
+        clearStoredToken();
+        window.dispatchEvent(new Event(TOKEN_INVALIDATED));
+      }
     }
-    if (isAbortError(error) || externalSignal?.aborted) {
+    const value = consume ? await consume(response) : (response as T);
+    if (consume && signal?.aborted) throw signal.reason;
+    return value;
+  } catch (error) {
+    if (deadline?.signal.aborted) throw new NetworkError("Request timed out");
+    if (isAbortError(error) || external?.aborted) {
       throw new NetworkError("Request aborted", false, true);
     }
+    if (error instanceof ApiError || error instanceof NetworkError) throw error;
     throw new NetworkError("Network request failed");
   } finally {
-    if (timer !== null) clearTimeout(timer);
-    externalSignal?.removeEventListener("abort", onExternalAbort);
+    clearTimeout(timer);
   }
 }
 
@@ -406,8 +454,8 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 /**
- * Retry only ambiguous network failures, once, with the same key/body.
- * HTTP error envelopes and aborts are never retried.
+ * Retry an explicitly repeatable read once. Never use this to resolve an
+ * ambiguous write: only its owner knows the credential, epoch, body and key.
  */
 async function withNetworkRetry<T>(operation: () => Promise<T>): Promise<T> {
   try {
@@ -478,50 +526,180 @@ async function sendJsonNoIdempotency<T>(
     body?: unknown;
   },
 ): Promise<T> {
-  return withNetworkRetry(async () => {
-    const headers =
-      options.body === undefined
-        ? authHeaders()
-        : { ...authHeaders(), "Content-Type": "application/json" };
-    const response = await rawFetch(path, {
+  const headers =
+    options.body === undefined
+      ? authHeaders()
+      : { ...authHeaders(), "Content-Type": "application/json" };
+  return rawFetch(
+    path,
+    {
       method: options.method,
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    });
-    return parseResponse<T>(response);
-  });
+    },
+    undefined,
+    parseResponse<T>,
+  );
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await rawFetch(path, {
-    ...init,
-    method: "GET",
-    headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
-  });
-  return parseResponse<T>(response);
+  return rawFetch(
+    path,
+    {
+      ...init,
+      method: "GET",
+      headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
+    },
+    undefined,
+    parseResponse<T>,
+  );
 }
 
-async function sendMutation<T>(
+/** Both HTTP replies and prepared writes must prove which change committed. */
+export function verifyMutationReceipt(body: unknown, operationId: string): MutationResponse {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !("event" in body) ||
+    !isCommittedEvent(body.event) ||
+    body.event.operation_id !== operationId
+  ) {
+    throw new NetworkError("The server did not confirm this save.", false);
+  }
+  return body as MutationResponse;
+}
+
+async function sendMutation(
   path: string,
   options: {
     method: "POST" | "PUT" | "PATCH" | "DELETE";
     operationId: string;
     body?: unknown;
     json?: boolean;
+    expectedEventEpoch?: string;
   },
-): Promise<T> {
+): Promise<MutationResponse> {
   const headers =
     options.body !== undefined || options.json
       ? jsonHeaders(options.operationId)
       : mutationHeaders(options.operationId);
-  return withNetworkRetry(async () => {
-    const response = await rawFetch(path, {
+  if (options.expectedEventEpoch !== undefined) {
+    headers["X-Junban-Event-Epoch"] = options.expectedEventEpoch;
+  }
+  return rawFetch(
+    path,
+    {
       method: options.method,
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    });
-    return parseResponse<T>(response);
-  });
+    },
+    undefined,
+    async (response) => verifyMutationReceipt(await parseResponse(response), options.operationId),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Shared authenticated request seam (feature transports)
+// ---------------------------------------------------------------------------
+
+/**
+ * Minimal options for feature-local transports (AI, etc.).
+ * Keeps Authorization construction and envelope parsing in one place without
+ * growing the endpoint facade.
+ */
+export type AuthenticatedRequestOptions = {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  /** When set, sends the Idempotency-Key header. */
+  operationId?: string;
+  /** JSON-encoded body. */
+  body?: unknown;
+  /** Force Content-Type application/json even when body is omitted. */
+  forceJson?: boolean;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  /**
+   * Milliseconds before abort; `null` disables (SSE). Default ordinary timeout.
+   */
+  timeoutMs?: number | null;
+  /**
+   * Opt in to one retry for a repeatable GET. A lost effect response never
+   * silently re-dispatches provider, plugin, or workspace authority.
+   */
+  retryNetwork?: boolean;
+};
+
+function buildAuthenticatedHeaders(options: AuthenticatedRequestOptions): Record<string, string> {
+  const headers: Record<string, string> = {
+    ...authHeaders(),
+    ...(options.headers ?? {}),
+  };
+  if (options.operationId) {
+    headers["Idempotency-Key"] = options.operationId;
+  }
+  if (options.body !== undefined || options.forceJson) {
+    if (!headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+  }
+  return headers;
+}
+
+/**
+ * Authenticated fetch returning the raw Response (SSE and non-JSON callers).
+ * Never logs Authorization or request bodies.
+ */
+export async function authenticatedFetch(
+  path: string,
+  options: AuthenticatedRequestOptions = {},
+): Promise<Response> {
+  const method = options.method ?? "GET";
+  const retryNetwork = options.retryNetwork === true && method === "GET";
+  const run = () =>
+    rawFetch(
+      path,
+      {
+        method,
+        headers: buildAuthenticatedHeaders(options),
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        signal: options.signal,
+      },
+      { timeoutMs: options.timeoutMs },
+    );
+  if (!retryNetwork) {
+    return run();
+  }
+  return withNetworkRetry(run);
+}
+
+/**
+ * Authenticated JSON request with standard error-envelope parsing.
+ */
+export async function authenticatedJson<T>(
+  path: string,
+  options: AuthenticatedRequestOptions = {},
+): Promise<T> {
+  const method = options.method ?? "GET";
+  const run = () =>
+    rawFetch(
+      path,
+      {
+        method,
+        headers: buildAuthenticatedHeaders(options),
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        signal: options.signal,
+      },
+      { timeoutMs: options.timeoutMs },
+      parseResponse<T>,
+    );
+  return options.retryNetwork === true && method === "GET" ? withNetworkRetry(run) : run();
+}
+
+/**
+ * Parse a non-OK or JSON Response with the shared envelope rules.
+ * Used by streaming callers after checking content-type.
+ */
+export async function parseAuthenticatedResponse<T>(response: Response): Promise<T> {
+  return parseResponse<T>(response);
 }
 
 // ---------------------------------------------------------------------------
@@ -531,8 +709,10 @@ async function sendMutation<T>(
 /** Check server health (unauthenticated). */
 export async function checkHealth(): Promise<boolean> {
   try {
-    const response = await rawFetch("/api/v1/health");
-    return response.ok;
+    return await rawFetch("/api/v1/health", undefined, undefined, async (response) => {
+      await response.body?.cancel();
+      return response.ok;
+    });
   } catch {
     return false;
   }
@@ -540,12 +720,16 @@ export async function checkHealth(): Promise<boolean> {
 
 /** Health payload (unauthenticated). */
 export async function getHealth(): Promise<HealthResponse> {
-  const response = await rawFetch("/api/v1/health");
-  return parseResponse(response);
+  return rawFetch("/api/v1/health", undefined, undefined, parseResponse<HealthResponse>);
 }
 
 export async function getProfile(): Promise<ProfileResponse> {
   return getJson<ProfileResponse>("/api/v1/profile");
+}
+
+/** Atomic event-stream epoch and revision snapshot. */
+export async function getSyncState(signal?: AbortSignal): Promise<SyncStateResponse> {
+  return getJson<SyncStateResponse>("/api/v1/sync-state", { signal });
 }
 
 // ---------------------------------------------------------------------------
@@ -553,27 +737,58 @@ export async function getProfile(): Promise<ProfileResponse> {
 // ---------------------------------------------------------------------------
 
 /** Keyset task list/view/filter page. Limit is clamped to 1–100. */
-export async function listTasks(params?: TaskListParams): Promise<TaskListResponse> {
-  return getJson<TaskListResponse>(`/api/v1/tasks${toQuery(params)}`);
+export async function listTasks(
+  params?: TaskListParams,
+  signal?: AbortSignal,
+): Promise<TaskListResponse> {
+  return getJson<TaskListResponse>(`/api/v1/tasks${toQuery(params)}`, { signal });
 }
 
-export async function getTask(taskId: string): Promise<TaskListResponse["tasks"][number]> {
-  return getJson(`/api/v1/tasks/${taskId}`);
+export async function getTask(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<TaskListResponse["tasks"][number]> {
+  return getJson(`/api/v1/tasks/${taskId}`, { signal });
 }
 
 export async function createTask(
   body: CreateTaskRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tasks", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
+}
+
+export function captureTask(input: string, operationId: string): Promise<MutationResponse> {
+  return sendMutation("/api/v1/tasks/capture", { method: "POST", operationId, body: { input } });
+}
+
+export async function duplicateTask(
+  taskId: string,
+  body: DuplicateTaskRequest,
+  operationId: string,
+  expectedEventEpoch?: string,
+): Promise<MutationResponse> {
+  return sendMutation(`/api/v1/tasks/${taskId}/duplicate`, {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function patchTask(
   taskId: string,
   body: PatchTaskRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation(`/api/v1/tasks/${taskId}`, { method: "PATCH", operationId, body });
+  return sendMutation(`/api/v1/tasks/${taskId}`, {
+    method: "PATCH",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function deleteTask(taskId: string, operationId: string): Promise<MutationResponse> {
@@ -676,8 +891,9 @@ export async function deleteSection(
 export async function createTag(
   body: CreateTagRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tags", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/tags", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
 export async function patchTag(
@@ -717,8 +933,14 @@ export async function deleteTemplate(
 export async function applyTemplate(
   body: ApplyTemplateRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/templates/apply", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/templates/apply", {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function createSavedFilter(
@@ -809,35 +1031,45 @@ export async function listTaskActivity(taskId: string): Promise<TaskActivityResp
 // Parsers (read-only; no idempotency key)
 // ---------------------------------------------------------------------------
 
-export async function parseQuickEntry(body: ParseQuickEntryRequest): Promise<QuickEntryDto> {
-  const response = await rawFetch("/api/v1/parse/quick-entry", {
+export async function parseQuickEntry(
+  body: ParseQuickEntryRequest,
+  signal?: AbortSignal,
+): Promise<QuickEntryDto> {
+  return authenticatedJson("/api/v1/parse/quick-entry", {
     method: "POST",
-    headers: jsonHeaders(),
-    body: JSON.stringify(body),
+    body,
+    signal,
+    retryNetwork: false,
   });
-  return parseResponse(response);
+}
+
+export function previewTaskRecurrence(
+  taskId: string,
+  body: RecurrencePreviewRequest,
+  signal?: AbortSignal,
+): Promise<RecurrencePreviewResponse> {
+  return authenticatedJson(`/api/v1/tasks/${taskId}/recurrence-preview`, {
+    method: "POST",
+    body,
+    signal,
+    retryNetwork: false,
+  });
 }
 
 export async function parseFilter(body: ParseFilterRequest): Promise<ParsedFilterResponse> {
-  const response = await rawFetch("/api/v1/parse/filter", {
-    method: "POST",
-    headers: jsonHeaders(),
-    body: JSON.stringify(body),
-  });
-  return parseResponse(response);
+  return authenticatedJson("/api/v1/parse/filter", { method: "POST", body, retryNetwork: false });
 }
 
 export async function parseTextImport(body: ParseTextImportRequest): Promise<TextImportResponse> {
-  const response = await rawFetch("/api/v1/parse/text-import", {
+  return authenticatedJson("/api/v1/parse/text-import", {
     method: "POST",
-    headers: jsonHeaders(),
-    body: JSON.stringify(body),
+    body,
+    retryNetwork: false,
   });
-  return parseResponse(response);
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3: calendar / planning / stats / motivation / nudges / settings
+// Calendar, planning, statistics and motivation
 // ---------------------------------------------------------------------------
 
 /** Bounded calendar range read. Civil `from`/`to` are required by the server. */
@@ -868,16 +1100,16 @@ export async function getStats(params: StatsParams): Promise<StatsResponse> {
   return getJson<StatsResponse>(`/api/v1/stats${toSimpleQuery(params)}`);
 }
 
-export async function getNudges(): Promise<NudgesResponse> {
-  return getJson<NudgesResponse>("/api/v1/nudges");
+export async function getNudges(signal?: AbortSignal): Promise<NudgesResponse> {
+  return getJson<NudgesResponse>("/api/v1/nudges", { signal });
 }
 
 export async function getDopamineMenu(): Promise<DopamineMenuResponse> {
   return getJson<DopamineMenuResponse>("/api/v1/motivation/dopamine-menu");
 }
 
-export async function getEatTheFrog(): Promise<EatTheFrogResponse> {
-  return getJson<EatTheFrogResponse>("/api/v1/motivation/eat-the-frog");
+export async function getEatTheFrog(params?: { scope: "today" }): Promise<EatTheFrogResponse> {
+  return getJson<EatTheFrogResponse>(`/api/v1/motivation/eat-the-frog${toSimpleQuery(params)}`);
 }
 
 export async function getTaskJar(): Promise<TaskJarResponse> {
@@ -885,7 +1117,7 @@ export async function getTaskJar(): Promise<TaskJarResponse> {
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3: time blocks / slots
+// Time blocks and slots
 // ---------------------------------------------------------------------------
 
 export async function listTimeBlocks(
@@ -897,8 +1129,14 @@ export async function listTimeBlocks(
 export async function createTimeBlock(
   body: CreateTimeBlockRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
-  return sendMutation("/api/v1/time-blocks", { method: "POST", operationId, body });
+  return sendMutation("/api/v1/time-blocks", {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function patchTimeBlock(
@@ -1028,7 +1266,7 @@ export async function removeTimeSlotTask(
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3: reminders (user mutations + control-plane delivery)
+// Reminders and delivery leases
 // ---------------------------------------------------------------------------
 
 export async function listTaskReminders(taskId: string): Promise<ReminderListResponse> {
@@ -1039,21 +1277,25 @@ export async function rescheduleReminder(
   taskId: string,
   body: RescheduleReminderRequest,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/tasks/${taskId}/reminders/reschedule`, {
     method: "POST",
     operationId,
     body,
+    expectedEventEpoch,
   });
 }
 
 export async function dismissReminder(
   taskId: string,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/tasks/${taskId}/reminders/dismiss`, {
     method: "POST",
     operationId,
+    expectedEventEpoch,
   });
 }
 
@@ -1095,6 +1337,196 @@ export async function markOwnerLostReminders(
 }
 
 // ---------------------------------------------------------------------------
+// Settings, data transfers and hosted operations
+// ---------------------------------------------------------------------------
+
+const BACKUP_REQUEST_TIMEOUT_MS = 60_000;
+
+function filenameFromContentDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const utf8 = /filename\*=(?:UTF-8''|utf-8'')([^;]+)/i.exec(header);
+  if (utf8?.[1]) {
+    try {
+      return decodeURIComponent(utf8[1].trim().replace(/^"|"$/g, ""));
+    } catch {
+      // fall through
+    }
+  }
+  const plain = /filename="([^"]+)"|filename=([^;]+)/i.exec(header);
+  const raw = plain?.[1] ?? plain?.[2];
+  if (raw) return raw.trim();
+  return fallback;
+}
+
+async function throwIfNotOk(response: Response): Promise<void> {
+  if (response.ok) return;
+  // parseResponse throws ApiError / NetworkError for error envelopes.
+  await parseResponse(response);
+}
+
+async function downloadAuthenticated(
+  path: string,
+  fallbackFilename: string,
+  options?: RawFetchOptions,
+): Promise<DownloadArtifact> {
+  return withNetworkRetry(() =>
+    rawFetch(path, { method: "GET", headers: authHeaders() }, options, async (response) => {
+      await throwIfNotOk(response);
+      const blob = await response.blob();
+      const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+      const filename = filenameFromContentDisposition(
+        response.headers.get("content-disposition"),
+        fallbackFilename,
+      );
+      return { blob, filename, contentType };
+    }),
+  );
+}
+
+/** Full typed settings aggregate. */
+export async function getSettings(): Promise<AppSettingsResponse> {
+  return getJson<AppSettingsResponse>("/api/v1/settings");
+}
+
+/** Patch one or more settings sections. Requires an Idempotency-Key. */
+export async function patchSettings(
+  body: PatchSettingsRequest,
+  operationId: string,
+): Promise<MutationResponse> {
+  return sendMutation("/api/v1/settings", {
+    method: "PATCH",
+    operationId,
+    body,
+  });
+}
+
+/** Preview a transfer import without writing. */
+export async function previewImport(body: ImportPreviewRequest): Promise<TransferPreviewResponse> {
+  return sendJsonNoIdempotency("/api/v1/imports/preview", { method: "POST", body });
+}
+
+/** Apply a previously previewed import (fingerprint must match). */
+export async function applyImport(
+  body: ImportApplyRequest,
+  operationId: string,
+  expectedEventEpoch?: string,
+): Promise<MutationResponse> {
+  return sendMutation("/api/v1/imports/apply", {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
+}
+
+/** Download tasks in a transfer format. */
+export async function exportTasks(params: ExportTasksParams): Promise<DownloadArtifact> {
+  const format = params.format || "json";
+  const fallback =
+    format === "csv"
+      ? "junban-tasks.csv"
+      : format === "markdown"
+        ? "junban-tasks.md"
+        : "junban-tasks.json";
+  return downloadAuthenticated(`/api/v1/exports/tasks${toSimpleQuery(params)}`, fallback);
+}
+
+/** Create a complete profile backup download. */
+export async function createBackup(): Promise<DownloadArtifact> {
+  return downloadAuthenticated("/api/v1/backup", "junban.junban-backup", {
+    timeoutMs: BACKUP_REQUEST_TIMEOUT_MS,
+  });
+}
+
+function uploadBackup<T>(
+  path: string,
+  body: Blob,
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
+  return rawFetch(
+    path,
+    {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/octet-stream" },
+      body,
+    },
+    { timeoutMs: BACKUP_REQUEST_TIMEOUT_MS },
+    consume,
+  );
+}
+
+export function validateBackup(file: File): Promise<void> {
+  return uploadBackup("/api/v1/backup/validate", file, async (response) => {
+    await throwIfNotOk(response);
+    if (response.status !== 204)
+      throw new NetworkError("Couldn't confirm the backup check.", false);
+  });
+}
+
+/** Never automatically replay a possibly committed restore on either transport. */
+export function restoreBackup(body: Blob): Promise<RestoreResponse> {
+  return uploadBackup("/api/v1/backup/restore", body, parseResponse<RestoreResponse>);
+}
+
+/** Daily backups Junban keeps by itself on the computer running it. */
+export async function getAutomaticBackups(): Promise<AutomaticBackupsResponse> {
+  return getJson<AutomaticBackupsResponse>("/api/v1/backup/automatic");
+}
+
+export async function setAutomaticBackups(
+  enabled: boolean,
+  operationId: string,
+): Promise<AutomaticBackupsResponse> {
+  return authenticatedJson("/api/v1/backup/automatic", {
+    method: "PUT",
+    operationId,
+    body: { enabled },
+  });
+}
+
+/** Delete every kept automatic backup. */
+export function deleteAutomaticBackups(): Promise<AutomaticBackupsResponse> {
+  return authenticatedJson("/api/v1/backup/automatic", { method: "DELETE" });
+}
+
+/** Restore the automatic backup kept for `date`. Never replayed automatically. */
+export function restoreAutomaticBackup(date: string): Promise<RestoreResponse> {
+  return authenticatedJson("/api/v1/backup/automatic/restore", {
+    method: "POST",
+    body: { date },
+    timeoutMs: BACKUP_REQUEST_TIMEOUT_MS,
+  });
+}
+
+/** Effective Host allowlist (CLI + persisted). */
+export async function getHosts(): Promise<HostListResponse> {
+  return getJson<HostListResponse>("/api/v1/hosts");
+}
+
+/** Replace the persisted Host allowlist. */
+export async function putHosts(body: HostListRequest): Promise<HostListResponse> {
+  return sendJsonNoIdempotency("/api/v1/hosts", { method: "PUT", body });
+}
+
+/** Rotate the access token. The new token is shown once. */
+export async function rotateToken(operationId: string): Promise<TokenRotationResponse> {
+  return authenticatedJson("/api/v1/auth/rotate", {
+    method: "POST",
+    operationId,
+  });
+}
+
+/** Bounded diagnostic ring snapshot. */
+export async function getDiagnostics(): Promise<DiagnosticsResponse> {
+  return getJson<DiagnosticsResponse>("/api/v1/diagnostics");
+}
+
+/** Clear the diagnostic ring (returns 204). */
+export async function clearDiagnostics(): Promise<void> {
+  return sendJsonNoIdempotency("/api/v1/diagnostics", { method: "DELETE" });
+}
+
+// ---------------------------------------------------------------------------
 // Undo
 // ---------------------------------------------------------------------------
 
@@ -1102,10 +1534,12 @@ export async function markOwnerLostReminders(
 export async function undoOperation(
   sourceOperationId: string,
   operationId: string,
+  expectedEventEpoch?: string,
 ): Promise<MutationResponse> {
   return sendMutation(`/api/v1/operations/${sourceOperationId}/undo`, {
     method: "POST",
     operationId,
+    expectedEventEpoch,
   });
 }
 
@@ -1125,10 +1559,12 @@ export type SseTerminalError = {
   message: string;
 };
 
+export type SseResyncScope = { tasks: boolean; catalog: boolean; settings?: boolean };
+
 export type SseSubscribeHandlers = {
   onEvent: (event: SseEvent) => void;
-  /** Called when the stream asks for a coalesced query/catalog refresh. */
-  onResync: (scope: { tasks: boolean; catalog: boolean }, reason: string) => void;
+  /** Called when the stream asks for a coalesced query/catalog/settings refresh. */
+  onResync: (scope: SseResyncScope, reason: string) => void | Promise<void>;
   onReconnect: () => void;
   onTerminal: (error: SseTerminalError) => void;
 };
@@ -1136,21 +1572,43 @@ export type SseSubscribeHandlers = {
 function reconnectDelay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const timeout = window.setTimeout(done, ms);
-    const onAbort = () => {
-      window.clearTimeout(timeout);
-      done();
-    };
+    function resume() {
+      if (document.visibilityState === "visible") done();
+    }
     function done() {
-      signal.removeEventListener("abort", onAbort);
+      window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
+      signal.removeEventListener("abort", done);
       resolve();
     }
-    if (signal.aborted) onAbort();
-    else signal.addEventListener("abort", onAbort, { once: true });
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
+    if (signal.aborted) done();
+    else signal.addEventListener("abort", done, { once: true });
   });
 }
 
 function nextBackoff(current: number): number {
   return Math.min(current * 2, MAX_SSE_BACKOFF_MS);
+}
+
+// One indefinite workspace response for this origin, not one per tab or bearer.
+// No lock (including insecure contexts) means a finite authenticated read.
+function tryLiveReader(): Promise<(() => void) | null> {
+  return new Promise((resolve) => {
+    try {
+      if (!navigator.locks) return resolve(null);
+      void navigator.locks
+        .request("junban:live-reader", { ifAvailable: true }, (lock) => {
+          if (!lock) return resolve(null);
+          return new Promise<void>((release) => resolve(release));
+        })
+        .catch(() => resolve(null));
+    } catch {
+      resolve(null); // Storage access can be denied by browser policy.
+    }
+  });
 }
 
 /**
@@ -1160,164 +1618,232 @@ function nextBackoff(current: number): number {
  * Browser EventSource is not used because the Authorization header is required.
  */
 export function subscribeToEvents(
-  onEvent: (event: SseEvent) => void,
+  onEvent: (event: SseEvent) => void | Promise<void>,
   onReconnect: () => void,
   onTerminal: (error: SseTerminalError) => void,
-  initialSince: number = 0,
-  onResync?: (scope: { tasks: boolean; catalog: boolean }, reason: string) => void,
+  initialSince = 0,
+  onResync?: (scope: SseResyncScope, reason: string) => void | Promise<void>,
+  options?: {
+    resyncOnStart?: boolean;
+    onConnected?: () => void;
+    onEpoch?: (epoch: string) => void;
+    onCommit?: (event: CommittedEventDto, epoch: string) => void;
+    onCheckpoint?: (epoch: string, revision: number) => void;
+  },
 ): () => void {
   const controller = new AbortController();
-  let lastRevision = initialSince;
-  let lastEventId: string | null = initialSince > 0 ? String(initialSince) : null;
-  let stopped = false;
-  let backoffMs = DEFAULT_SSE_BACKOFF_MS;
+  const { signal } = controller;
+  const all = { tasks: true, catalog: true, settings: true };
+  let checkpoint: { epoch: string; revision: number } | null = null;
+  let resetAttempted = false;
+  let backoff = DEFAULT_SSE_BACKOFF_MS;
+  let connected = false;
+  let generation = getCredentialGeneration();
+  const controlCursors = new Map<string, string>();
 
-  const stopWithError = (error: SseTerminalError) => {
-    if (stopped) return;
-    stopped = true;
-    onTerminal(error);
+  const stop = (kind: SseTerminalError["kind"], message: string) => {
+    if (signal.aborted) return;
     controller.abort();
+    onTerminal({ kind, message });
   };
-
-  const emitResync = (scope: { tasks: boolean; catalog: boolean }, reason: string) => {
-    if (onResync) onResync(scope, reason);
+  const resync = async (scope: SseResyncScope, reason: string) => {
+    if (onResync) await onResync(scope, reason);
     else onReconnect();
   };
+  const sample = async (requestSignal: AbortSignal, reason?: string) => {
+    const sync = await getSyncState(requestSignal);
+    if (!sync.event_epoch || !Number.isSafeInteger(sync.revision) || sync.revision < 0) {
+      stop("protocol", "Event synchronization state is unavailable.");
+      return null;
+    }
+    if (requestSignal.aborted) return null;
+    // Fence obsolete forms before awaiting any list or settings refresh.
+    options?.onEpoch?.(sync.event_epoch);
+    if (reason) await resync(all, reason);
+    if (requestSignal.aborted) return null;
+    const revision = reason ? sync.revision : initialSince;
+    options?.onCheckpoint?.(sync.event_epoch, revision);
+    return { epoch: sync.event_epoch, revision };
+  };
 
-  const connect = async () => {
-    while (!stopped) {
+  void (async () => {
+    while (!signal.aborted) {
+      let release: (() => void) | null = null;
+      const credential = getCredentialGeneration();
+      const lifetime = credentialLifetime.signal;
+      const session = AbortSignal.any([signal, lifetime]);
       try {
-        const headers: Record<string, string> = { ...authHeaders() };
-        if (lastEventId) {
-          headers["Last-Event-ID"] = lastEventId;
+        if (!hasStoredToken()) {
+          stop("authentication", "Event stream authentication failed.");
+          return;
         }
-        const since = lastRevision > 0 ? `?since=${lastRevision}` : "";
-        const response = await rawFetch(
-          `/api/v1/events${since}`,
-          {
-            headers,
-            signal: controller.signal,
-          },
-          { timeoutMs: null },
+        const changed = generation !== credential;
+        if (changed) {
+          checkpoint = null;
+          connected = false;
+          resetAttempted = false;
+          generation = credential;
+        }
+        checkpoint ??= await sample(
+          session,
+          changed || options?.resyncOnStart ? "stream_restarted" : undefined,
         );
-        if (response.status === 401 || response.status === 403) {
-          stopWithError({ kind: "authentication", message: "Event stream authentication failed." });
-          return;
+        if (lifetime.aborted) continue;
+        if (!checkpoint || signal.aborted) return;
+        const { epoch, revision } = checkpoint;
+        release = await tryLiveReader();
+        if (session.aborted) continue;
+        const browser = release ? "live" : "snapshot";
+        const query = new URLSearchParams({ event_epoch: epoch, since: String(revision), browser });
+        const response = await rawFetch(
+          `/api/v1/events?${query}`,
+          {
+            headers: { ...authHeaders(), "Last-Event-ID": String(revision) },
+            signal: session,
+          },
+          // With no consume callback, rawFetch clears the deadline at headers.
+          { timeoutMs: release ? null : DEFAULT_REQUEST_TIMEOUT_MS },
+        );
+        if (session.aborted) {
+          void response.body?.cancel().catch(() => undefined);
+          continue;
         }
-        if (
-          !response.ok ||
-          !response.body ||
-          !response.headers.get("content-type")?.includes("text/event-stream")
-        ) {
-          stopWithError({
-            kind: "protocol",
-            message: "Event stream returned an invalid response.",
-          });
-          return;
-        }
-
-        // Successful open resets backoff.
-        backoffMs = DEFAULT_SSE_BACKOFF_MS;
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let currentEvent = "";
-        let currentId = "";
-        let currentData = "";
-
-        while (!stopped) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-          for (const rawLine of lines) {
-            const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-            if (line.startsWith("event:")) {
-              currentEvent = line.slice(6).trim();
-            } else if (line.startsWith("id:")) {
-              currentId = line.slice(3).trim();
-            } else if (line.startsWith("data:")) {
-              // SSE allows optional leading space after the colon.
-              const dataValue = line.slice(5).startsWith(" ") ? line.slice(6) : line.slice(5);
-              currentData += (currentData ? "\n" : "") + dataValue;
-            } else if (line === "" && currentData) {
-              let data: unknown;
-              try {
-                data = JSON.parse(currentData);
-              } catch {
-                stopWithError({
-                  kind: "protocol",
-                  message: "Event stream contained invalid JSON.",
-                });
-                return;
+        if (!response.ok || !isEventStream(response)) {
+          void response.body?.cancel().catch(() => undefined);
+          if (response.status === 401 || response.status === 403) {
+            stop("authentication", "Event stream authentication failed.");
+            return;
+          }
+          if (response.status === 409) {
+            if (resetAttempted) {
+              stop("protocol", "Event stream reset could not converge.");
+              return;
+            }
+            resetAttempted = true;
+            // Only a failed authoritative resample or a second 409 is terminal.
+            checkpoint = null;
+            checkpoint = await sample(session, "event_reset_required");
+            continue;
+          }
+          if (response.status !== 408 && response.status !== 429 && response.status < 500) {
+            stop("protocol", "Event stream returned an invalid response.");
+            return;
+          }
+        } else {
+          resetAttempted = false;
+          const page = response.headers.get("x-junban-page");
+          if (!release && page !== "end" && page !== "more") {
+            await response.body.cancel();
+            stop("protocol", "Event stream did not return a finite page.");
+            return;
+          }
+          const instance = response.headers.get("x-junban-instance");
+          if (!connected) options?.onConnected?.();
+          connected = true;
+          const openedAt = performance.now();
+          const applyFrame = async (frame: EventFrame) => {
+            let data: unknown;
+            try {
+              data = JSON.parse(frame.data);
+            } catch {
+              stop("protocol", "Event stream contained invalid JSON.");
+              return;
+            }
+            const control =
+              frame.event === "reminders_due"
+                ? reminderControl
+                : frame.event === "plugin_contributions_changed"
+                  ? pluginControl
+                  : undefined;
+            if (control) {
+              const cursor = `${credential}:${instance}:${frame.id}`;
+              if (release || controlCursors.get(control) !== cursor) {
+                publishControl(control, data, credential);
+                controlCursors.set(control, cursor);
               }
-              if (!isCommittedEvent(data)) {
-                stopWithError({
-                  kind: "protocol",
-                  message: "Event stream contained an invalid event.",
-                });
-                return;
+              return;
+            }
+            if (!isCommittedEvent(data) || (frame.id && frame.id !== String(data.revision))) {
+              stop("protocol", "Event stream contained an invalid event.");
+              return;
+            }
+            const applied = checkpoint?.revision ?? revision;
+            const marker = isResyncRequired(data.event_type);
+            if (data.revision < applied || (!marker && data.revision === applied)) return;
+            if (marker) {
+              await resync(all, "sync.resync_required");
+            } else {
+              // Leave the checkpoint untouched and reopen for retained-log catch-up.
+              if (data.revision !== applied + 1) throw new Error("Noncontiguous event stream");
+              options?.onCommit?.(data, epoch);
+              if (isKnownEventType(data.event_type)) {
+                await onEvent({ id: String(data.revision), event: frame.event, data });
+              } else {
+                const { tasks, catalog, settings } = data.resync;
+                await resync(
+                  tasks || catalog || settings
+                    ? { tasks, catalog, settings: Boolean(settings) }
+                    : all,
+                  "unknown_event_type",
+                );
               }
-
-              if (currentId) {
-                lastEventId = currentId;
-              } else if (data.revision > 0) {
-                lastEventId = String(data.revision);
-              }
-
-              // Monotonic delivery: ignore duplicates and rewound catch-up frames.
-              if (data.revision > lastRevision) {
-                lastRevision = data.revision;
-
-                if (isResyncRequired(data.event_type)) {
-                  emitResync({ tasks: true, catalog: true }, "sync.resync_required");
-                } else if (!isKnownEventType(data.event_type)) {
-                  // Unknown committed types are not fatal; request one coalesced resync.
-                  const tasks = data.resync.tasks;
-                  const catalog = data.resync.catalog;
-                  emitResync(
-                    tasks || catalog ? { tasks, catalog } : { tasks: true, catalog: true },
-                    "unknown_event_type",
-                  );
-                } else {
-                  onEvent({
-                    id: currentId || String(data.revision),
-                    event: currentEvent,
-                    data,
-                  });
+            }
+            if (!session.aborted) {
+              checkpoint = { epoch, revision: data.revision };
+              options?.onCheckpoint?.(epoch, data.revision);
+              backoff = DEFAULT_SSE_BACKOFF_MS;
+            }
+          };
+          // Applying a revision may await a REST read. Drain the bounded snapshot
+          // first, so it cannot occupy the very slot that read is queued for.
+          const batch: EventFrame[] | null = release ? null : [];
+          await readEventFrames(
+            response.body,
+            session,
+            batch
+              ? (frame) => {
+                  batch.push(frame);
                 }
-              }
-
-              currentEvent = "";
-              currentId = "";
-              currentData = "";
+              : applyFrame,
+            batch ? DEFAULT_REQUEST_TIMEOUT_MS : undefined,
+          );
+          session.throwIfAborted();
+          if (batch) {
+            for (const frame of batch) {
+              if (session.aborted) break;
+              await applyFrame(frame);
             }
           }
+          if (!release) {
+            backoff = DEFAULT_SSE_BACKOFF_MS;
+            if (page === "end") await reconnectDelay(backoff, session);
+            continue;
+          }
+          if (performance.now() - openedAt > MAX_SSE_BACKOFF_MS) backoff = DEFAULT_SSE_BACKOFF_MS;
         }
-
-        if (!stopped) {
-          onReconnect();
-          await reconnectDelay(backoffMs, controller.signal);
-          backoffMs = nextBackoff(backoffMs);
+      } catch (error) {
+        if (lifetime.aborted) continue;
+        if (signal.aborted) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          stop("authentication", "Event stream authentication failed.");
+          return;
         }
-      } catch {
-        if (stopped || controller.signal.aborted) break;
-        onReconnect();
-        await reconnectDelay(backoffMs, controller.signal);
-        backoffMs = nextBackoff(backoffMs);
+        if (resetAttempted && !checkpoint) {
+          stop("protocol", "Event stream reset could not converge.");
+          return;
+        }
+      } finally {
+        release?.();
       }
+      if (signal.aborted) return;
+      connected = false;
+      onReconnect();
+      await reconnectDelay(backoff, session);
+      backoff = nextBackoff(backoff);
     }
-  };
+  })();
 
-  void connect();
-
-  return () => {
-    stopped = true;
-    controller.abort();
-  };
+  return () => controller.abort();
 }
 
 // ---------------------------------------------------------------------------
@@ -1326,92 +1852,116 @@ export function subscribeToEvents(
 
 export type ReminderWakeHandler = (payload: { sequence: number; server_now: string }) => void;
 
-/**
- * Subscribe to content-free `reminders_due` wakes.
- * Authenticated fetch stream — no EventSource (Authorization header required).
- * No polling; the caller claims work only on wake or after lease acquire.
- */
-export function subscribeReminderWakes(onWake: ReminderWakeHandler): () => void {
-  const controller = new AbortController();
-  let stopped = false;
-  let backoffMs = DEFAULT_SSE_BACKOFF_MS;
+function isEventStream(
+  response: Response,
+): response is Response & { body: ReadableStream<Uint8Array> } {
+  return Boolean(
+    response.body && response.headers.get("content-type")?.includes("text/event-stream"),
+  );
+}
 
-  const connect = async () => {
-    while (!stopped) {
-      try {
-        const response = await rawFetch(
-          "/api/v1/reminders/events",
-          {
-            headers: { ...authHeaders() },
-            signal: controller.signal,
-          },
-          { timeoutMs: null },
-        );
-        if (response.status === 401 || response.status === 403) return;
-        if (
-          !response.ok ||
-          !response.body ||
-          !response.headers.get("content-type")?.includes("text/event-stream")
-        ) {
-          await reconnectDelay(backoffMs, controller.signal);
-          backoffMs = nextBackoff(backoffMs);
-          continue;
+type EventFrame = { id: string; event: string; data: string };
+
+async function readEventFrames(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  onFrame: (frame: EventFrame) => void | Promise<void>,
+  idleTimeoutMs?: number,
+) {
+  const reader = body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  let idleTimer: number | undefined;
+  let stalled = false;
+  const armIdleTimer =
+    idleTimeoutMs === undefined
+      ? undefined
+      : () => {
+          clearTimeout(idleTimer);
+          idleTimer = window.setTimeout(() => {
+            stalled = true;
+            cancel();
+          }, idleTimeoutMs);
+        };
+  const decoder = new TextDecoder();
+  let pending = "";
+  let frame: EventFrame = { id: "", event: "", data: "" };
+  try {
+    armIdleTimer?.();
+    while (!signal.aborted) {
+      const { done, value } = await reader.read();
+      if (stalled) throw new NetworkError("Event page stalled");
+      if (done || signal.aborted) return;
+      if (value.byteLength > 0) armIdleTimer?.();
+      const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
+      pending = lines.pop() ?? "";
+      for (const raw of lines) {
+        if (signal.aborted) return;
+        const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+        if (line === "") {
+          if (frame.data) await onFrame(frame);
+          frame = { id: "", event: "", data: "" };
+        } else if (line.startsWith("event:")) {
+          frame.event = line.slice(6).trim();
+        } else if (line.startsWith("id:")) {
+          frame.id = line.slice(3).trim();
+        } else if (line.startsWith("data:")) {
+          const text = line.startsWith("data: ") ? line.slice(6) : line.slice(5);
+          frame.data += frame.data ? `\n${text}` : text;
         }
-        backoffMs = DEFAULT_SSE_BACKOFF_MS;
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let currentData = "";
-        while (!stopped) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-          for (const rawLine of lines) {
-            const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-            if (line.startsWith("data:")) {
-              const dataValue = line.slice(5).startsWith(" ") ? line.slice(6) : line.slice(5);
-              currentData += (currentData ? "\n" : "") + dataValue;
-            } else if (line === "" && currentData) {
-              try {
-                const payload = JSON.parse(currentData) as {
-                  sequence?: number;
-                  server_now?: string;
-                };
-                if (
-                  typeof payload.sequence === "number" &&
-                  typeof payload.server_now === "string"
-                ) {
-                  onWake({ sequence: payload.sequence, server_now: payload.server_now });
-                } else {
-                  // Content-free wakes may still arrive as empty/minimal frames.
-                  onWake({ sequence: 0, server_now: new Date().toISOString() });
-                }
-              } catch {
-                onWake({ sequence: 0, server_now: new Date().toISOString() });
-              }
-              currentData = "";
-            }
-          }
-        }
-        if (!stopped) {
-          await reconnectDelay(backoffMs, controller.signal);
-          backoffMs = nextBackoff(backoffMs);
-        }
-      } catch {
-        if (stopped || controller.signal.aborted) break;
-        await reconnectDelay(backoffMs, controller.signal);
-        backoffMs = nextBackoff(backoffMs);
       }
     }
-  };
+  } finally {
+    clearTimeout(idleTimer);
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+  }
+}
 
-  void connect();
+const reminderControl = "/api/v1/reminders/events";
+const pluginControl = "/api/v1/plugins/contributions/events";
+type ControlPath = typeof reminderControl | typeof pluginControl;
+type ControlListener = (value: unknown) => void;
+const controls = new Map<ControlPath, Set<ControlListener>>();
+const lastControls = new Map<ControlPath, { value: unknown; generation: number }>();
+
+function publishControl(path: ControlPath, value: unknown, generation: number) {
+  // A late plugin subscriber needs a full refresh, not just the most recent ID.
+  lastControls.set(path, {
+    value: path === pluginControl ? { plugin_id: null } : value,
+    generation,
+  });
+  for (const listener of controls.get(path) ?? []) listener(value);
+}
+
+/** Control signals arrive on this tab's own authenticated workspace response. */
+export function subscribeControlEvents(path: ControlPath, onData: ControlListener): () => void {
+  let listeners = controls.get(path);
+  if (!listeners) controls.set(path, (listeners = new Set()));
+  listeners.add(onData);
+  const last = lastControls.get(path);
+  if (last?.generation === getCredentialGeneration()) onData(last.value);
   return () => {
-    stopped = true;
-    controller.abort();
+    listeners.delete(onData);
   };
+}
+
+export function subscribeReminderWakes(onWake: ReminderWakeHandler): () => void {
+  return subscribeControlEvents(reminderControl, (payload) => {
+    if (
+      payload &&
+      typeof payload === "object" &&
+      "sequence" in payload &&
+      typeof payload.sequence === "number" &&
+      "server_now" in payload &&
+      typeof payload.server_now === "string"
+    ) {
+      onWake({ sequence: payload.sequence, server_now: payload.server_now });
+    }
+  });
 }
 
 export const TASK_PAGE_LIMIT = MAX_TASK_PAGE_LIMIT;

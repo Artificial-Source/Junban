@@ -1,0 +1,1652 @@
+{
+  "source": "814b2e42b4f0d707cd6ec13d86ed68770dc85589",
+  "package": {
+    "deb_sha256": "1e158e8eed035433d8bbe3e9eea5d7a82335ef067af8cb9dea2bc3557b323064",
+    "binary_sha256": "8de5573e7b8a8ca62749353ac9c985f28cad4ddd69413b5691c32bc39a9a792b",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 79,
+    "revision": "814b2e42b4f0d707cd6ec13d86ed68770dc85589"
+  },
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-44-generic",
+  "webkit": "2.52.6-0ubuntu0.26.04.2",
+  "compositor": "GNOME Shell 50.1",
+  "gpu": [
+    "Added device '/dev/dri/renderD128' (nvidia-drm) using no mode setting.",
+    "Created gbm renderer for '/dev/dri/renderD128'"
+  ],
+  "display": "private Wayland socket; headless 1920x1080 virtual monitor; no physical scanout",
+  "seed": [
+    "Baseline apricot",
+    "Measured persimmon"
+  ],
+  "seed_cli_sha256": "50531b1259eaa363e0c726d7ca25b71d92d43f009539d9ca365564c3279feee1",
+  "settle_seconds": 10,
+  "method": "One stopped synthetic profile copied for each launch; empty WebKit cache and state. Sample exclusive child subreaper tree after both visible rows, before window capture. No Quick Capture calls during measurement. Five blocks with phase-shifted order; PSS in bytes, MB decimal.",
+  "runs": [
+    {
+      "block": 1,
+      "arm": "default",
+      "render_ns": 2461138880,
+      "settled_delay_ns": 10480521494,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95239610771787,
+        "end_ns": 95239664226321,
+        "processes": [
+          {
+            "pid": 1078908,
+            "ppid": 1078907,
+            "start_ticks": 9523682,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102851584,
+            "pss_components_bytes": {
+              "Anon": 36700160,
+              "File": 60111872,
+              "Shmem": 6039552
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1078952,
+            "ppid": 1078908,
+            "start_ticks": 9523695,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20367360,
+            "pss_components_bytes": {
+              "Anon": 10100736,
+              "File": 10266624,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1078965,
+            "ppid": 1078908,
+            "start_ticks": 9523703,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 255509504,
+            "pss_components_bytes": {
+              "Anon": 152420352,
+              "File": 99236864,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16573644800,
+          "SwapFree": 11873492992
+        },
+        "bytes": 378728448
+      },
+      "settled": {
+        "start_ns": 95249768052243,
+        "end_ns": 95249819696660,
+        "processes": [
+          {
+            "pid": 1078908,
+            "ppid": 1078907,
+            "start_ticks": 9523682,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102474752,
+            "pss_components_bytes": {
+              "Anon": 36225024,
+              "File": 60210176,
+              "Shmem": 6039552
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1078952,
+            "ppid": 1078908,
+            "start_ticks": 9523695,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20035584,
+            "pss_components_bytes": {
+              "Anon": 9768960,
+              "File": 10266624,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1078965,
+            "ppid": 1078908,
+            "start_ticks": 9523703,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 246535168,
+            "pss_components_bytes": {
+              "Anon": 143544320,
+              "File": 99138560,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16769814528,
+          "SwapFree": 11874070528
+        },
+        "bytes": 369045504
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 18468864,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "cb9c8b7763dcf752675cee483bde9ee7947314a0b520cdf62a266327ccea870e"
+      }
+    },
+    {
+      "block": 1,
+      "arm": "shipped",
+      "render_ns": 2393019310,
+      "settled_delay_ns": 10686942198,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95253044082147,
+        "end_ns": 95253093654623,
+        "processes": [
+          {
+            "pid": 1080128,
+            "ppid": 1080124,
+            "start_ticks": 9525036,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102816768,
+            "pss_components_bytes": {
+              "Anon": 40280064,
+              "File": 60339200,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1080175,
+            "ppid": 1080128,
+            "start_ticks": 9525049,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20339712,
+            "pss_components_bytes": {
+              "Anon": 10108928,
+              "File": 10230784,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1080203,
+            "ppid": 1080128,
+            "start_ticks": 9525062,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 129710080,
+            "pss_components_bytes": {
+              "Anon": 56549376,
+              "File": 73158656,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16893960192,
+          "SwapFree": 11874832384
+        },
+        "bytes": 252866560
+      },
+      "settled": {
+        "start_ns": 95263449289891,
+        "end_ns": 95263500443917,
+        "processes": [
+          {
+            "pid": 1080128,
+            "ppid": 1080124,
+            "start_ticks": 9525036,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 98679808,
+            "pss_components_bytes": {
+              "Anon": 35958784,
+              "File": 60523520,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1080175,
+            "ppid": 1080128,
+            "start_ticks": 9525049,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20007936,
+            "pss_components_bytes": {
+              "Anon": 9777152,
+              "File": 10230784,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1080203,
+            "ppid": 1080128,
+            "start_ticks": 9525062,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 121468928,
+            "pss_components_bytes": {
+              "Anon": 48406528,
+              "File": 73060352,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16983650304,
+          "SwapFree": 11875815424
+        },
+        "bytes": 240156672
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "bdb2efb9a71275c978259e554afcd1341ac159bab51167fc5e0be968a1f06362"
+      }
+    },
+    {
+      "block": 2,
+      "arm": "shipped",
+      "render_ns": 2389885486,
+      "settled_delay_ns": 10608117824,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95266559403766,
+        "end_ns": 95266609966511,
+        "processes": [
+          {
+            "pid": 1081355,
+            "ppid": 1081354,
+            "start_ticks": 9526381,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 103055360,
+            "pss_components_bytes": {
+              "Anon": 40443904,
+              "File": 60413952,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1081393,
+            "ppid": 1081355,
+            "start_ticks": 9526393,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20339712,
+            "pss_components_bytes": {
+              "Anon": 10092544,
+              "File": 10247168,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1081412,
+            "ppid": 1081355,
+            "start_ticks": 9526409,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 130237440,
+            "pss_components_bytes": {
+              "Anon": 57057280,
+              "File": 73178112,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16998547456,
+          "SwapFree": 11875840000
+        },
+        "bytes": 253632512
+      },
+      "settled": {
+        "start_ns": 95276809500828,
+        "end_ns": 95276857872202,
+        "processes": [
+          {
+            "pid": 1081355,
+            "ppid": 1081354,
+            "start_ticks": 9526381,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 98957312,
+            "pss_components_bytes": {
+              "Anon": 36106240,
+              "File": 60653568,
+              "Shmem": 2197504
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1081393,
+            "ppid": 1081355,
+            "start_ticks": 9526393,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20034560,
+            "pss_components_bytes": {
+              "Anon": 9781248,
+              "File": 10253312,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1081412,
+            "ppid": 1081355,
+            "start_ticks": 9526409,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 121501696,
+            "pss_components_bytes": {
+              "Anon": 48402432,
+              "File": 73097216,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 17001132032,
+          "SwapFree": 11876589568
+        },
+        "bytes": 240493568
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "0049b36ad10efb0d1e8314098a85e119dedf30065bf4b76ec03d209e8eebdfe0"
+      }
+    },
+    {
+      "block": 2,
+      "arm": "default",
+      "render_ns": 2450231343,
+      "settled_delay_ns": 10633656714,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95279983114543,
+        "end_ns": 95280034870814,
+        "processes": [
+          {
+            "pid": 1082517,
+            "ppid": 1082516,
+            "start_ticks": 9527716,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102472704,
+            "pss_components_bytes": {
+              "Anon": 36728832,
+              "File": 59704320,
+              "Shmem": 6039552
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1082554,
+            "ppid": 1082517,
+            "start_ticks": 9527728,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20296704,
+            "pss_components_bytes": {
+              "Anon": 10043392,
+              "File": 10253312,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1082569,
+            "ppid": 1082517,
+            "start_ticks": 9527741,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 253280256,
+            "pss_components_bytes": {
+              "Anon": 150167552,
+              "File": 99260416,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16877985792,
+          "SwapFree": 11876683776
+        },
+        "bytes": 376049664
+      },
+      "settled": {
+        "start_ns": 95290252526870,
+        "end_ns": 95290307260657,
+        "processes": [
+          {
+            "pid": 1082517,
+            "ppid": 1082516,
+            "start_ticks": 9527716,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102112256,
+            "pss_components_bytes": {
+              "Anon": 36233216,
+              "File": 59839488,
+              "Shmem": 6039552
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1082554,
+            "ppid": 1082517,
+            "start_ticks": 9527728,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20034560,
+            "pss_components_bytes": {
+              "Anon": 9781248,
+              "File": 10253312,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1082569,
+            "ppid": 1082517,
+            "start_ticks": 9527741,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 244535296,
+            "pss_components_bytes": {
+              "Anon": 141520896,
+              "File": 99162112,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16916819968,
+          "SwapFree": 11877330944
+        },
+        "bytes": 366682112
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 18468864,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "1324c727a1efde220e7321d3988173566d45456b672d1152afc5a93902068fed"
+      }
+    },
+    {
+      "block": 3,
+      "arm": "default",
+      "render_ns": 2452487423,
+      "settled_delay_ns": 10617472373,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95293632772947,
+        "end_ns": 95293686456780,
+        "processes": [
+          {
+            "pid": 1083622,
+            "ppid": 1083616,
+            "start_ticks": 9529082,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102450176,
+            "pss_components_bytes": {
+              "Anon": 36691968,
+              "File": 59718656,
+              "Shmem": 6039552
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1083659,
+            "ppid": 1083622,
+            "start_ticks": 9529094,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20278272,
+            "pss_components_bytes": {
+              "Anon": 10010624,
+              "File": 10267648,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1083667,
+            "ppid": 1083622,
+            "start_ticks": 9529105,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 256203776,
+            "pss_components_bytes": {
+              "Anon": 153030656,
+              "File": 99320832,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16901763072,
+          "SwapFree": 11878146048
+        },
+        "bytes": 378932224
+      },
+      "settled": {
+        "start_ns": 95303891177425,
+        "end_ns": 95303945007897,
+        "processes": [
+          {
+            "pid": 1083622,
+            "ppid": 1083616,
+            "start_ticks": 9529082,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102132736,
+            "pss_components_bytes": {
+              "Anon": 36167680,
+              "File": 59924480,
+              "Shmem": 6040576
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1083659,
+            "ppid": 1083622,
+            "start_ticks": 9529094,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20047872,
+            "pss_components_bytes": {
+              "Anon": 9736192,
+              "File": 10311680,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1083667,
+            "ppid": 1083622,
+            "start_ticks": 9529105,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 244396032,
+            "pss_components_bytes": {
+              "Anon": 141258752,
+              "File": 99284992,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16916369408,
+          "SwapFree": 11878846464
+        },
+        "bytes": 366576640
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 18468864,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "ab78c0328c3da6917a755ebf7a12926e93af1cdcdfe5b371b37051f887dd69dd"
+      }
+    },
+    {
+      "block": 3,
+      "arm": "shipped",
+      "render_ns": 2378040118,
+      "settled_delay_ns": 10606879586,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95307190937117,
+        "end_ns": 95307238947829,
+        "processes": [
+          {
+            "pid": 1084742,
+            "ppid": 1084733,
+            "start_ticks": 9530445,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 103322624,
+            "pss_components_bytes": {
+              "Anon": 40583168,
+              "File": 60539904,
+              "Shmem": 2198528
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1084784,
+            "ppid": 1084742,
+            "start_ticks": 9530458,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20415488,
+            "pss_components_bytes": {
+              "Anon": 10072064,
+              "File": 10343424,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1084843,
+            "ppid": 1084742,
+            "start_ticks": 9530471,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 129515520,
+            "pss_components_bytes": {
+              "Anon": 56311808,
+              "File": 73201664,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 17046749184,
+          "SwapFree": 11878899712
+        },
+        "bytes": 253253632
+      },
+      "settled": {
+        "start_ns": 95317444434737,
+        "end_ns": 95317494656565,
+        "processes": [
+          {
+            "pid": 1084742,
+            "ppid": 1084733,
+            "start_ticks": 9530445,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 99177472,
+            "pss_components_bytes": {
+              "Anon": 36270080,
+              "File": 60708864,
+              "Shmem": 2198528
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1084784,
+            "ppid": 1084742,
+            "start_ticks": 9530458,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20115456,
+            "pss_components_bytes": {
+              "Anon": 9777152,
+              "File": 10338304,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1084843,
+            "ppid": 1084742,
+            "start_ticks": 9530471,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 120671232,
+            "pss_components_bytes": {
+              "Anon": 47591424,
+              "File": 73077760,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 17022119936,
+          "SwapFree": 11879579648
+        },
+        "bytes": 239964160
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "7ada97adc56f5073e0189ee7d37be8ba4449d7232a6c020bc6ab6f66d505dfd1"
+      }
+    },
+    {
+      "block": 4,
+      "arm": "shipped",
+      "render_ns": 2416003028,
+      "settled_delay_ns": 10636397809,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95320578758244,
+        "end_ns": 95320627478910,
+        "processes": [
+          {
+            "pid": 1085893,
+            "ppid": 1085892,
+            "start_ticks": 9531780,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 103296000,
+            "pss_components_bytes": {
+              "Anon": 40529920,
+              "File": 60567552,
+              "Shmem": 2198528
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1085935,
+            "ppid": 1085893,
+            "start_ticks": 9531793,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20342784,
+            "pss_components_bytes": {
+              "Anon": 10039296,
+              "File": 10303488,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1085954,
+            "ppid": 1085893,
+            "start_ticks": 9531809,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 129246208,
+            "pss_components_bytes": {
+              "Anon": 56025088,
+              "File": 73219072,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 17015271424,
+          "SwapFree": 11879587840
+        },
+        "bytes": 252884992
+      },
+      "settled": {
+        "start_ns": 95330856421792,
+        "end_ns": 95330904963126,
+        "processes": [
+          {
+            "pid": 1085893,
+            "ppid": 1085892,
+            "start_ticks": 9531780,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 99097600,
+            "pss_components_bytes": {
+              "Anon": 36200448,
+              "File": 60698624,
+              "Shmem": 2198528
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1085935,
+            "ppid": 1085893,
+            "start_ticks": 9531793,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20097024,
+            "pss_components_bytes": {
+              "Anon": 9793536,
+              "File": 10303488,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1085954,
+            "ppid": 1085893,
+            "start_ticks": 9531809,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 120771584,
+            "pss_components_bytes": {
+              "Anon": 47648768,
+              "File": 73120768,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 17060073472,
+          "SwapFree": 11880464384
+        },
+        "bytes": 239966208
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "8c2a8044d2b0e2b8448d1890a5fe6e85f47019438086c5485e7be2d05a80e3b4"
+      }
+    },
+    {
+      "block": 4,
+      "arm": "default",
+      "render_ns": 2548353368,
+      "settled_delay_ns": 10602649075,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95334121352508,
+        "end_ns": 95334175259266,
+        "processes": [
+          {
+            "pid": 1087064,
+            "ppid": 1087063,
+            "start_ticks": 9533121,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102729728,
+            "pss_components_bytes": {
+              "Anon": 36749312,
+              "File": 59939840,
+              "Shmem": 6040576
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1087101,
+            "ppid": 1087064,
+            "start_ticks": 9533133,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20312064,
+            "pss_components_bytes": {
+              "Anon": 9981952,
+              "File": 10330112,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1087114,
+            "ppid": 1087064,
+            "start_ticks": 9533146,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 254730240,
+            "pss_components_bytes": {
+              "Anon": 151465984,
+              "File": 99411968,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16876802048,
+          "SwapFree": 11881058304
+        },
+        "bytes": 377772032
+      },
+      "settled": {
+        "start_ns": 95344364502707,
+        "end_ns": 95344417691569,
+        "processes": [
+          {
+            "pid": 1087064,
+            "ppid": 1087063,
+            "start_ticks": 9533121,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102373376,
+            "pss_components_bytes": {
+              "Anon": 36265984,
+              "File": 60065792,
+              "Shmem": 6040576
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1087101,
+            "ppid": 1087064,
+            "start_ticks": 9533133,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20108288,
+            "pss_components_bytes": {
+              "Anon": 9773056,
+              "File": 10335232,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1087114,
+            "ppid": 1087064,
+            "start_ticks": 9533146,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 245045248,
+            "pss_components_bytes": {
+              "Anon": 141852672,
+              "File": 99340288,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16928129024,
+          "SwapFree": 11882012672
+        },
+        "bytes": 367526912
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 18468864,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "4ad78b18131e8efe82298ea229842f251181e3c83578cfb349737467d7927147"
+      }
+    },
+    {
+      "block": 5,
+      "arm": "default",
+      "render_ns": 2410656998,
+      "settled_delay_ns": 10605892885,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95347697705775,
+        "end_ns": 95347748813153,
+        "processes": [
+          {
+            "pid": 1088113,
+            "ppid": 1088112,
+            "start_ticks": 9534493,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102561792,
+            "pss_components_bytes": {
+              "Anon": 36638720,
+              "File": 59882496,
+              "Shmem": 6040576
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1088169,
+            "ppid": 1088113,
+            "start_ticks": 9534505,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20326400,
+            "pss_components_bytes": {
+              "Anon": 10006528,
+              "File": 10319872,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1088182,
+            "ppid": 1088113,
+            "start_ticks": 9534515,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 256333824,
+            "pss_components_bytes": {
+              "Anon": 153088000,
+              "File": 99393536,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16908787712,
+          "SwapFree": 11882033152
+        },
+        "bytes": 379222016
+      },
+      "settled": {
+        "start_ns": 95357947470272,
+        "end_ns": 95357999414100,
+        "processes": [
+          {
+            "pid": 1088113,
+            "ppid": 1088112,
+            "start_ticks": 9534493,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 102238208,
+            "pss_components_bytes": {
+              "Anon": 36114432,
+              "File": 60083200,
+              "Shmem": 6040576
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1088169,
+            "ppid": 1088113,
+            "start_ticks": 9534505,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20092928,
+            "pss_components_bytes": {
+              "Anon": 9773056,
+              "File": 10319872,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1088182,
+            "ppid": 1088113,
+            "start_ticks": 9534515,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 245327872,
+            "pss_components_bytes": {
+              "Anon": 142180352,
+              "File": 99295232,
+              "Shmem": 3852288
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 16949149696,
+          "SwapFree": 11882627072
+        },
+        "bytes": 367659008
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 18468864,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "b4b8961b35425467e9a46840b75594300388d4821ba5845115d1dd061980bcb8"
+      }
+    },
+    {
+      "block": 5,
+      "arm": "shipped",
+      "render_ns": 2384020808,
+      "settled_delay_ns": 10603329240,
+      "window_logical": [
+        1200,
+        800
+      ],
+      "first": {
+        "start_ns": 95361258213598,
+        "end_ns": 95361306679935,
+        "processes": [
+          {
+            "pid": 1089234,
+            "ppid": 1089233,
+            "start_ticks": 9535851,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 103258112,
+            "pss_components_bytes": {
+              "Anon": 40480768,
+              "File": 60577792,
+              "Shmem": 2198528
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1089276,
+            "ppid": 1089234,
+            "start_ticks": 9535864,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20400128,
+            "pss_components_bytes": {
+              "Anon": 10088448,
+              "File": 10311680,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1089360,
+            "ppid": 1089234,
+            "start_ticks": 9535878,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 128892928,
+            "pss_components_bytes": {
+              "Anon": 55627776,
+              "File": 73263104,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 17037434880,
+          "SwapFree": 11882700800
+        },
+        "bytes": 252551168
+      },
+      "settled": {
+        "start_ns": 95371502809379,
+        "end_ns": 95371552426855,
+        "processes": [
+          {
+            "pid": 1089234,
+            "ppid": 1089233,
+            "start_ticks": 9535851,
+            "comm": "junban-desktop",
+            "executable": "junban-desktop",
+            "pss_bytes": 99058688,
+            "pss_components_bytes": {
+              "Anon": 36151296,
+              "File": 60707840,
+              "Shmem": 2198528
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1089276,
+            "ppid": 1089234,
+            "start_ticks": 9535864,
+            "comm": "WebKitNetworkPr",
+            "executable": "WebKitNetworkProcess",
+            "pss_bytes": 20084736,
+            "pss_components_bytes": {
+              "Anon": 9773056,
+              "File": 10311680,
+              "Shmem": 0
+            },
+            "swap_pss_bytes": 0
+          },
+          {
+            "pid": 1089360,
+            "ppid": 1089234,
+            "start_ticks": 9535878,
+            "comm": "WebKitWebProces",
+            "executable": "WebKitWebProcess",
+            "pss_bytes": 120631296,
+            "pss_components_bytes": {
+              "Anon": 47464448,
+              "File": 73164800,
+              "Shmem": 2048
+            },
+            "swap_pss_bytes": 0
+          }
+        ],
+        "host_bytes": {
+          "MemAvailable": 17074536448,
+          "SwapFree": 11883753472
+        },
+        "bytes": 239774720
+      },
+      "gpu": [
+        {
+          "executable": "junban-desktop",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia-modeset",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 3555328,
+          "gpu_mappings": [
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ]
+        },
+        {
+          "executable": "WebKitNetworkProcess",
+          "device_fds": [],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        },
+        {
+          "executable": "WebKitWebProcess",
+          "device_fds": [
+            "/dev/dri/renderD128",
+            "/dev/nvidia0",
+            "/dev/nvidiactl"
+          ],
+          "gpu_surface_pss_bytes": 0,
+          "gpu_mappings": []
+        }
+      ],
+      "window": {
+        "pixels": [
+          1200,
+          800
+        ],
+        "sha256": "86dbcedfa6e792c03a983fb2878143b6a0667ac148007bf6fa9333cdf1b44780"
+      }
+    }
+  ],
+  "comparison_default": {
+    "deb_sha256": "140e226129dd7ee90642eb8c409e327910950d5323bed8b0d2dbe06db80791d9",
+    "binary_sha256": "1605c96f6f037374ce299930d083b9f2e7d9a2ca9ccbfbb76aaa1a9ae63d4945",
+    "package": "junban",
+    "version": "0.1.0",
+    "verified_payload_files": 79,
+    "revision": "dd68303b74e6966750538e3874486a7a034c39a7"
+  },
+  "summary_mb": {
+    "default": {
+      "median": 367.53,
+      "minimum": 366.58,
+      "maximum": 369.05,
+      "wins_vs_block_default": 0,
+      "median_observed_render_ms": 2452.5
+    },
+    "shipped": {
+      "median": 239.97,
+      "minimum": 239.77,
+      "maximum": 240.49,
+      "wins_vs_block_default": 5,
+      "median_observed_render_ms": 2389.9
+    }
+  },
+  "process_medians_mb": {
+    "default": {
+      "junban-desktop": 102.24,
+      "WebKitNetworkProcess": 20.05,
+      "WebKitWebProcess": 245.05
+    },
+    "shipped": {
+      "junban-desktop": 99.06,
+      "WebKitNetworkProcess": 20.08,
+      "WebKitWebProcess": 120.77
+    }
+  },
+  "graphics_card": "NVIDIA GeForce RTX 3070",
+  "driver_version": "for x86_64  595.99.02  Release Build  (dvs-builder@U22-I3-AF05-06-2)  Wed Aug 26 05:20:50 UTC 2026",
+  "installation": "Temporary mode-0700 dpkg prefixes below a private cache directory with trusted ancestors. The shared scratch path is group-writable and would block plugins. No install policy changed. All launches checked that the installation warning was absent.",
+  "fresh_frame": "Focused installed title and executable checked by private GNOME Shell observer; per-launch window PNG sampled after the PSS checkpoint. No desktop or output capture.",
+  "target_bytes": 250000000,
+  "median_meets_target": true,
+  "comparison": "Five matched fresh launches of each ordinary uninstrumented release, alternating order by block. Capture never opened. HardwareAccelerationPolicy::Never is set on the Linux main webview before the owned-loopback navigation; capture is unchanged.",
+  "corrected_product_commit": "a48efbca22a4a0c5727099a53df0fd007fe331c3",
+  "rendered_pixel_evidence": "Independent OCR recognized both synthetic seed titles in all ten release window captures, and all fifty diagnostic captures.",
+  "physical": {
+    "status": "pending owner session",
+    "observed": "Hyprland locked=true, outputs asleep. No wake, unlock, physical launch, input or screenshot.",
+    "resume_command": "r=\"$HOME/.cache/junban-overnight\"; TMPDIR=\"$r/PhysicalRam/tmp\" JUNBAN_HEAVY_MEM=8G \"$r/bin/junban-heavy\" /usr/bin/python3 \"$r/PhysicalRam/owner-confirm.py\"",
+    "estimate": "Under five minutes in the active slot after owner unlocks.",
+    "screenshots": "window-controls/hyprland/"
+  },
+  "native_repaint": "Private X11 window controls passed: light/dark title-strip contrast, maximize/restore, keyboard focus and Quick Capture."
+}

@@ -1,0 +1,232 @@
+{
+  "basis": "Original raw series; independent application of the unchanged frozen predicates. Idle controls, if any, are taken from the separate matched disposition run.",
+  "original_report_sha256": "f86c1ca57084541de88cacf4eedaac13dca9d1baa1b4e921e02cb6620e9d0595",
+  "separate_report_sha256": "8bec2c64abdca8c7d61b8d93982d66eb60d19d5ea4bf7b5c5d5f6695ec151fe1",
+  "frozen_evaluator_sha256": "83596d5f5b17a08e7cbb9fb9d8c7d0f4f2ce81e4ba06c764a77cb598df449576",
+  "original_failed_budget_keys": [
+    "owner_delta"
+  ],
+  "original_accepted": false,
+  "separate_accepted": true,
+  "original_outliers": [
+    {
+      "source": "mcp_operations",
+      "index": 0,
+      "delta_mib": 1.7344,
+      "allowed_mib": 1.0
+    },
+    {
+      "source": "mcp_operations",
+      "index": 1,
+      "delta_mib": 1.5898,
+      "allowed_mib": 1.0
+    },
+    {
+      "source": "mcp_operations",
+      "index": 2,
+      "delta_mib": 1.4063,
+      "allowed_mib": 1.0
+    }
+  ],
+  "controls_used": 2,
+  "original_passes_without_disposition": false,
+  "evaluated_original": {
+    "decision": "durable-sqlite-state-growth",
+    "decision_allowed": true,
+    "authoritative": true,
+    "measure_memory": true,
+    "owner_delta_raw_passed": false,
+    "max_owner_delta_mib": 1.7344,
+    "idle_control_evaluations": [
+      {
+        "predicates": {
+          "owner_absolute_ceilings_passed": true,
+          "process_ok": true,
+          "no_node_ok": true,
+          "cleanup_ok": true,
+          "idle_growth_within_threshold": true
+        },
+        "passed": true,
+        "owner_delta": {
+          "after_current_mib": 4.8633,
+          "before_current_mib": 5.5469,
+          "owner_delta_allowed_mib": 1.0,
+          "owner_delta_mib": 0.6836,
+          "owner_delta_raw_passed": true,
+          "owner_delta_signed_mib": -0.6836,
+          "owner_delta_threshold_rule": "max(1 MiB, 15% of baseline current)",
+          "owner_delta_growth_mib": 0.0,
+          "owner_delta_growth_within_threshold": true
+        },
+        "reason": "idle_control_flat"
+      },
+      {
+        "predicates": {
+          "owner_absolute_ceilings_passed": true,
+          "process_ok": true,
+          "no_node_ok": true,
+          "cleanup_ok": true,
+          "idle_growth_within_threshold": true
+        },
+        "passed": true,
+        "owner_delta": {
+          "after_current_mib": 5.2305,
+          "before_current_mib": 5.2344,
+          "owner_delta_allowed_mib": 1.0,
+          "owner_delta_mib": 0.0039,
+          "owner_delta_raw_passed": true,
+          "owner_delta_signed_mib": -0.0039,
+          "owner_delta_threshold_rule": "max(1 MiB, 15% of baseline current)",
+          "owner_delta_growth_mib": 0.0,
+          "owner_delta_growth_within_threshold": true
+        },
+        "reason": "idle_control_flat"
+      }
+    ],
+    "failing_sample_evaluations": [
+      {
+        "source": "mcp_operations",
+        "index": 0,
+        "owner_delta_growth_mib": 1.7344,
+        "predicates": {
+          "owner_absolute_ceilings_passed": true,
+          "process_ok": true,
+          "no_node_ok": true,
+          "memory_stat_before_present": true,
+          "memory_stat_after_present": true,
+          "sqlite_before_present": true,
+          "sqlite_after_present": true,
+          "durable_db_wal_grew": true,
+          "file_cache_grew": true,
+          "anon_growth_bounded": true,
+          "composition_covers_delta": true,
+          "sample_explained": true
+        },
+        "passed": true,
+        "reason": "explained_durable_sqlite_state_growth",
+        "composition": {
+          "file_before_bytes": 651264,
+          "file_after_bytes": 1830912,
+          "file_delta_mib": 1.125,
+          "anon_before_bytes": 3477504,
+          "anon_after_bytes": 4075520,
+          "anon_delta_mib": 0.5703,
+          "explained_mib": 1.6953,
+          "owner_delta_mib": 1.7344,
+          "sqlite_before_durable_bytes": 606208,
+          "sqlite_after_durable_bytes": 1785856,
+          "sqlite_db_before_bytes": 606208,
+          "sqlite_db_after_bytes": 761856,
+          "sqlite_wal_before_bytes": 0,
+          "sqlite_wal_after_bytes": 1024000,
+          "anon_growth_bound_mib": 0.75,
+          "composition_slack_mib": 0.25,
+          "composition_coverage_ratio": 0.7
+        }
+      },
+      {
+        "source": "mcp_operations",
+        "index": 1,
+        "owner_delta_growth_mib": 1.5898,
+        "predicates": {
+          "owner_absolute_ceilings_passed": true,
+          "process_ok": true,
+          "no_node_ok": true,
+          "memory_stat_before_present": true,
+          "memory_stat_after_present": true,
+          "sqlite_before_present": true,
+          "sqlite_after_present": true,
+          "durable_db_wal_grew": true,
+          "file_cache_grew": true,
+          "anon_growth_bounded": true,
+          "composition_covers_delta": true,
+          "sample_explained": true
+        },
+        "passed": true,
+        "reason": "explained_durable_sqlite_state_growth",
+        "composition": {
+          "file_before_bytes": 651264,
+          "file_after_bytes": 1855488,
+          "file_delta_mib": 1.1484,
+          "anon_before_bytes": 3469312,
+          "anon_after_bytes": 3973120,
+          "anon_delta_mib": 0.4805,
+          "explained_mib": 1.6289,
+          "owner_delta_mib": 1.5898,
+          "sqlite_before_durable_bytes": 606208,
+          "sqlite_after_durable_bytes": 1785856,
+          "sqlite_db_before_bytes": 606208,
+          "sqlite_db_after_bytes": 761856,
+          "sqlite_wal_before_bytes": 0,
+          "sqlite_wal_after_bytes": 1024000,
+          "anon_growth_bound_mib": 0.75,
+          "composition_slack_mib": 0.25,
+          "composition_coverage_ratio": 0.7
+        }
+      },
+      {
+        "source": "mcp_operations",
+        "index": 2,
+        "owner_delta_growth_mib": 1.4063,
+        "predicates": {
+          "owner_absolute_ceilings_passed": true,
+          "process_ok": true,
+          "no_node_ok": true,
+          "memory_stat_before_present": true,
+          "memory_stat_after_present": true,
+          "sqlite_before_present": true,
+          "sqlite_after_present": true,
+          "durable_db_wal_grew": true,
+          "file_cache_grew": true,
+          "anon_growth_bounded": true,
+          "composition_covers_delta": true,
+          "sample_explained": true
+        },
+        "passed": true,
+        "reason": "explained_durable_sqlite_state_growth",
+        "composition": {
+          "file_before_bytes": 651264,
+          "file_after_bytes": 1830912,
+          "file_delta_mib": 1.125,
+          "anon_before_bytes": 3481600,
+          "anon_after_bytes": 4083712,
+          "anon_delta_mib": 0.5742,
+          "explained_mib": 1.6992,
+          "owner_delta_mib": 1.4063,
+          "sqlite_before_durable_bytes": 606208,
+          "sqlite_after_durable_bytes": 1785856,
+          "sqlite_db_before_bytes": 606208,
+          "sqlite_db_after_bytes": 761856,
+          "sqlite_wal_before_bytes": 0,
+          "sqlite_wal_after_bytes": 1024000,
+          "anon_growth_bound_mib": 0.75,
+          "composition_slack_mib": 0.25,
+          "composition_coverage_ratio": 0.7
+        }
+      }
+    ],
+    "predicates": {
+      "raw_owner_delta_passed": false,
+      "explicit_decision_present": true,
+      "decision_recognized": true,
+      "decision_identity": "durable-sqlite-state-growth",
+      "authoritative": true,
+      "owner_absolute_ceilings_passed": true,
+      "process_no_node_cleanup_ok": true,
+      "idle_controls_recorded": true,
+      "idle_controls_flat": true,
+      "second_idle_sample_flat": true,
+      "every_failing_sample_explained": true,
+      "growth_outliers_present_or_decrease_only": true,
+      "decision_resolves_only_owner_delta_gate": true,
+      "cannot_waive_absolute_ceilings": true
+    },
+    "owner_delta_effective_passed": true,
+    "disposition_applied": true,
+    "disposition_passed": true,
+    "warning": "WARNING: owner_delta raw threshold FAILED but explicit decision 'durable-sqlite-state-growth' disposition PASSED after idle-host controls and objective durable SQLite state/file-cache predicates. Absolute 24/32 MiB ceilings and all other gates remain mandatory.",
+    "reason": "raw_failed_explained_durable_sqlite_state_growth",
+    "growth_outlier_count": 3
+  },
+  "overall_automation_passed": true
+}

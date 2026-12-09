@@ -1,12 +1,13 @@
-//! In-process router tests for the Phase 2 HTTP/SSE surface.
+//! In-process router tests for the HTTP and SSE interfaces.
 
 use std::{
     convert::Infallible,
     env, fs,
     net::SocketAddr,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant, SystemTime},
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering},
+    task::Context,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -17,66 +18,140 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use jiff::{Timestamp, ToSpan};
-use junban_app::{CommittedMutation, EventType, Repository, ResourceRef, ResyncScope};
-use junban_domain::{OperationId, TaskId, UncompleteOutcome};
-use junban_storage::ProfileOwner;
+use junban_app::{AppError, CommittedMutation, EventType, Repository, ResourceRef, ResyncScope};
+use junban_domain::{OperationId, TaskId, UncompleteOutcome, parse_backup_envelope};
+use junban_storage::{ProfileOwner, RecoveryOwner};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use self::ai_chat::{
+    ai_sse_envelopes, blocking_chat_fixture, configure_loopback_ai_session,
+    exact_auto_schedule_apply_fixture, fragmented_chat_fixture, fragmented_chat_socket,
+    provider_tool_frame, seed_ai_response_preflight,
+};
 use super::*;
 use crate::reminder_wake::{
     REMINDER_OVERDUE_WAKE_THROTTLE, REMINDER_WAKE_EVENT_TYPE, start_reminder_coordinator,
 };
 use crate::sse::{MAX_SSE_CONNECTIONS, send_event};
 
+#[path = "tests_api/ai_chat.rs"]
+mod ai_chat;
+
+#[path = "tests_api/ai_response_actions.rs"]
+mod ai_response_action_tests;
+
+#[path = "tests_api/ai_authority.rs"]
+mod ai_authority;
+
+#[path = "tests_api/automatic_backups.rs"]
+mod automatic_backups;
+
+#[path = "tests_api/optional_authority.rs"]
+mod optional_authority;
+
+#[path = "tests_api/rc_preferences.rs"]
+mod rc_preferences;
+#[path = "tests_api/recovery.rs"]
+mod recovery;
+
+#[path = "tests_api/tests_voice_api.rs"]
+mod voice_api_tests;
+
 const HOST: &str = "127.0.0.1:4219";
-static TEST_CONTEXT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const TOKEN: &str = "test-token-that-is-never-written-to-runtime-metadata";
 
 struct TestContext {
-    directory: PathBuf,
-    _owner: ProfileOwner,
-    state: ServerState,
+    // Drop the router and its state before releasing the profile owner.
     app: Router,
+    state: ServerState,
+    _owner: ProfileOwner,
+    directory: PathBuf,
+    preserve_directory: bool,
+    // Field drop order also keeps SQLite and the static asset directory closed
+    // before removing the fixture tree on Windows.
+    cleanup: TestDirectoryCleanup,
+}
+
+#[derive(Default)]
+struct TestDirectoryCleanup(Option<PathBuf>);
+
+impl Drop for TestDirectoryCleanup {
+    fn drop(&mut self) {
+        if let Some(directory) = &self.0 {
+            let _ = fs::remove_dir_all(directory);
+        }
+    }
 }
 
 impl TestContext {
     fn new() -> Self {
-        let directory = env::temp_dir().join(format!(
-            "junban-server-test-{}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            TEST_CONTEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
+        let directory = crate::temp_dir::unique_temp("server");
         let web_dir = directory.join("web");
         fs::create_dir_all(web_dir.join("assets")).unwrap();
         fs::write(web_dir.join("index.html"), "<main>Junban shell</main>").unwrap();
         fs::write(web_dir.join("assets/app.js"), "console.log('ui')").unwrap();
-        let owner = ProfileOwner::open(directory.join("profile")).unwrap();
-        let state = ServerState::new(owner.repository(), TOKEN.to_owned(), [HOST.to_owned()]);
-        let app = router(state.clone(), web_dir);
+        Self::open(directory)
+    }
+
+    fn open(directory: PathBuf) -> Self {
+        let profile_dir = directory.join("profile");
+        let owner = ProfileOwner::open(&profile_dir).unwrap();
+        let state = ServerState::new(
+            owner.repository(),
+            TOKEN.to_owned(),
+            [HOST.to_owned()],
+            profile_dir,
+        )
+        .unwrap();
+        // One server "today" for the whole test, even if the run crosses midnight.
+        state.pin_temporal(junban_app::TemporalContext::sample_now());
+        let app = router(state.clone(), directory.join("web"));
         Self {
-            directory,
-            _owner: owner,
-            state,
             app,
+            state,
+            _owner: owner,
+            directory,
+            preserve_directory: false,
+            cleanup: TestDirectoryCleanup::default(),
         }
+    }
+
+    /// Release the owner before returning its directory for offline edits or restart.
+    fn into_directory(mut self) -> PathBuf {
+        self.preserve_directory = true;
+        std::mem::take(&mut self.directory)
+    }
+
+    fn reopen(self) -> Self {
+        Self::open(self.into_directory())
     }
 
     async fn request(&self, request: axum::http::Request<Body>) -> Response {
         self.app.clone().oneshot(request).await.unwrap()
     }
 
+    /// The server-local civil date this context's routes evaluate against.
+    fn today(&self) -> jiff::civil::Date {
+        self.state.temporal().sampled_completion_date
+    }
+
+    async fn event_uri(&self, since: u64) -> String {
+        let sync = self.state.service.get_sync_state().await.unwrap();
+        format!(
+            "/api/v1/events?event_epoch={}&since={since}",
+            sync.event_epoch
+        )
+    }
+
     async fn open_sse(&self) -> Response {
+        let uri = self.event_uri(0).await;
         let response = self
             .request(
-                authenticated(Method::GET, "/api/v1/events")
+                authenticated(Method::GET, &uri)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -118,7 +193,9 @@ impl TestContext {
 
 impl Drop for TestContext {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.directory);
+        if !self.preserve_directory {
+            self.cleanup.0 = Some(std::mem::take(&mut self.directory));
+        }
     }
 }
 
@@ -208,6 +285,92 @@ async fn list_titles(context: &TestContext, query: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn body_limits_are_route_specific_and_transfer_uploads_pass_the_ordinary_ceiling() {
+    let context = TestContext::new();
+
+    let ordinary = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/tasks"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "title": "x".repeat(MAX_BODY_BYTES) }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(ordinary.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    let transfer_body = json!({
+        "format": "markdown",
+        "content": " ".repeat(MAX_BODY_BYTES + 32 * 1024),
+    })
+    .to_string();
+    assert!(transfer_body.len() > MAX_BODY_BYTES);
+    assert!(transfer_body.len() < MAX_TRANSFER_BODY_BYTES);
+    let transfer = context
+        .request(
+            authenticated(Method::POST, "/api/v1/imports/preview")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(transfer_body))
+                .unwrap(),
+        )
+        .await;
+    assert_ne!(
+        transfer.status(),
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "the transfer extractor must receive bodies above the ordinary ceiling"
+    );
+
+    let oversized_transfer = context
+        .request(
+            authenticated(Method::POST, "/api/v1/imports/preview")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "format": "markdown",
+                        "content": "x".repeat(MAX_TRANSFER_BODY_BYTES),
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(oversized_transfer.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[test]
+fn normal_owner_startup_constructs_no_ai_or_speech_provider_client() {
+    let context = TestContext::new();
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+    assert!(!context.state.ai_runtime().provider_client_constructed());
+    assert!(!context.state.ai_runtime().has_runtime());
+    assert!(context.state.ai_runtime().is_accepting());
+    assert_eq!(context.state.speech_provider_client_construct_calls(), 0);
+    assert!(!context.state.speech_runtime().runtime_constructed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn server_ai_shutdown_lifecycle_is_idempotent() {
+    let context = TestContext::new();
+    let guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 4)
+        .expect("register");
+    drop(guard);
+    context
+        .state
+        .shutdown_ai_runtime(Duration::from_secs(1))
+        .await;
+    context
+        .state
+        .shutdown_ai_runtime(Duration::from_secs(1))
+        .await;
+    assert!(!context.state.ai_runtime().has_runtime());
+    assert!(!context.state.ai_runtime().is_accepting());
+}
+
+#[tokio::test]
 async fn health_is_unauthenticated_and_security_headers_are_global() {
     let context = TestContext::new();
     let response = context
@@ -271,6 +434,30 @@ async fn bearer_authentication_and_bounded_limiter_fail_closed() {
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(json(limited).await["error"]["retryable"], true);
 
+    // A flood of bad bearers is still answered, but only counted, not recorded one by one.
+    for _ in 0..50 {
+        let again = context
+            .request(
+                request(Method::GET, "/api/v1/tasks")
+                    .header(header::AUTHORIZATION, "Bearer wrong-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+    let entries = context.state.diagnostics.snapshot();
+    let recorded = |code: &str| -> Vec<_> {
+        let matching = entries.iter().filter(|entry| entry.code == code);
+        matching.collect()
+    };
+    assert_eq!(recorded("authentication_required").len(), AUTH_ATTEMPTS);
+    let limited = recorded("auth_rate_limited");
+    assert_eq!(limited.len(), 2, "{limited:?}");
+    assert!(limited[0].request_id.is_some());
+    assert_eq!(limited[1].request_id, None);
+    assert!(limited[1].message.starts_with("50 more "), "{limited:?}");
+
     let valid = context
         .request(
             authenticated(Method::GET, "/api/v1/tasks")
@@ -333,6 +520,161 @@ async fn body_limit_and_validation_errors_have_matching_request_ids() {
 }
 
 #[tokio::test]
+async fn mutation_epoch_fences_writes_without_consuming_the_operation_key() {
+    let context = TestContext::new();
+    let sync = get_json(&context, "/api/v1/sync-state").await.1;
+    let epoch = sync["event_epoch"].as_str().unwrap();
+    let operation = Uuid::new_v4().to_string();
+    let submit = |epoch: &str| {
+        operation_header_key(authenticated(Method::POST, "/api/v1/tasks"), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-junban-event-epoch", epoch)
+            .body(Body::from(r#"{"title":"Check saved task"}"#))
+            .unwrap()
+    };
+    let stale = context.request(submit("previous-workspace")).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(json(stale).await["error"]["code"], "event_reset_required");
+    let accepted = context.request(submit(epoch)).await;
+    assert_eq!(accepted.status(), StatusCode::CREATED);
+    let replay = context.request(submit(epoch)).await;
+    assert_eq!(json(accepted).await, json(replay).await);
+    assert_eq!(
+        list_titles(&context, "search=Check").await,
+        ["Check saved task"]
+    );
+}
+
+#[tokio::test]
+async fn task_date_error_names_only_the_field_not_the_input() {
+    let context = TestContext::new();
+    let response = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/tasks"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"title":"task","due_date":"private-canary"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = json(response).await;
+    assert_eq!(
+        body["error"]["fields"]["due_date"],
+        "use a real YYYY-MM-DD date"
+    );
+    assert!(!body.to_string().contains("private-canary"));
+}
+
+#[tokio::test]
+async fn capture_names_the_project_it_could_not_choose_and_saves_nothing() {
+    let context = TestContext::new();
+    let post = |uri: &str, body: Value| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let capture = |input: &str| post("/api/v1/tasks/capture", json!({ "input": input }));
+
+    let unknown = context.request(capture("Send invoice +Wrk")).await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let unknown = json(unknown).await;
+    assert_eq!(unknown["error"]["message"], "Unknown project \"Wrk\".");
+    assert_eq!(unknown["error"]["fields"]["project"], "matches nothing");
+
+    for name in ["Work", "work"] {
+        let project = post(
+            "/api/v1/projects",
+            json!({ "name": name, "color": "#112233" }),
+        );
+        assert_eq!(context.request(project).await.status(), StatusCode::CREATED);
+    }
+    let ambiguous = context.request(capture("Send invoice +WORK")).await;
+    assert_eq!(ambiguous.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let ambiguous = json(ambiguous).await;
+    assert_eq!(
+        ambiguous["error"]["message"],
+        "Ambiguous project name \"WORK\"."
+    );
+    assert_eq!(
+        ambiguous["error"]["fields"]["project"],
+        "matches more than one"
+    );
+    assert!(list_titles(&context, "").await.is_empty());
+}
+
+#[tokio::test]
+async fn parser_metadata_is_opt_in_and_uses_browser_offsets() {
+    let context = TestContext::new();
+    let input = "𝄞 rehearsal 2090-07-21 p2";
+    let parse = |body: Value| {
+        authenticated(Method::POST, "/api/v1/parse/quick-entry")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let plain = json(context.request(parse(json!({"input": input}))).await).await;
+    assert!(plain.get("tokens").is_none() && plain.get("as_of_date").is_none());
+    let with_tokens = context
+        .request(parse(json!({"input": input, "include_tokens": true})))
+        .await;
+    assert_eq!(with_tokens.status(), StatusCode::OK);
+    let mut rich = json(with_tokens).await;
+    let fields = rich.as_object_mut().unwrap();
+    let tokens = fields.remove("tokens").unwrap();
+    let date = fields.remove("as_of_date").unwrap();
+    assert!(date.as_str().unwrap().parse::<jiff::civil::Date>().is_ok());
+    assert_eq!(rich["due_date"], "2090-07-21");
+    assert_eq!(rich, plain);
+    let offset = "𝄞 rehearsal ".encode_utf16().count();
+    assert_eq!(
+        tokens,
+        json!([
+            {"field": "due_date", "start": offset, "end": offset + 10},
+            {"field": "priority", "start": offset + 11, "end": offset + 13},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn import_fingerprint_conflict_reports_only_the_known_remedy() {
+    let context = TestContext::new();
+    let preview = context
+        .request(
+            authenticated(Method::POST, "/api/v1/imports/preview")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"format":"markdown","content":"- [ ] Original"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let fingerprint = json(preview).await["content_fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let apply = context.request(
+        operation_header(authenticated(Method::POST, "/api/v1/imports/apply"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({
+                "format": "markdown", "content": "- [ ] Different", "fingerprint": fingerprint
+            }).to_string()))
+            .unwrap()
+    ).await;
+    assert_eq!(apply.status(), StatusCode::CONFLICT);
+    let error = json(apply).await;
+    assert_eq!(error["error"]["code"], "conflict");
+    assert_eq!(
+        error["error"]["fields"]["fingerprint"],
+        "The file changed. Preview it again."
+    );
+    assert!(list_titles(&context, "search=Different").await.is_empty());
+}
+
+#[tokio::test]
 async fn p2_api_001_client_generated_create_id_is_rejected() {
     let context = TestContext::new();
     let response = context
@@ -347,6 +689,33 @@ async fn p2_api_001_client_generated_create_id_is_rejected() {
         .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json(response).await["error"]["code"], "invalid_json");
+}
+
+#[tokio::test]
+async fn conditional_task_patch_replays_but_rejects_a_stale_new_edit() {
+    let context = TestContext::new();
+    let created = create_task(&context, "draft base").await;
+    let uri = format!("/api/v1/tasks/{}", task_id_from(&created));
+    let revision = &created["event"]["snapshot"]["task"]["revision"];
+    let patch = |operation: &str, title: &str| {
+        operation_header_key(authenticated(Method::PATCH, &uri), operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"title":title,"expected_revision":revision}).to_string(),
+            ))
+            .unwrap()
+    };
+    let id = Uuid::new_v4().to_string();
+    let original = context.request(patch(&id, "saved")).await;
+    assert_eq!(original.status(), StatusCode::OK);
+    let replay = context.request(patch(&id, "saved")).await;
+    assert_eq!(json(original).await, json(replay).await);
+    let stale = context
+        .request(patch(&Uuid::new_v4().to_string(), "stale draft"))
+        .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(json(stale).await["error"]["code"], "conflict");
+    assert_eq!(get_json(&context, &uri).await.1["title"], "saved");
 }
 
 #[tokio::test]
@@ -490,20 +859,26 @@ async fn p3_final_002_uncomplete_outcomes_are_serialized_and_replayed_exactly() 
 }
 
 #[tokio::test]
-async fn task_list_response_exposes_the_server_civil_date_used_for_views() {
+async fn date_relative_reads_use_the_server_civil_date() {
     let context = TestContext::new();
-    let expected = crate::routes::server_as_of_date().to_string();
+    let pinned = jiff::civil::date(2030, 1, 15);
+    context.state.pin_temporal(junban_app::TemporalContext::new(
+        pinned,
+        jiff::tz::TimeZone::UTC,
+    ));
 
-    let (status, response) = get_json(&context, "/api/v1/tasks?view=today").await;
-
+    let (status, tasks) = get_json(&context, "/api/v1/tasks?view=today").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(response["as_of_date"], expected);
+    assert_eq!(tasks["as_of_date"], "2030-01-15");
+    let (status, plan) = get_json(&context, "/api/v1/planning/daily").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(plan["as_of_date"], "2030-01-15");
 }
 
 #[tokio::test]
 async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
     let context = TestContext::new();
-    let today = crate::routes::server_as_of_date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
     let tomorrow = today.checked_add(1.day()).unwrap();
 
@@ -561,6 +936,12 @@ async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
         list_titles(&context, "view=today").await,
         ["Overdue", "Today"]
     );
+    // Only Today reports the day's progress. "Recent completed" was finished just now and
+    // has no priority: filters narrow the list, not the count.
+    let (_, today_page) = get_json(&context, "/api/v1/tasks?view=today&priority=1").await;
+    assert_eq!(today_page["completed_today"], 1);
+    let (_, inbox_page) = get_json(&context, "/api/v1/tasks?view=inbox").await;
+    assert!(inbox_page.get("completed_today").is_none());
     assert_eq!(
         list_titles(&context, "view=upcoming").await,
         ["Future", "Overdue"]
@@ -690,6 +1071,69 @@ async fn opaque_cursor_binds_sort_and_rejects_tamper() {
 }
 
 #[tokio::test]
+async fn title_cursor_pages_maximum_length_titles_and_ties_exactly_once() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use junban_domain::MAX_TASK_TITLE_CHARS;
+
+    let context = TestContext::new();
+    let ascii = "a".repeat(MAX_TASK_TITLE_CHARS);
+    // Control characters expand to six JSON bytes each; also exercise backslashes and quotes.
+    let escaped = format!("b\\\"{}", "\u{0001}".repeat(MAX_TASK_TITLE_CHARS - 3));
+    let multibyte = "🦀".repeat(MAX_TASK_TITLE_CHARS);
+    let mut expected = Vec::new();
+    for title in [&multibyte, &escaped, &ascii, &multibyte, &escaped, &ascii] {
+        let created = create_task(&context, title).await;
+        expected.push((title.as_str(), task_id_from(&created).to_owned()));
+    }
+    expected.sort_unstable();
+
+    let mut path = "/api/v1/tasks?sort=title_asc&limit=1".to_owned();
+    for (index, (title, id)) in expected.iter().enumerate() {
+        let response = context
+            .request(
+                authenticated(Method::GET, &path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK, "page {index}");
+        let page = json(response).await;
+        let tasks = page["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0]["title"].as_str(), Some(*title));
+        assert_eq!(tasks[0]["id"].as_str(), Some(id.as_str()));
+        if index + 1 == expected.len() {
+            assert!(page["next_cursor"].is_null());
+        } else {
+            let cursor = page["next_cursor"].as_str().expect("next page");
+            path = format!("/api/v1/tasks?sort=title_asc&limit=1&cursor={cursor}");
+        }
+    }
+
+    // A forged title can exceed the domain limit without exceeding the transport cap.
+    let invalid = URL_SAFE_NO_PAD.encode(
+        json!({
+            "sort": "title_asc",
+            "sort_value": "x".repeat(MAX_TASK_TITLE_CHARS + 1),
+            "task_id": expected[0].1,
+        })
+        .to_string(),
+    );
+    let response = context
+        .request(
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/tasks?sort=title_asc&limit=1&cursor={invalid}"),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(json(response).await["error"]["code"], "validation_error");
+}
+
+#[tokio::test]
 async fn bulk_cap_and_move_keep_only_paths() {
     let context = TestContext::new();
     let mut ids = Vec::new();
@@ -774,6 +1218,159 @@ async fn p2_api_004_nested_bulk_rejects_outer_and_action_typos() {
     assert_eq!(
         schema["properties"]["action"]["$ref"],
         "#/components/schemas/BulkActionDto"
+    );
+}
+
+async fn undo_route(context: &TestContext, source_operation_id: &str) -> Response {
+    context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/operations/{source_operation_id}/undo"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+}
+
+async fn read_json(context: &TestContext, uri: &str) -> Value {
+    let response = context
+        .request(authenticated(Method::GET, uri).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(response.status(), StatusCode::OK, "GET {uri}");
+    json(response).await
+}
+
+async fn committed_operation(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await["event"]["operation_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn catalog_edits_persist_for_projects_sections_tags_templates_and_filters() {
+    let context = TestContext::new();
+    for (uri, payload) in [
+        (
+            "/api/v1/projects",
+            json!({ "name": "Work", "color": "#112233" }),
+        ),
+        (
+            "/api/v1/tags",
+            json!({ "name": "rust", "color": "#223344" }),
+        ),
+        (
+            "/api/v1/templates",
+            json!({ "name": "Bug", "title": "Fix {{area}}" }),
+        ),
+        (
+            "/api/v1/saved_filters",
+            json!({ "name": "Mine", "query": "priority:1" }),
+        ),
+    ] {
+        let created = mutate_json(&context, Method::POST, uri, payload, None).await;
+        assert_eq!(created.status(), StatusCode::CREATED, "POST {uri}");
+    }
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let project_id = catalog["projects"][0]["id"].as_str().unwrap().to_owned();
+    let created = mutate_json(
+        &context,
+        Method::POST,
+        "/api/v1/sections",
+        json!({ "project_id": project_id, "name": "Todo" }),
+        None,
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let id = |kind: &str| catalog[kind][0]["id"].as_str().unwrap().to_owned();
+
+    for (uri, payload) in [
+        (
+            format!("/api/v1/projects/{}", id("projects")),
+            json!({ "name": "Home", "color": "#445566", "favorite": true, "archived": true }),
+        ),
+        (
+            format!("/api/v1/sections/{}", id("sections")),
+            json!({ "name": "Doing", "collapsed": true }),
+        ),
+        (
+            format!("/api/v1/tags/{}", id("tags")),
+            json!({ "name": "go", "color": "#556677" }),
+        ),
+        (
+            format!("/api/v1/templates/{}", id("templates")),
+            json!({
+                "name": "Chore",
+                "title": "Do {{thing}}",
+                "priority": 2,
+                "tag_names": ["go"],
+                "project_id": project_id
+            }),
+        ),
+        (
+            format!("/api/v1/saved_filters/{}", id("saved_filters")),
+            json!({ "name": "Theirs", "query": "priority:2", "color": "#667788" }),
+        ),
+    ] {
+        let patched = mutate_json(&context, Method::PATCH, &uri, payload, None).await;
+        assert_eq!(patched.status(), StatusCode::OK, "PATCH {uri}");
+    }
+
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let project = &catalog["projects"][0];
+    assert_eq!(
+        (
+            &project["name"],
+            &project["color"],
+            &project["favorite"],
+            &project["archived"]
+        ),
+        (
+            &json!("Home"),
+            &json!("#445566"),
+            &json!(true),
+            &json!(true)
+        )
+    );
+    let section = &catalog["sections"][0];
+    assert_eq!(
+        (
+            &section["name"],
+            &section["collapsed"],
+            &section["project_id"]
+        ),
+        (&json!("Doing"), &json!(true), &json!(project_id))
+    );
+    let tag = &catalog["tags"][0];
+    assert_eq!(
+        (&tag["name"], &tag["color"]),
+        (&json!("go"), &json!("#556677"))
+    );
+    let template = &catalog["templates"][0];
+    assert_eq!(
+        (
+            &template["name"],
+            &template["title"],
+            &template["priority"],
+            &template["tag_names"],
+            &template["project_id"]
+        ),
+        (
+            &json!("Chore"),
+            &json!("Do {{thing}}"),
+            &json!(2),
+            &json!(["go"]),
+            &json!(project_id)
+        )
+    );
+    let filter = &catalog["saved_filters"][0];
+    assert_eq!(
+        (&filter["name"], &filter["query"], &filter["color"]),
+        (&json!("Theirs"), &json!("priority:2"), &json!("#667788"))
     );
 }
 
@@ -875,25 +1472,76 @@ async fn catalog_comments_relations_activity_undo_and_parsers() {
     let activity = json(activity).await;
     assert!(!activity["activity"].as_array().unwrap().is_empty());
 
-    let undo = context
-        .request(
-            operation_header(authenticated(
-                Method::POST,
-                &format!("/api/v1/operations/{source_op}/undo"),
-            ))
-            .body(Body::empty())
-            .unwrap(),
+    // Undoing the task's creation would also delete the comment and relation added
+    // since, so it must conflict and leave them in place.
+    let comments_uri = format!("/api/v1/tasks/{task_id}/comments");
+    let undo = undo_route(&context, &source_op).await;
+    assert_eq!(undo.status(), StatusCode::CONFLICT);
+    let original = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(original[0]["content"], "hello");
+    let comment_id = original[0]["id"].as_str().unwrap().to_owned();
+    let comment_uri = format!("/api/v1/comments/{comment_id}");
+
+    let edit = committed_operation(
+        mutate_json(
+            &context,
+            Method::PATCH,
+            &comment_uri,
+            json!({ "content": "edited" }),
+            None,
         )
-        .await;
-    // Creating later comments/relations may invalidate post-image; accept ok or conflict.
-    assert!(
-        matches!(
-            undo.status(),
-            StatusCode::OK | StatusCode::CONFLICT | StatusCode::NOT_FOUND
-        ),
-        "undo status {}",
-        undo.status()
+        .await,
+    )
+    .await;
+    assert_eq!(
+        read_json(&context, &comments_uri).await["comments"][0]["content"],
+        "edited"
     );
+    assert_eq!(undo_route(&context, &edit).await.status(), StatusCode::OK);
+    let restored = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(
+        (
+            &restored[0]["id"],
+            &restored[0]["content"],
+            &restored[0]["created_at"]
+        ),
+        (
+            &original[0]["id"],
+            &original[0]["content"],
+            &original[0]["created_at"]
+        )
+    );
+    assert_eq!(restored.as_array().unwrap().len(), 1);
+
+    let delete = committed_operation(
+        context
+            .request(
+                operation_header(authenticated(Method::DELETE, &comment_uri))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await,
+    )
+    .await;
+    assert_eq!(
+        read_json(&context, &comments_uri).await["comments"],
+        json!([])
+    );
+    assert_eq!(undo_route(&context, &delete).await.status(), StatusCode::OK);
+    let restored = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(
+        (
+            &restored[0]["id"],
+            &restored[0]["content"],
+            &restored[0]["created_at"]
+        ),
+        (
+            &original[0]["id"],
+            &original[0]["content"],
+            &original[0]["created_at"]
+        )
+    );
+    assert_eq!(restored.as_array().unwrap().len(), 1);
 
     let quick = context
         .request(
@@ -996,7 +1644,7 @@ async fn api_fallback_never_returns_spa_html_and_static_bootstrap_is_public() {
 
     let invalid_query = context
         .request(
-            authenticated(Method::GET, "/api/v1/events?since=bad")
+            authenticated(Method::GET, "/api/v1/tasks?limit=bad")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1016,20 +1664,337 @@ async fn api_fallback_never_returns_spa_html_and_static_bootstrap_is_public() {
 }
 
 #[tokio::test]
+async fn http_bounds_static_assets_support_head_ranges_and_revalidation() {
+    let context = TestContext::new();
+    let path = "/assets/app.js";
+    let head = context
+        .request(request(Method::HEAD, path).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(head.headers()[header::CONTENT_LENGTH], "17");
+    let last_modified = head.headers()[header::LAST_MODIFIED].clone();
+    assert!(response_bytes(head).await.is_empty());
+
+    let range = context
+        .request(
+            request(Method::GET, path)
+                .header(header::RANGE, "bytes=0-6")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(range.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(range.headers()[header::CONTENT_RANGE], "bytes 0-6/17");
+    assert_eq!(response_bytes(range).await, b"console");
+
+    let revalidated = context
+        .request(
+            request(Method::GET, path)
+                .header(header::IF_MODIFIED_SINCE, last_modified)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+}
+
+#[tokio::test]
+async fn static_bundle_encodings_share_a_url_but_not_lengths_or_cached_variants() {
+    let context = TestContext::new();
+    let path = "/assets/entry-ab_CD-Ef.js";
+    let root = context.directory.join("web/assets");
+    fs::write(root.join("entry-ab_CD-Ef.js"), b"console.log(1)").unwrap();
+    let gzip = [
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 75, 206, 207, 43, 206, 207, 73, 213, 203, 201, 79, 215,
+        48, 212, 4, 0, 104, 254, 1, 67, 14, 0, 0, 0,
+    ];
+    fs::write(root.join("entry-ab_CD-Ef.js.gz"), gzip).unwrap();
+    let original = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(root.join("entry-ab_CD-Ef.js"))
+        .unwrap()
+        .set_modified(original)
+        .unwrap();
+    for (accept, compressed) in [
+        ("gzip, deflate, br", true),
+        ("br, GZip;q=0.5", true),
+        ("*;q=1, gzip;q=0", false),
+        ("identity;q=1, gzip;q=0.5", false),
+        ("br", false),
+    ] {
+        let response = context
+            .request(
+                request(Method::GET, path)
+                    .header(header::ACCEPT_ENCODING, accept)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::VARY], "Accept-Encoding");
+        assert_eq!(
+            response.headers()[header::LAST_MODIFIED] == httpdate::fmt_http_date(original),
+            !compressed
+        );
+        assert!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .ends_with("javascript")
+        );
+        assert!(
+            response.headers()[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .map(|v| v.as_bytes()),
+            compressed.then_some(b"gzip".as_slice()),
+        );
+        let expected: &[u8] = if compressed { &gzip } else { b"console.log(1)" };
+        assert_eq!(
+            response.headers()[header::CONTENT_LENGTH],
+            expected.len().to_string()
+        );
+        assert_eq!(response_bytes(response).await, expected);
+    }
+    let negotiate = |method| request(method, path).header(header::ACCEPT_ENCODING, "gzip");
+    let head = context
+        .request(negotiate(Method::HEAD).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(head.headers()[header::CONTENT_ENCODING], "gzip");
+    assert_eq!(
+        head.headers()[header::CONTENT_LENGTH],
+        gzip.len().to_string()
+    );
+    let modified = head.headers()[header::LAST_MODIFIED].clone();
+    assert!(response_bytes(head).await.is_empty());
+    let revalidated = context
+        .request(
+            negotiate(Method::GET)
+                .header(header::IF_MODIFIED_SINCE, modified)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(revalidated.headers()[header::VARY], "Accept-Encoding");
+    let range = context
+        .request(
+            negotiate(Method::GET)
+                .header(header::RANGE, "bytes=2-5")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(range.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        range.headers()[header::CONTENT_RANGE],
+        format!("bytes 2-5/{}", gzip.len())
+    );
+    assert_eq!(response_bytes(range).await, gzip[2..=5]);
+    let refused = context
+        .request(
+            request(Method::GET, path)
+                .header(header::ACCEPT_ENCODING, "*;q=0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(refused.status(), StatusCode::NOT_ACCEPTABLE);
+    // A missing chunk falls back to the shell, which must not inherit its URL's lifetime.
+    for path in ["/assets/missing-12345678.js", "/assets/app.js", "/today"] {
+        let response = context
+            .request(request(Method::GET, path).body(Body::empty()).unwrap())
+            .await;
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "no-cache",
+            "{path}"
+        );
+        assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+    }
+}
+
+#[cfg(any(unix, windows))]
+#[tokio::test]
+async fn http_bounds_static_links_are_not_served_by_normal_or_recovery_router() {
+    let context = TestContext::new();
+    let web = context.directory.join("web");
+    let outside = context.directory.join("fixture");
+    fs::create_dir(&outside).unwrap();
+    let marker = b"private inert fixture marker";
+    fs::write(outside.join("marker.txt"), marker).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&outside, web.join("linked-assets")).unwrap();
+        fs::remove_file(web.join("index.html")).unwrap();
+        symlink(outside.join("marker.txt"), web.join("index.html")).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        // A directory junction needs no developer mode or symlink privilege.
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(web.join("linked-assets"))
+            .arg(&outside)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    let owner = RecoveryOwner::open(context.directory.join("recovery")).unwrap();
+    let state = RecoveryState::new(owner, TOKEN.to_owned(), [HOST.to_owned()]).unwrap();
+    for app in [context.app.clone(), recovery_router(state, &web)] {
+        let mut paths = vec!["/linked-assets/marker.txt"];
+        if cfg!(unix) {
+            paths.extend(["/index.html", "/unmatched-client-route"]);
+        }
+        for path in paths {
+            let response = app
+                .clone()
+                .oneshot(request(Method::GET, path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert!(
+                !response_bytes(response)
+                    .await
+                    .windows(marker.len())
+                    .any(|bytes| bytes == marker),
+                "{path}"
+            );
+        }
+        let normal_file = app
+            .oneshot(
+                request(Method::GET, "/assets/app.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(normal_file.status(), StatusCode::OK);
+    }
+    #[cfg(windows)]
+    fs::remove_dir(web.join("linked-assets")).unwrap();
+}
+
+#[tokio::test]
+async fn sync_state_is_authenticated_and_sse_rejects_invalid_reset_cursors() {
+    let context = TestContext::new();
+    let unauthenticated = context
+        .request(
+            request(Method::GET, "/api/v1/sync-state")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let sync = context.state.service.get_sync_state().await.unwrap();
+    let response = context
+        .request(
+            authenticated(Method::GET, "/api/v1/sync-state")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["event_epoch"], sync.event_epoch);
+    assert_eq!(body["revision"], 0);
+
+    let cases = [
+        "/api/v1/events".to_owned(),
+        format!("/api/v1/events?event_epoch={}", sync.event_epoch),
+        "/api/v1/events?event_epoch=not-a-uuid&since=0".to_owned(),
+        format!("/api/v1/events?event_epoch={}&since=bad", sync.event_epoch),
+        format!("/api/v1/events?event_epoch={}&since=0", Uuid::new_v4()),
+        format!("/api/v1/events?event_epoch={}&since=1", sync.event_epoch),
+    ];
+    for uri in cases {
+        let response = context
+            .request(
+                authenticated(Method::GET, &uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{uri}");
+        assert_eq!(
+            json(response).await["error"]["code"],
+            "event_reset_required"
+        );
+    }
+    let malformed_header = context
+        .request(
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/events?event_epoch={}", sync.event_epoch),
+            )
+            .header("last-event-id", "bad")
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(malformed_header.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json(malformed_header).await["error"]["code"],
+        "event_reset_required"
+    );
+
+    create_task(&context, "first retained").await;
+    create_task(&context, "second retained").await;
+    rusqlite::Connection::open(context.state.profile_dir.join("junban.sqlite3"))
+        .unwrap()
+        .execute("DELETE FROM events WHERE revision = 1", [])
+        .unwrap();
+    let response = context
+        .request(
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/events?event_epoch={}&since=0", sync.event_epoch),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json(response).await["error"]["code"],
+        "event_reset_required"
+    );
+}
+
+#[tokio::test]
 async fn sse_catches_up_with_full_envelope_and_multi_page() {
     let context = TestContext::new();
     create_task(&context, "First").await;
     create_task(&context, "Second").await;
 
+    let epoch = context
+        .state
+        .service
+        .get_sync_state()
+        .await
+        .unwrap()
+        .event_epoch;
     let response = context
         .request(
-            authenticated(Method::GET, "/api/v1/events")
+            authenticated(Method::GET, &format!("/api/v1/events?event_epoch={epoch}"))
                 .header("last-event-id", "1")
                 .body(Body::empty())
                 .unwrap(),
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-junban-event-epoch"], epoch.as_str());
     let mut body = response.into_body();
     let frame = tokio::time::timeout(Duration::from_secs(1), body.frame())
         .await
@@ -1050,7 +2015,7 @@ async fn sse_catches_up_with_full_envelope_and_multi_page() {
     }
     let response = context
         .request(
-            authenticated(Method::GET, "/api/v1/events")
+            authenticated(Method::GET, &format!("/api/v1/events?event_epoch={epoch}"))
                 .header("last-event-id", "0")
                 .body(Body::empty())
                 .unwrap(),
@@ -1074,6 +2039,40 @@ async fn sse_catches_up_with_full_envelope_and_multi_page() {
 }
 
 #[tokio::test]
+async fn live_revision_gap_recovers_exact_durable_events() {
+    use axum::response::IntoResponse as _;
+    let context = TestContext::new();
+    let before = context.state.service.list_events(0).await.unwrap();
+    create_task(&context, "first durable event").await;
+    // The live transport has no copy of the first committed revision.
+    let live = context.state.events.subscribe();
+    create_task(&context, "second durable event").await;
+    let mut body = crate::sse::open_sse_stream(
+        context.state.service.clone(),
+        live,
+        before,
+        0,
+        crate::sse::StreamAuthority::new(CancellationToken::new(), CancellationToken::new(), None),
+        context.state.try_acquire_sse().unwrap(),
+        context.state.active_forwarders.clone(),
+    )
+    .into_response()
+    .into_body();
+    for (revision, title) in [(1, "first durable event"), (2, "second durable event")] {
+        let data = tokio::time::timeout(Duration::from_secs(1), body.frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap();
+        let frame = std::str::from_utf8(&data).unwrap();
+        assert!(frame.contains(&format!("id: {revision}\n")), "{frame}");
+        assert!(frame.contains(title), "{frame}");
+    }
+}
+
+#[tokio::test]
 async fn dropping_sse_body_without_mutations_releases_forwarder() {
     let context = TestContext::new();
     let response = context.open_sse().await;
@@ -1086,14 +2085,22 @@ async fn dropping_sse_body_without_mutations_releases_forwarder() {
 #[tokio::test]
 async fn repeated_sse_connect_drop_cycles_do_not_leave_forwarders() {
     let context = TestContext::new();
+    let metrics = tokio::runtime::Handle::current().metrics();
+    let baseline = metrics.num_alive_tasks();
     for _ in 0..32 {
         let response = context.open_sse().await;
-        context.wait_until_forwarders(1).await;
-        drop(response);
+        let reminder = open_reminder_sse(&context).await;
+        context.wait_until_forwarders(2).await;
+        drop((response, reminder));
         context.wait_until_forwarders(0).await;
     }
     assert_eq!(context.state.sse_connections.load(Ordering::SeqCst), 0);
     assert_eq!(context.state.active_forwarders.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        metrics.num_alive_tasks(),
+        baseline,
+        "disconnect leaked a stream task"
+    );
 }
 
 #[tokio::test]
@@ -1106,9 +2113,10 @@ async fn sse_connection_cap_is_enforced_and_released() {
     context.wait_until_forwarders(MAX_SSE_CONNECTIONS).await;
     context.wait_until_connections(MAX_SSE_CONNECTIONS).await;
 
+    let overflow_uri = context.event_uri(0).await;
     let overflow = context
         .request(
-            authenticated(Method::GET, "/api/v1/events")
+            authenticated(Method::GET, &overflow_uri)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1168,7 +2176,10 @@ async fn backpressured_send_observes_shutdown_without_dropping_receiver() {
         let shutdown = shutdown.clone();
         tokio::spawn(async move {
             let mut last_sent = 0;
-            send_event(&sender, &event, &mut last_sent, &shutdown).await
+            crate::sse::StreamAuthority::new(shutdown, CancellationToken::new(), None)
+                .until_cancelled(send_event(&sender, event, &mut last_sent))
+                .await
+                .unwrap_or(false)
         })
     };
 
@@ -1191,19 +2202,63 @@ fn runtime_metadata_is_private_contains_no_token_and_is_removed() {
     let context = TestContext::new();
     let profile = context.directory.join("profile");
     let address: SocketAddr = "127.0.0.1:4123".parse().unwrap();
-    let runtime = RuntimeMetadataFile::create(&profile, address).unwrap();
+    let instance_id = context.state.instance_id().to_owned();
+    let pin = OwnerTransport::generate().unwrap().pin();
+    let runtime =
+        RuntimeMetadataFile::create(&profile, address, &instance_id, pin, OwnerLifetime::Shared)
+            .unwrap();
     let text = fs::read_to_string(profile.join(RUNTIME_FILE)).unwrap();
     assert!(!text.contains(TOKEN));
-    assert_eq!(
-        serde_json::from_str::<RuntimeMetadata>(&text)
-            .unwrap()
-            .address,
-        address
-    );
+    let parsed = RuntimeMetadata::parse(text.as_bytes()).unwrap();
+    assert_eq!(parsed.address, address);
+    assert_eq!(parsed.instance_id, instance_id);
+    assert_eq!(parsed.owner_key_pin, pin);
+    assert_eq!(parsed.version, RUNTIME_METADATA_VERSION);
     drop(runtime);
     assert!(!profile.join(RUNTIME_FILE).exists());
 }
 
+#[test]
+fn runtime_metadata_parse_rejects_unknown_version_and_fields() {
+    let mut metadata = serde_json::json!({
+        "version": 99, "address": "127.0.0.1:1", "pid": 1, "instance_id": "abc",
+        "owner_key_pin": OwnerKeyPin([0; 32]),
+    });
+    let parse = |value: &Value| RuntimeMetadata::parse(&serde_json::to_vec(value).unwrap());
+    let err = parse(&metadata).unwrap_err();
+    assert!(matches!(
+        err,
+        RuntimeMetadataError::UnsupportedVersion { found: 99 }
+    ));
+
+    metadata["version"] = RUNTIME_METADATA_VERSION.into();
+    metadata["extra"] = true.into();
+    let err = parse(&metadata).unwrap_err();
+    assert!(matches!(err, RuntimeMetadataError::Json(_)));
+
+    metadata.as_object_mut().unwrap().remove("extra");
+    metadata["instance_id"] = "".into();
+    let err = parse(&metadata).unwrap_err();
+    assert!(matches!(err, RuntimeMetadataError::EmptyInstanceId));
+}
+
+#[tokio::test]
+async fn health_includes_instance_id_matching_state() {
+    let context = TestContext::new();
+    let response = context
+        .request(
+            request(Method::GET, "/api/v1/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["instance_id"], context.state.instance_id());
+}
+
+#[cfg(feature = "plugin-sdk")]
 #[test]
 fn openapi_artifact_does_not_drift() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../openapi/junban-v1.json");
@@ -1212,6 +2267,74 @@ fn openapi_artifact_does_not_drift() {
     let checked: Value = serde_json::from_str(&checked).unwrap();
     let generated: Value = serde_json::from_str(&openapi_json()).unwrap();
     assert_eq!(checked, generated, "run openapi generation");
+}
+
+#[test]
+fn openapi_exposes_typed_settings_contract() {
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    let schemas = &doc["components"]["schemas"];
+    assert_eq!(
+        schemas["ThemeDto"]["enum"],
+        json!(["system", "light", "dark", "nord"])
+    );
+    assert_eq!(
+        schemas["DensityDto"]["enum"],
+        json!(["compact", "default", "comfortable"])
+    );
+    assert_eq!(
+        schemas["WeekStartDto"]["enum"],
+        json!(["sunday", "monday", "saturday"])
+    );
+    assert_eq!(
+        schemas["CalendarDefaultDto"]["enum"],
+        json!(["day", "week", "month"])
+    );
+    assert_eq!(
+        schemas["DateFormatDto"]["enum"],
+        json!(["relative", "short", "long", "iso"])
+    );
+    assert!(schemas.get("AccentColorDto").is_none());
+    assert_eq!(
+        schemas["AppearanceSettingsDto"]["properties"]["accent"]["type"],
+        "string"
+    );
+    assert_eq!(
+        schemas["AppearanceSettingsDto"]["properties"]["accent"]["pattern"],
+        "^#[0-9A-Fa-f]{6}$"
+    );
+    assert!(
+        schemas["TaskDefaultsDto"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("confirm_before_delete"))
+    );
+    assert!(
+        schemas["DateTimeSettingsDto"]["properties"]
+            .get("time_zone")
+            .is_none()
+    );
+    assert!(schemas.get("ReminderSettingsDto").is_none());
+    assert!(
+        schemas["NotificationSettingsDto"]["properties"]
+            .get("reminder_defaults")
+            .is_none()
+    );
+    for required in [
+        "sound_enabled",
+        "volume_percent",
+        "task_completed_sound",
+        "task_created_sound",
+        "task_deleted_sound",
+        "reminder_sound",
+    ] {
+        assert!(
+            schemas["NotificationSettingsDto"]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(required)),
+            "missing required notification field {required}"
+        );
+    }
 }
 
 #[test]
@@ -1326,7 +2449,9 @@ fn openapi_declares_security_and_operation_ids() {
                 if op.get("operationId").and_then(|v| v.as_str()).is_none() {
                     missing.push(format!("{method} {path}"));
                 }
+                // Health and recovery status are intentionally unauthenticated.
                 if path != "/api/v1/health"
+                    && path != "/api/v1/recovery/status"
                     && op
                         .get("security")
                         .and_then(|v| v.as_array())
@@ -1340,7 +2465,7 @@ fn openapi_declares_security_and_operation_ids() {
     assert!(missing.is_empty(), "openapi gaps: {missing:?}");
 }
 
-// ── Phase 3 reminder HTTP surface ──────────────────────────────────────────
+// Reminder HTTP endpoints
 
 async fn reschedule(
     context: &TestContext,
@@ -1791,7 +2916,7 @@ async fn reminder_invalid_failure_code_and_owner_lost_route() {
     assert_eq!(json(sweep).await["marked"], 0);
 }
 
-// ── Phase 3 reminder wake coordinator + ephemeral SSE ──────────────────────
+// Reminder wake coordinator and ephemeral SSE
 
 async fn open_reminder_sse(context: &TestContext) -> Response {
     let response = context
@@ -1836,7 +2961,7 @@ async fn recv_wake(
 async fn reminder_coordinator_due_wake_throttles_without_notify() {
     let context = TestContext::new();
     let mut wakes = context.state.reminder_wakes.subscribe();
-    let handle = context.state.start_reminder_coordinator();
+    assert!(context.state.start_reminder_coordinator());
     tokio::task::yield_now().await;
 
     let created = create_task(&context, "overdue-wake").await;
@@ -1864,15 +2989,14 @@ async fn reminder_coordinator_due_wake_throttles_without_notify() {
     let second = recv_wake(&mut wakes).await;
     assert_eq!(second.sequence, 2);
 
-    context.state.shutdown_token().cancel();
-    handle.await.unwrap();
+    context.state.stop_reminder_coordinator().await;
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn reminder_coordinator_notification_bypasses_overdue_throttle() {
     let context = TestContext::new();
     let mut wakes = context.state.reminder_wakes.subscribe();
-    let handle = context.state.start_reminder_coordinator();
+    assert!(context.state.start_reminder_coordinator());
     tokio::task::yield_now().await;
 
     let created = create_task(&context, "overdue-notify").await;
@@ -1891,56 +3015,120 @@ async fn reminder_coordinator_notification_bypasses_overdue_throttle() {
     let second = recv_wake(&mut wakes).await;
     assert_eq!(second.sequence, 2);
 
-    context.state.shutdown_token().cancel();
-    handle.await.unwrap();
+    context.state.stop_reminder_coordinator().await;
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn reminder_coordinator_sleeps_until_future_eligibility() {
+async fn reminder_coordinator_resamples_civil_time_after_backward_and_forward_steps() {
     let context = TestContext::new();
     let mut wakes = context.state.reminder_wakes.subscribe();
-    let handle = context.state.start_reminder_coordinator();
-    tokio::task::yield_now().await;
-
     let created = create_task(&context, "future-wake").await;
     let id = task_id_from(&created);
     let future = Timestamp::now()
-        .checked_add(Duration::from_secs(60))
-        .unwrap()
-        .to_string();
+        .checked_add(Duration::from_secs(3600))
+        .unwrap();
     assert_eq!(
-        reschedule(&context, id, &future, None).await.status(),
+        reschedule(&context, id, &future.to_string(), None)
+            .await
+            .status(),
         StatusCode::OK
     );
-    // Let the coordinator observe the future wake and arm its sleep.
-    tokio::task::yield_now().await;
-    tokio::task::yield_now().await;
+    let mut civil_time = [
+        future.checked_sub(Duration::from_secs(1)).unwrap(),
+        future.checked_sub(Duration::from_secs(3600)).unwrap(),
+        future,
+    ]
+    .into_iter();
+    let (sampled, mut samples) = mpsc::unbounded_channel();
+    let shutdown = CancellationToken::new();
+    let task = tokio::spawn(crate::reminder_wake::run_with_clock(
+        context.state.service.clone(),
+        context.state.reminder_wakes.clone(),
+        shutdown.clone(),
+        move || {
+            sampled.send(tokio::time::Instant::now()).unwrap();
+            civil_time.next().unwrap_or(future)
+        },
+    ));
+    let first = samples.recv().await.unwrap();
+    let second = samples.recv().await.unwrap();
+    assert_eq!(second - first, Duration::from_secs(1));
+    assert!(
+        wakes.try_recv().is_err(),
+        "a backwards step must defer the wake"
+    );
+    let third = samples.recv().await.unwrap();
+    assert_eq!(third - second, crate::reminder_wake::CIVIL_TIME_RECHECK);
+    assert_eq!(recv_wake(&mut wakes).await.sequence, 1);
+    shutdown.cancel();
+    task.await.unwrap();
+}
 
-    tokio::time::advance(Duration::from_secs(30)).await;
-    tokio::task::yield_now().await;
-    assert!(wakes.try_recv().is_err(), "must sleep until eligibility");
-
-    tokio::time::advance(Duration::from_secs(120)).await;
-    let wake = recv_wake(&mut wakes).await;
-    assert_eq!(wake.sequence, 1);
-
-    context.state.shutdown_token().cancel();
-    handle.await.unwrap();
+#[tokio::test]
+async fn abandoned_committed_reminder_wakes_an_idle_coordinator() {
+    let context = TestContext::new();
+    let created = create_task(&context, "recover reminder publication").await;
+    let task = TaskId::parse(task_id_from(&created)).unwrap();
+    let mut wakes = context.state.reminder_wakes.subscribe();
+    let (idle, sampled) = tokio::sync::oneshot::channel();
+    let mut idle = Some(idle);
+    let shutdown = CancellationToken::new();
+    let coordinator = tokio::spawn(crate::reminder_wake::run_with_clock(
+        context.state.service.clone(),
+        context.state.reminder_wakes.clone(),
+        shutdown.clone(),
+        move || {
+            if let Some(idle) = idle.take() {
+                let _ = idle.send(());
+            }
+            Timestamp::now()
+        },
+    ));
+    sampled.await.unwrap();
+    // Hold the write transaction so the caller can disappear after admission
+    // but before COMMIT. There is no HTTP response handler to wake the scheduler.
+    let mut blocker =
+        rusqlite::Connection::open(context.state.profile_dir.join("junban.sqlite3")).unwrap();
+    let lock = blocker
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let mut request = Box::pin(context.state.service.reschedule_reminder(
+        OperationId::new(),
+        task,
+        Timestamp::now(),
+    ));
+    assert!(
+        request
+            .as_mut()
+            .poll(&mut Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+    );
+    drop(request);
+    lock.commit().unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), wakes.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .sequence,
+        1
+    );
+    shutdown.cancel();
+    coordinator.await.unwrap();
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn reminder_coordinator_idles_without_rows() {
     let context = TestContext::new();
     let mut wakes = context.state.reminder_wakes.subscribe();
-    let handle = context.state.start_reminder_coordinator();
+    assert!(context.state.start_reminder_coordinator());
     tokio::task::yield_now().await;
 
     tokio::time::advance(Duration::from_secs(600)).await;
     tokio::task::yield_now().await;
     assert!(wakes.try_recv().is_err(), "no-row idle must not poll");
 
-    context.state.shutdown_token().cancel();
-    handle.await.unwrap();
+    context.state.stop_reminder_coordinator().await;
 }
 
 #[tokio::test]
@@ -2041,9 +3229,9 @@ async fn reminder_sse_forwards_live_wake_and_ends_on_shutdown_or_disconnect() {
     drop(body);
     context.wait_until_connections(0).await;
 
-    let response = open_reminder_sse(&context).await;
-    context.wait_until_forwarders(1).await;
-    drop(response);
+    let mut late = open_reminder_sse(&context).await.into_body();
+    assert!(late.frame().await.is_none());
+    drop(late);
     context.wait_until_forwarders(0).await;
     context.wait_until_connections(0).await;
 }
@@ -2121,7 +3309,7 @@ async fn server_state_new_does_not_start_reminder_coordinator() {
     let _ = start_reminder_coordinator;
 }
 
-// ── Phase 3 timeblocking HTTP API ──────────────────────────────────────────
+// Timeblocking HTTP endpoints
 
 async fn mutate_json(
     context: &TestContext,
@@ -2236,7 +3424,7 @@ async fn timeblocking_routes_require_auth() {
 #[tokio::test]
 async fn time_block_list_defaults_and_rejects_invalid_windows() {
     let context = TestContext::new();
-    let today = jiff::Zoned::now().date().to_string();
+    let today = context.today().to_string();
     let _ = create_block(
         &context,
         block_payload("Focus", &today, "09:00:00", "10:00:00"),
@@ -2490,7 +3678,7 @@ async fn time_block_replan_is_idempotent_and_supports_actions() {
     let context = TestContext::new();
 
     // Seed unlocked past blocks relative to server-local today.
-    let today = jiff::Zoned::now().date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
     let two_days_ago = today.checked_sub(2.days()).unwrap();
 
@@ -2704,7 +3892,7 @@ async fn time_block_replan_is_idempotent_and_supports_actions() {
 #[tokio::test]
 async fn time_block_replan_rejects_a_stale_server_preview() {
     let context = TestContext::new();
-    let today = jiff::Zoned::now().date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
 
     create_block(
@@ -3156,7 +4344,7 @@ async fn time_slot_crud_filters_and_membership_operations() {
     );
 }
 
-// ── Phase 3 planning / analytics HTTP API ──────────────────────────────────
+// Planning and analytics HTTP endpoints
 
 async fn get_json(context: &TestContext, uri: &str) -> (StatusCode, Value) {
     let response = context
@@ -3182,6 +4370,236 @@ async fn seed_task_with(
         }
     }
     create_task_payload(context, payload).await
+}
+
+#[tokio::test]
+async fn settings_api_defaults_canonicalizes_shortcuts_and_returns_field_errors() {
+    let context = TestContext::new();
+    let (status, defaults) = get_json(&context, "/api/v1/settings").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(defaults["appearance"]["theme"], "light");
+    assert_eq!(defaults["appearance"]["accent"], "#3b82f6");
+    assert_eq!(defaults["appearance"]["density"], "comfortable");
+    assert_eq!(defaults["appearance"]["font_family"], "outfit");
+    assert_eq!(defaults["date_time"]["date_format"], "short");
+    assert_eq!(defaults["date_time"]["time_format"], "h24");
+    assert!(defaults["date_time"].get("time_zone").is_none());
+    assert_eq!(defaults["task_defaults"]["default_view"], "today");
+    assert_eq!(defaults["task_defaults"]["confirm_before_delete"], true);
+    assert!(defaults["notifications"].get("reminder_defaults").is_none());
+    assert_eq!(defaults["notifications"]["sound_enabled"], true);
+    assert_eq!(defaults["notifications"]["volume_percent"], 70);
+    assert_eq!(defaults["notifications"]["task_completed_sound"], true);
+    assert_eq!(defaults["notifications"]["task_created_sound"], true);
+    assert_eq!(defaults["notifications"]["task_deleted_sound"], true);
+    assert_eq!(defaults["notifications"]["reminder_sound"], true);
+    let approaching = defaults["planning"]["nudge_rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rule| rule["kind"] == "approaching_deadline")
+        .expect("approaching_deadline rule");
+    assert!(approaching.get("threshold").is_none() || approaching["threshold"].is_null());
+    assert_eq!(
+        defaults["keyboard_shortcuts"].as_array().unwrap().len(),
+        junban_domain::KEYBOARD_SHORTCUT_ACTIONS.len()
+    );
+
+    let malformed_accent = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        json!({
+            "appearance": {
+                "theme": "system",
+                "accent": "blue",
+                "density": "default",
+                "font_size": "medium",
+                "font_family": "system",
+                "reduced_motion": false
+            }
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(malformed_accent.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json(malformed_accent).await["error"]["fields"]["accent"].is_string());
+
+    let patched = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        json!({
+            "keyboard_shortcuts": [
+                {"action": "quick_add", "chord": "Control + K"},
+                {"action": "today", "chord": "G T"}
+            ]
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(patched.status(), StatusCode::OK);
+    let (_, settings) = get_json(&context, "/api/v1/settings").await;
+    assert_eq!(
+        settings["keyboard_shortcuts"],
+        json!([
+            {"action": "quick-add", "chord": "cmd+k"},
+            {"action": "today", "chord": "g t"}
+        ])
+    );
+
+    let duplicate = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        json!({
+            "keyboard_shortcuts": [
+                {"action": "quick-add", "chord": "ctrl+k"},
+                {"action": "search", "chord": "cmd+k"}
+            ]
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(duplicate.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json(duplicate).await["error"]["fields"]["keyboard_shortcuts.chord"].is_string());
+
+    let unknown_action = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        json!({"keyboard_shortcuts": [{"action": "open-tab", "chord": "cmd+k"}]}),
+        None,
+    )
+    .await;
+    assert_eq!(unknown_action.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json(unknown_action).await["error"]["fields"]["keyboard_shortcut.action"].is_string());
+
+    let arbitrary_key = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        json!({"custom_setting": true}),
+        None,
+    )
+    .await;
+    assert_eq!(arbitrary_key.status(), StatusCode::BAD_REQUEST);
+
+    let inert_threshold = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        json!({
+            "planning": {
+                "capacity_minutes": 480,
+                "nudge_rules": [
+                    {"kind": "approaching_deadline", "enabled": true, "threshold": 3}
+                ]
+            }
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(inert_threshold.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json(inert_threshold).await["error"]["fields"]["nudge_rules.threshold"].is_string());
+}
+
+#[tokio::test]
+async fn create_task_applies_task_defaults_and_exact_retry_ignores_later_settings() {
+    let context = TestContext::new();
+
+    let patched = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        json!({
+            "task_defaults": {
+                "default_priority": 2,
+                "default_view": "today",
+                "default_estimated_minutes": 25,
+                "confirm_before_delete": true
+            }
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(patched.status(), StatusCode::OK);
+
+    let defaulted = create_task_payload(&context, json!({ "title": "Defaulted" })).await;
+    assert_eq!(defaulted["event"]["snapshot"]["task"]["priority"], 2);
+    assert_eq!(
+        defaulted["event"]["snapshot"]["task"]["estimated_minutes"],
+        25
+    );
+
+    let explicit = create_task_payload(
+        &context,
+        json!({
+            "title": "Explicit",
+            "priority": 4,
+            "estimated_minutes": 10
+        }),
+    )
+    .await;
+    assert_eq!(explicit["event"]["snapshot"]["task"]["priority"], 4);
+    assert_eq!(
+        explicit["event"]["snapshot"]["task"]["estimated_minutes"],
+        10
+    );
+
+    let key = Uuid::new_v4().to_string();
+    let body = json!({ "title": "Replay me" }).to_string();
+    let first = context
+        .request(
+            operation_header_key(authenticated(Method::POST, "/api/v1/tasks"), &key)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_bytes = response_bytes(first).await;
+    let first_json: Value = serde_json::from_slice(&first_bytes).unwrap();
+    assert_eq!(first_json["event"]["snapshot"]["task"]["priority"], 2);
+    assert_eq!(
+        first_json["event"]["snapshot"]["task"]["estimated_minutes"],
+        25
+    );
+
+    let changed = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        json!({
+            "task_defaults": {
+                "default_priority": 1,
+                "default_view": "today",
+                "default_estimated_minutes": 99,
+                "confirm_before_delete": true
+            }
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+
+    let second = context
+        .request(
+            operation_header_key(authenticated(Method::POST, "/api/v1/tasks"), &key)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(second.status(), StatusCode::CREATED);
+    let second_bytes = response_bytes(second).await;
+    assert_eq!(second_bytes, first_bytes);
+    let second_json: Value = serde_json::from_slice(&second_bytes).unwrap();
+    assert_eq!(second_json["event"]["snapshot"]["task"]["priority"], 2);
+    assert_eq!(
+        second_json["event"]["snapshot"]["task"]["estimated_minutes"],
+        25
+    );
 }
 
 #[tokio::test]
@@ -3400,7 +4818,7 @@ async fn planning_daily_and_end_of_day_use_injected_dates() {
     assert_eq!(completed.status(), StatusCode::OK);
 
     // End-of-day win bucketing uses server-zone completed_at; use server-local today for wins.
-    let today = jiff::Zoned::now().date().to_string();
+    let today = context.today().to_string();
     let today_focus = seed_task_with(
         &context,
         "Today focus",
@@ -3530,7 +4948,7 @@ async fn planning_weekly_sunday_and_monday_windows() {
 #[tokio::test]
 async fn stats_formula_streak_and_range_bounds() {
     let context = TestContext::new();
-    let today = jiff::Zoned::now().date();
+    let today = context.today();
     let today_s = today.to_string();
 
     let with_est = seed_task_with(
@@ -3575,8 +4993,19 @@ async fn stats_formula_streak_and_range_bounds() {
 #[tokio::test]
 async fn nudges_stable_order_and_truncation_flags() {
     let context = TestContext::new();
-    let today = jiff::Zoned::now().date();
+    let today = context.today();
     let today_s = today.to_string();
+    // A new profile turns on only overdue and deadline nudges.
+    let every_rule = json!({"fields":{"enabled_nudges":["overdue","approaching_deadline","stale_task","empty_today","overloaded_day"]}});
+    let enabled = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        every_rule,
+        None,
+    )
+    .await;
+    assert_eq!(enabled.status(), StatusCode::OK);
     // Overdue pending.
     let overdue_day = today.checked_sub(2.days()).unwrap().to_string();
     let _ = seed_task_with(
@@ -3640,9 +5069,24 @@ async fn nudges_stable_order_and_truncation_flags() {
 }
 
 #[tokio::test]
+async fn today_frog_ignores_future_and_undated_tasks_without_changing_quick_wins() {
+    let context = TestContext::new();
+    let overdue = seed_task_with(&context, "Earlier", Some("2026-03-01"), json!({"dread":3})).await;
+    seed_task_with(&context, "Tomorrow", Some("2026-03-03"), json!({"dread":4})).await;
+    let undated = seed_task_with(&context, "Inbox", None, json!({"dread":5})).await;
+    let path = "/api/v1/motivation/eat-the-frog?date=2026-03-02";
+    let (status, all) = get_json(&context, path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all["task"]["id"], task_id_from(&undated));
+    let (status, today) = get_json(&context, &format!("{path}&scope=today")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(today["task"]["id"], task_id_from(&overdue));
+}
+
+#[tokio::test]
 async fn motivation_ordering_and_temporal_defaults() {
     let context = TestContext::new();
-    let today = jiff::Zoned::now().date().to_string();
+    let today = context.today().to_string();
 
     let frog = seed_task_with(
         &context,
@@ -3724,4 +5168,6639 @@ async fn motivation_ordering_and_temporal_defaults() {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = get_json(&context, "/api/v1/nudges").await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn token_rotation_discarded_response_retries_exactly_and_rejects_old_token_elsewhere() {
+    let context = TestContext::new();
+    let sse = context.open_sse().await;
+    context.wait_until_forwarders(1).await;
+    let operation_id = Uuid::now_v7().to_string();
+
+    let discarded = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/auth/rotate"),
+                &operation_id,
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(discarded.status(), StatusCode::OK);
+    assert_eq!(
+        discarded.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    drop(discarded);
+    let durable_issued = load_token_rotation_receipt(&context.directory.join("profile"))
+        .unwrap()
+        .unwrap()
+        .issued_token;
+    context.wait_until_forwarders(0).await;
+    drop(sse);
+
+    let retried = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/auth/rotate"),
+                &operation_id,
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(retried.status(), StatusCode::OK);
+    assert_eq!(
+        retried.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    let body = json(retried).await;
+    let new_token = body["token"].as_str().unwrap().to_owned();
+    assert_ne!(new_token, TOKEN);
+    assert_eq!(new_token, durable_issued);
+
+    let wrong_operation = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/auth/rotate"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(wrong_operation.status(), StatusCode::UNAUTHORIZED);
+    let other_route = context
+        .request(
+            authenticated(Method::GET, "/api/v1/profile")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(other_route.status(), StatusCode::UNAUTHORIZED);
+
+    let accepted = context
+        .request(
+            request(Method::GET, "/api/v1/profile")
+                .header(header::AUTHORIZATION, format!("Bearer {new_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+
+    let profile_dir = context.directory.join("profile");
+    let token_on_disk = fs::read_to_string(profile_dir.join(TOKEN_FILE))
+        .unwrap()
+        .trim()
+        .to_owned();
+    assert_eq!(token_on_disk, new_token);
+    let receipt_path = profile_dir.join(TOKEN_ROTATION_RECEIPT_FILE);
+    assert!(receipt_path.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(receipt_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    let diag = context
+        .request(
+            request(Method::GET, "/api/v1/diagnostics")
+                .header(header::AUTHORIZATION, format!("Bearer {new_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(diag.status(), StatusCode::OK);
+    let rendered = json(diag).await.to_string();
+    assert!(!rendered.contains(&new_token));
+    assert!(!rendered.contains(TOKEN));
+}
+
+#[tokio::test]
+async fn token_rotation_write_failure_keeps_current_token_and_durable_retry() {
+    let context = TestContext::new();
+    let profile_dir = context.directory.join("profile");
+    let token_path = profile_dir.join(TOKEN_FILE);
+    fs::create_dir(&token_path).unwrap();
+    let operation_id = Uuid::now_v7().to_string();
+
+    let failed = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/auth/rotate"),
+                &operation_id,
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let pending_issued = load_token_rotation_receipt(&profile_dir)
+        .unwrap()
+        .unwrap()
+        .issued_token;
+
+    let current_still_works = context
+        .request(
+            authenticated(Method::GET, "/api/v1/profile")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(current_still_works.status(), StatusCode::OK);
+
+    fs::remove_dir(&token_path).unwrap();
+    write_token_atomic(&profile_dir, TOKEN).unwrap();
+    let retried = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/auth/rotate"),
+                &operation_id,
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(retried.status(), StatusCode::OK);
+    let issued = json(retried).await["token"].as_str().unwrap().to_owned();
+    assert_eq!(issued, pending_issued);
+    assert_eq!(
+        fs::read_to_string(token_path).unwrap().trim(),
+        issued.as_str()
+    );
+}
+
+#[tokio::test]
+async fn startup_reconciles_pending_rotation_and_retains_exact_retry_receipt() {
+    let directory = env::temp_dir().join(format!(
+        "junban-token-restart-test-{}-{}",
+        std::process::id(),
+        Uuid::now_v7()
+    ));
+    let profile_dir = directory.join("profile");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    write_token_atomic(&profile_dir, TOKEN).unwrap();
+    let state = ServerState::new(
+        owner.repository(),
+        TOKEN.to_owned(),
+        [HOST.to_owned()],
+        &profile_dir,
+    )
+    .unwrap();
+    let operation_id = OperationId::parse(&Uuid::now_v7().to_string()).unwrap();
+    let issued = state
+        .rotate_token(
+            RotationAuthority::Fresh(state.current_token()),
+            operation_id,
+        )
+        .await
+        .unwrap();
+
+    // Model a crash after receipt fsync but before access-token replacement.
+    write_token_atomic(&profile_dir, TOKEN).unwrap();
+    drop(state);
+    drop(owner);
+
+    let reconciled = load_or_create_token(&profile_dir).unwrap();
+    assert_eq!(reconciled, issued);
+    assert_eq!(
+        fs::read_to_string(profile_dir.join(TOKEN_FILE))
+            .unwrap()
+            .trim(),
+        issued
+    );
+    let reopened = ProfileOwner::open(&profile_dir).unwrap();
+    let restarted = ServerState::new(
+        reopened.repository(),
+        reconciled,
+        [HOST.to_owned()],
+        &profile_dir,
+    )
+    .unwrap();
+    let web_dir = directory.join("web");
+    fs::create_dir_all(&web_dir).unwrap();
+    fs::write(web_dir.join("index.html"), "<main>Junban</main>").unwrap();
+    let app = router(restarted, web_dir);
+    let exact_retry = app
+        .clone()
+        .oneshot(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/auth/rotate"),
+                &operation_id.to_string(),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(exact_retry.status(), StatusCode::OK);
+    assert_eq!(json(exact_retry).await["token"], issued);
+    let denied = app
+        .oneshot(
+            authenticated(Method::GET, "/api/v1/profile")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    drop(reopened);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn token_rotation_receipt_rejects_unknown_fields_and_versions() {
+    let directory = env::temp_dir().join(format!(
+        "junban-token-receipt-test-{}-{}",
+        std::process::id(),
+        Uuid::now_v7()
+    ));
+    fs::create_dir_all(&directory).unwrap();
+    let receipt = TokenRotationReceipt::new(
+        OperationId::parse(&Uuid::now_v7().to_string()).unwrap(),
+        TOKEN,
+        generate_access_token(),
+    );
+    persist_token_rotation_receipt(&directory, &receipt).unwrap();
+    let path = directory.join(TOKEN_ROTATION_RECEIPT_FILE);
+    let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    value["unknown"] = json!(true);
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let error = match load_token_rotation_receipt(&directory) {
+        Ok(_) => panic!("unknown receipt field was accepted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    value.as_object_mut().unwrap().remove("unknown");
+    value["version"] = json!(99);
+    fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let error = match load_token_rotation_receipt(&directory) {
+        Ok(_) => panic!("unknown receipt version was accepted"),
+        Err(error) => error,
+    };
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn host_allowlist_persists_and_rejects_invalid_entries() {
+    let context = TestContext::new();
+
+    let bad = context
+        .request(
+            authenticated(Method::PUT, "/api/v1/hosts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"hosts":["bad:443"]}"#))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let retained = context
+        .request(
+            authenticated(Method::PUT, "/api/v1/hosts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"hosts":["retained.example"]}"#))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(retained.status(), StatusCode::OK);
+    let body = json(retained).await;
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["custom_hosts"], json!(["retained.example"]));
+    assert_eq!(body["hosts"], json!([HOST]));
+
+    let ok = context
+        .request(
+            authenticated(Method::PUT, "/api/v1/hosts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"enabled":true,"hosts":["device.tailnet.ts.net"]}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let body = json(ok).await;
+    let hosts = body["hosts"].as_array().unwrap();
+    assert!(hosts.iter().any(|h| h == "device.tailnet.ts.net"));
+    assert!(hosts.iter().any(|h| h == HOST));
+    assert_eq!(body["custom_hosts"], json!(["device.tailnet.ts.net"]));
+    assert_eq!(body["cli_hosts"], json!([HOST]));
+
+    let file =
+        fs::read_to_string(context.directory.join("profile").join("allowed-hosts.json")).unwrap();
+    assert!(file.contains("device.tailnet.ts.net"));
+    assert!(!file.contains(HOST), "CLI hosts must not be re-persisted");
+
+    let listed = context
+        .request(
+            authenticated(Method::GET, "/api/v1/hosts")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    assert_eq!(json(listed).await, body);
+    let restarted = ServerState::new(
+        context._owner.repository(),
+        TOKEN.to_owned(),
+        [HOST.to_owned()],
+        context.directory.join("profile"),
+    )
+    .unwrap();
+    let app = router(restarted, context.directory.join("web"));
+    let listed = app
+        .clone()
+        .oneshot(
+            authenticated(Method::GET, "/api/v1/hosts")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(json(listed).await, body);
+    let removed = app
+        .oneshot(
+            authenticated(Method::PUT, "/api/v1/hosts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"hosts":[]}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        json(removed).await,
+        json!({"enabled":true,"hosts":[HOST], "cli_hosts":[HOST], "custom_hosts":[]})
+    );
+}
+
+#[tokio::test]
+async fn generic_settings_cannot_change_the_registered_shortcut() {
+    let context = TestContext::new();
+    let (_, before) = get_json(&context, "/api/v1/settings").await;
+    assert!(before["capture_shortcut"].is_object());
+    for shortcut in [
+        Value::Null,
+        json!({"enabled": false, "accelerator":"Ctrl+K"}),
+    ] {
+        let response = context
+            .request(
+                operation_header(authenticated(Method::PATCH, "/api/v1/settings"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"capture_shortcut": shortcut}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+        assert!(response.status().is_client_error());
+        assert_eq!(json(response).await["error"]["code"], "invalid_json");
+    }
+    let (_, after) = get_json(&context, "/api/v1/settings").await;
+    assert_eq!(after["capture_shortcut"], before["capture_shortcut"]);
+}
+
+#[tokio::test]
+async fn diagnostics_counts_include_inbox_tasks_without_exposing_task_text() {
+    let context = TestContext::new();
+    seed_task_with(&context, "private inbox title", None, json!({})).await;
+    let (status, report) = get_json(&context, "/api/v1/diagnostics").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(report["counts"], json!({"tasks":1, "plugins":0}));
+    assert!(!report.to_string().contains("private inbox title"));
+}
+
+#[tokio::test]
+async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
+    let context = TestContext::new();
+    let denied = context
+        .request(
+            request(Method::GET, "/api/v1/profile")
+                .header(header::AUTHORIZATION, "Bearer wrong-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+
+    let diag = context
+        .request(
+            authenticated(Method::GET, "/api/v1/diagnostics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(diag.status(), StatusCode::OK);
+    let body = json(diag).await;
+    let entries = body["entries"].as_array().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["code"] == "authentication_required"),
+        "expected auth failure diagnostic, got {body}"
+    );
+    assert!(!body.to_string().contains(TOKEN));
+
+    let cleared = context
+        .request(
+            authenticated(Method::DELETE, "/api/v1/diagnostics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(cleared.status(), StatusCode::NO_CONTENT);
+
+    let after = context
+        .request(
+            authenticated(Method::GET, "/api/v1/diagnostics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    let after_body = json(after).await;
+    let entries = after_body["entries"].as_array().unwrap();
+    // clear logs a diagnostics_cleared info entry
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["code"] == "diagnostics_cleared"),
+        "{after_body}"
+    );
+}
+
+#[tokio::test]
+async fn refused_requests_cannot_flush_what_the_server_recorded() {
+    let context = TestContext::new();
+    for _ in 0..=DIAGNOSTIC_RING_CAPACITY {
+        let refused = context
+            .request(
+                axum::http::Request::builder()
+                    .uri("/api/v1/tasks")
+                    .header(header::HOST, "attacker.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(refused.status(), StatusCode::MISDIRECTED_REQUEST);
+    }
+    let entries = context.state.diagnostics.snapshot();
+    assert_eq!(entries[0].code, "server_state_created");
+    assert_eq!(entries.last().unwrap().code, "host_not_allowed");
+}
+
+// Automation credentials and route authorization
+
+#[path = "tests_api/route_scopes.rs"]
+mod route_scopes;
+#[path = "tests_api/stream_authority.rs"]
+mod stream_authority;
+
+fn bearer(method: Method, uri: &str, token: &str) -> axum::http::request::Builder {
+    request(method, uri).header(header::AUTHORIZATION, format!("Bearer {token}"))
+}
+
+async fn create_automation_via_api(
+    context: &TestContext,
+    scopes: &[&str],
+) -> (String, String, Value) {
+    let id = Uuid::now_v7();
+    let token = mint_automation_token(&id);
+    let body = json!({
+        "id": id.to_string(),
+        "label": "test-agent",
+        "scopes": scopes,
+        "token": token,
+    });
+    let response = context
+        .request(
+            authenticated(Method::POST, "/api/v1/auth/credentials")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "create credential failed"
+    );
+    let meta = json(response).await;
+    assert_eq!(meta["id"], id.to_string());
+    assert!(meta.get("token").is_none());
+    assert!(meta.get("token_sha256").is_none());
+    (id.to_string(), token, meta)
+}
+
+#[tokio::test]
+async fn recurrence_preview_requires_read_and_never_changes_the_task_or_revision() {
+    let context = TestContext::new();
+    let (_, read_token, _) = create_automation_via_api(&context, &["read"]).await;
+    let (_, data_token, _) = create_automation_via_api(&context, &["data"]).await;
+    let created = create_task(&context, "Review subscription").await;
+    let uri = format!(
+        "/api/v1/tasks/{}/recurrence-preview",
+        task_id_from(&created)
+    );
+    let revision = created["event"]["snapshot"]["task"]["revision"]
+        .as_u64()
+        .unwrap();
+    let before = get_json(&context, "/api/v1/sync-state").await.1;
+    let preview = |token: &str, base_revision| {
+        bearer(Method::POST, &uri, token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "base_revision": base_revision, "recurrence_rule": "monthly",
+                    "due_date": "2090-01-31", "due_time": null,
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    assert_eq!(
+        context
+            .request(preview(&data_token, revision))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        context
+            .request(preview(&read_token, revision + 1))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let response = context.request(preview(&read_token, revision)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["base_revision"], revision);
+    assert_eq!(
+        body["occurrences"],
+        json!([
+            {"due_date": "2090-02-28"}, {"due_date": "2090-03-31"}, {"due_date": "2090-04-30"},
+        ])
+    );
+    assert_eq!(get_json(&context, "/api/v1/sync-state").await.1, before);
+    assert_eq!(
+        list_titles(&context, "status=pending").await,
+        ["Review subscription"]
+    );
+}
+
+#[tokio::test]
+async fn automation_credential_create_list_revoke_idempotent_and_secret() {
+    let context = TestContext::new();
+    let (id, token, _) = create_automation_via_api(&context, &["read"]).await;
+
+    // Idempotent exact replay (same id/label/scopes/token).
+    let id_uuid = Uuid::parse_str(&id).unwrap();
+    let body = json!({
+        "id": id,
+        "label": "test-agent",
+        "scopes": ["read"],
+        "token": token,
+    });
+    let replay = context
+        .request(
+            authenticated(Method::POST, "/api/v1/auth/credentials")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+
+    // Conflict on same id with different label.
+    let conflict_body = json!({
+        "id": id,
+        "label": "other",
+        "scopes": ["read"],
+        "token": mint_automation_token(&id_uuid),
+    });
+    let conflict = context
+        .request(
+            authenticated(Method::POST, "/api/v1/auth/credentials")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::to_vec(&conflict_body).unwrap()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+
+    let listed = context
+        .request(
+            authenticated(Method::GET, "/api/v1/auth/credentials")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let list_body = json(listed).await;
+    let rendered = list_body.to_string();
+    assert!(!rendered.contains(&token));
+    assert!(!rendered.contains("token_sha256"));
+    assert_eq!(list_body["credentials"].as_array().unwrap().len(), 1);
+
+    // Automation token works for read.
+    let profile = context
+        .request(
+            bearer(Method::GET, "/api/v1/profile", &token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(profile.status(), StatusCode::OK);
+
+    let revoked = context
+        .request(
+            authenticated(Method::DELETE, &format!("/api/v1/auth/credentials/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(revoked.status(), StatusCode::NO_CONTENT);
+    let revoked_again = context
+        .request(
+            authenticated(Method::DELETE, &format!("/api/v1/auth/credentials/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(revoked_again.status(), StatusCode::NO_CONTENT);
+
+    let context = context.reopen();
+    let delayed = context
+        .request(
+            authenticated(Method::POST, "/api/v1/auth/credentials")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(delayed.status(), StatusCode::CONFLICT);
+
+    let denied = context
+        .request(
+            bearer(Method::GET, "/api/v1/profile", &token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn principal_discovery_is_authenticated_without_scopes_and_omits_secrets() {
+    let context = TestContext::new();
+    let (_id, read_token, _) = create_automation_via_api(&context, &["read"]).await;
+    let (_id, write_token, _) = create_automation_via_api(&context, &["write"]).await;
+
+    let unauthenticated = context
+        .request(
+            request(Method::GET, "/api/v1/auth/principal")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let read_response = context
+        .request(
+            bearer(Method::GET, "/api/v1/auth/principal", &read_token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(read_response.status(), StatusCode::OK);
+    let read_body = json(read_response).await;
+    assert_eq!(read_body["kind"], "automation");
+    assert_eq!(read_body["scopes"], json!(["read"]));
+    let read_dump = read_body.to_string();
+    assert!(!read_dump.contains(&read_token));
+    assert!(!read_dump.contains("Bearer"));
+    assert!(read_body.get("id").is_none());
+    assert!(read_body.get("token").is_none());
+
+    let write_response = context
+        .request(
+            bearer(Method::GET, "/api/v1/auth/principal", &write_token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(write_response.status(), StatusCode::OK);
+    let write_body = json(write_response).await;
+    assert_eq!(write_body["kind"], "automation");
+    assert_eq!(write_body["scopes"], json!(["write"]));
+
+    let operator_response = context
+        .request(
+            authenticated(Method::GET, "/api/v1/auth/principal")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(operator_response.status(), StatusCode::OK);
+    let operator_body = json(operator_response).await;
+    assert_eq!(operator_body["kind"], "operator");
+    assert_eq!(operator_body["scopes"], json!(["read", "write", "data"]));
+    let operator_dump = operator_body.to_string();
+    assert!(!operator_dump.contains(TOKEN));
+}
+
+#[tokio::test]
+async fn automation_scope_matrix_allows_and_denies_classified_routes() {
+    let context = TestContext::new();
+    let (_id, read_token, _) = create_automation_via_api(&context, &["read"]).await;
+    let (_id, write_token, _) = create_automation_via_api(&context, &["write"]).await;
+    let (_id, data_token, _) = create_automation_via_api(&context, &["data"]).await;
+
+    // read allows profile, denies task create and backup.
+    assert_eq!(
+        context
+            .request(
+                bearer(Method::GET, "/api/v1/profile", &read_token)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let write_denied = context
+        .request(
+            bearer(Method::POST, "/api/v1/tasks", &read_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("idempotency-key", Uuid::now_v7().to_string())
+                .body(Body::from(
+                    serde_json::to_vec(&json!({"title": "x"})).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(write_denied.status(), StatusCode::FORBIDDEN);
+    let write_body = json(write_denied).await;
+    assert_eq!(write_body["error"]["code"], "insufficient_scope");
+    assert_eq!(write_body["error"]["fields"]["required_scope"], "write");
+
+    let data_denied = context
+        .request(
+            bearer(Method::GET, "/api/v1/backup", &read_token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(data_denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json(data_denied).await["error"]["fields"]["required_scope"],
+        "data"
+    );
+
+    // write allows create, denies backup and operator rotate.
+    let created = context
+        .request(
+            bearer(Method::POST, "/api/v1/tasks", &write_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("idempotency-key", Uuid::now_v7().to_string())
+                .body(Body::from(
+                    serde_json::to_vec(&json!({"title": "scoped write"})).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert!(
+        created.status().is_success(),
+        "write-scoped create failed: {}",
+        created.status()
+    );
+
+    assert_eq!(
+        context
+            .request(
+                bearer(Method::GET, "/api/v1/backup", &write_token)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let rotate_denied = context
+        .request(
+            bearer(Method::POST, "/api/v1/auth/rotate", &write_token)
+                .header("idempotency-key", Uuid::now_v7().to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(rotate_denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json(rotate_denied).await["error"]["code"],
+        "operator_required"
+    );
+
+    // data allows backup, denies profile (read) and rotate.
+    assert_eq!(
+        context
+            .request(
+                bearer(Method::GET, "/api/v1/backup", &data_token)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        context
+            .request(
+                bearer(Method::GET, "/api/v1/profile", &data_token)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // Operator-only surfaces denied for automation.
+    for (method, path) in [
+        (Method::GET, "/api/v1/hosts"),
+        (Method::GET, "/api/v1/diagnostics"),
+        (Method::DELETE, "/api/v1/diagnostics"),
+        (Method::GET, "/api/v1/auth/credentials"),
+        (Method::POST, "/api/v1/reminders/lease"),
+        (Method::POST, "/api/v1/reminders/claim"),
+        (Method::POST, "/api/v1/backup/restore"),
+        (Method::GET, "/api/v1/plugins"),
+        (Method::GET, "/api/v1/plugins/registry"),
+        (Method::POST, "/api/v1/plugins/packages/inspect"),
+    ] {
+        let response = context
+            .request(
+                bearer(method.clone(), path, &read_token)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("idempotency-key", Uuid::now_v7().to_string())
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "{method} {path} should be operator-only"
+        );
+        assert_eq!(json(response).await["error"]["code"], "operator_required");
+    }
+}
+
+#[tokio::test]
+async fn authorization_rejects_before_oversized_body_and_maintenance() {
+    let context = TestContext::new();
+    let (_id, read_token, _) = create_automation_via_api(&context, &["read"]).await;
+
+    // Oversized body on a write route with read-only token must be 403, not 413.
+    let oversized = vec![b'a'; MAX_BODY_BYTES + 64];
+    let response = context
+        .request(
+            bearer(Method::POST, "/api/v1/tasks", &read_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("idempotency-key", Uuid::now_v7().to_string())
+                .body(Body::from(oversized))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json(response).await["error"]["code"], "insufficient_scope");
+
+    // Enter maintenance: missing scope still wins over maintenance for classified API.
+    assert!(context.state.maintenance().enter_maintenance());
+    let during_maintenance = context
+        .request(
+            bearer(Method::POST, "/api/v1/tasks", &read_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("idempotency-key", Uuid::now_v7().to_string())
+                .body(Body::from(
+                    serde_json::to_vec(&json!({"title": "x"})).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(during_maintenance.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json(during_maintenance).await["error"]["code"],
+        "insufficient_scope"
+    );
+}
+
+#[tokio::test]
+async fn malformed_automation_credentials_fail_closed_at_startup() {
+    let directory = env::temp_dir().join(format!(
+        "junban-cred-startup-{}-{}",
+        std::process::id(),
+        Uuid::now_v7()
+    ));
+    let profile_dir = directory.join("profile");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    fs::write(
+        profile_dir.join(AUTOMATION_CREDENTIALS_FILE),
+        br#"{"version":1,"credentials":[],"extra":true}"#,
+    )
+    .unwrap();
+    let error = match ServerState::new(
+        owner.repository(),
+        TOKEN.to_owned(),
+        [HOST.to_owned()],
+        &profile_dir,
+    ) {
+        Ok(_) => panic!("malformed automation credentials must fail closed"),
+        Err(error) => error,
+    };
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    drop(owner);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+// Operator AI configuration and chat
+
+#[tokio::test]
+async fn ai_response_empty_unknown_and_oversized_context_reject_before_mutation() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let operation = Uuid::now_v7().to_string();
+    let identity =
+        crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+    let missing_session = Uuid::now_v7();
+    let empty = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{missing_session}/responses"),
+                ),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":" \n"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(matches!(
+        context
+            .state
+            .service
+            .get_ai_message(identity.user_message_id)
+            .await,
+        Err(AppError::NotFound)
+    ));
+
+    let unknown = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/sessions/{missing_session}/responses"),
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"message":"hello", "unknown":true}).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let session_id = configure_loopback_ai_session(&context, listener.local_addr().unwrap()).await;
+    drop(listener);
+    let oversized_operation = Uuid::now_v7().to_string();
+    let oversized_identity = crate::ai_identity::AiResponseIdentity::derive(
+        OperationId::parse(&oversized_operation).unwrap(),
+    );
+    let oversized = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &oversized_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"message":"x".repeat(32_000)}).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(oversized.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json(oversized).await["error"]["code"],
+        "ai_context_too_large"
+    );
+    assert!(matches!(
+        context
+            .state
+            .service
+            .get_ai_message(oversized_identity.user_message_id)
+            .await,
+        Err(AppError::NotFound)
+    ));
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+}
+
+#[tokio::test]
+async fn ai_response_post_start_admission_failure_is_durable_failed_sse() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let session = configure_loopback_ai_session(&context, listener.local_addr().unwrap()).await;
+    drop(listener);
+    let guards: Vec<_> = (0..crate::MAX_ACTIVE_AI_RUNS)
+        .map(|_| {
+            context
+                .state
+                .ai_runtime()
+                .admit_run(junban_domain::AiRunId::new(), 1)
+                .unwrap()
+        })
+        .collect();
+    let operation = Uuid::now_v7().to_string();
+    let identity =
+        crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+    let uri = format!("/api/v1/ai/sessions/{session}/responses");
+    let response = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"message":"No capacity"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let envelopes = ai_sse_envelopes(&response_bytes(response).await);
+    assert_eq!(envelopes.last().unwrap()["type"], "run_failed");
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_ai_message(identity.assistant_message_id)
+            .await
+            .unwrap()
+            .status,
+        junban_domain::AiMessageStatus::Failed
+    );
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_ai_run_state(identity.run_id)
+            .await
+            .unwrap()
+            .state,
+        junban_domain::AiRunPhase::Failed
+    );
+    let replay = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"message":"No capacity"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(
+        ai_sse_envelopes(&response_bytes(replay).await)
+            .last()
+            .unwrap()["type"],
+        "run_failed"
+    );
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+    drop(guards);
+}
+
+#[tokio::test]
+async fn ai_response_preflight_boundaries_reconcile_without_provider_egress() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let session = configure_loopback_ai_session(&context, listener.local_addr().unwrap()).await;
+    drop(listener);
+    let session_id = junban_domain::AiSessionId::parse(&session).unwrap();
+
+    for stage in 1..=3 {
+        let operation = Uuid::now_v7().to_string();
+        let identity =
+            crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+        seed_ai_response_preflight(&context, session_id, identity, stage).await;
+        let response = context
+            .request(
+                operation_header_key(
+                    authenticated(
+                        Method::POST,
+                        &format!("/api/v1/ai/sessions/{session}/responses"),
+                    ),
+                    &operation,
+                )
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"message":"Recover me"}).to_string()))
+                .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK, "stage {stage}");
+        let envelopes = ai_sse_envelopes(&response_bytes(response).await);
+        assert_eq!(envelopes.last().unwrap()["type"], "run_cancelled");
+        assert_eq!(
+            context
+                .state
+                .service
+                .get_ai_message(identity.assistant_message_id)
+                .await
+                .unwrap()
+                .status,
+            junban_domain::AiMessageStatus::Cancelled
+        );
+        assert_eq!(
+            context
+                .state
+                .service
+                .get_ai_run_state(identity.run_id)
+                .await
+                .unwrap()
+                .state,
+            junban_domain::AiRunPhase::Cancelled
+        );
+    }
+    assert!(!context.state.ai_runtime().has_runtime());
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+}
+
+#[tokio::test]
+async fn ai_response_cancel_linearizes_partial_terminal_and_active_duplicate() {
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let fixture = tokio::spawn(blocking_chat_fixture(listener, ready_tx, release_rx));
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let operation = Uuid::now_v7().to_string();
+    let identity =
+        crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+    let uri = format!("/api/v1/ai/sessions/{session_id}/responses");
+    let response = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"message":"Begin"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    ready_rx.await.unwrap();
+    let mut response_body = response.into_body();
+    let mut streamed = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !String::from_utf8_lossy(&streamed).contains("\"text_delta\"") {
+            let frame = response_body.frame().await.unwrap().unwrap();
+            if let Ok(data) = frame.into_data() {
+                streamed.extend_from_slice(&data);
+            }
+        }
+    })
+    .await
+    .expect("partial provider delta must be emitted before cancellation");
+
+    let duplicate = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"message":"Begin"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+    assert_eq!(json(duplicate).await["error"]["code"], "ai_run_active");
+
+    let cancelled = context
+        .request(
+            authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/runs/{}/cancel", identity.run_id),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(cancelled.status(), StatusCode::OK);
+    assert_eq!(json(cancelled).await["status"], "cancel_requested");
+    let _ = release_tx.send(());
+    fixture.await.unwrap();
+    streamed.extend_from_slice(&response_body.collect().await.unwrap().to_bytes());
+
+    let envelopes = ai_sse_envelopes(&streamed);
+    assert_eq!(envelopes.last().unwrap()["type"], "run_cancelled");
+    assert_eq!(
+        envelopes
+            .iter()
+            .filter(|event| event["type"] == "run_cancelled")
+            .count(),
+        1
+    );
+    let run = context
+        .state
+        .service
+        .get_ai_run_state(identity.run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.state, junban_domain::AiRunPhase::Cancelled);
+    let assistant = context
+        .state
+        .service
+        .get_ai_message(identity.assistant_message_id)
+        .await
+        .unwrap();
+    assert_eq!(assistant.status, junban_domain::AiMessageStatus::Cancelled);
+    assert_eq!(assistant.content.text, "partial");
+
+    let again = context
+        .request(
+            authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/runs/{}/cancel", identity.run_id),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(again.status(), StatusCode::OK);
+    assert_eq!(json(again).await["status"], "already_terminal");
+}
+
+#[tokio::test]
+async fn ai_response_full_channel_reconfiguration_cancels_before_blocked_output_and_releases_guard()
+{
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let fixture = tokio::spawn(async move {
+        let mut chunks = Vec::new();
+        for index in 0..65 {
+            let text = if index < 63 {
+                format!("{index:02},")
+            } else if index == 63 {
+                "BLOCKED".to_owned()
+            } else {
+                "AFTER_BLOCKED".to_owned()
+            };
+            chunks.push(format!(
+                "data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\n",
+                serde_json::to_string(&text).unwrap()
+            ));
+        }
+        chunks.push("data: [DONE]\n\n".to_owned());
+        let references: Vec<_> = chunks.iter().map(String::as_str).collect();
+        fragmented_chat_fixture(listener, &references).await
+    });
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let operation = Uuid::now_v7().to_string();
+    let identity =
+        crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+    let response = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"message":"Fill the channel"}).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let _provider_body = fixture.await.unwrap();
+    assert_eq!(context.state.ai_runtime().active_count(), 1);
+
+    let config = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "ollama",
+            "model": "fixture-model",
+            "base_url": format!("http://{address}/v1"),
+            "custom_instructions": "Answer briefly.",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    let reconfigured = tokio::time::timeout(
+        Duration::from_secs(2),
+        context.request(
+            operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(config.to_string()))
+                .unwrap(),
+        ),
+    )
+    .await
+    .expect("full response channel must not delay AI reconfiguration");
+    assert_eq!(reconfigured.status(), StatusCode::OK);
+    assert_eq!(context.state.ai_runtime().active_count(), 0);
+    assert!(context.state.ai_runtime().is_accepting());
+
+    let assistant = context
+        .state
+        .service
+        .get_ai_message(identity.assistant_message_id)
+        .await
+        .unwrap();
+    assert_eq!(assistant.status, junban_domain::AiMessageStatus::Cancelled);
+    assert!(!assistant.content.text.contains("BLOCKED"));
+    let run = context
+        .state
+        .service
+        .get_ai_run_state(identity.run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.state, junban_domain::AiRunPhase::Cancelled);
+
+    let streamed = response_bytes(response).await;
+    let envelopes = ai_sse_envelopes(&streamed);
+    assert_eq!(envelopes.last().unwrap()["type"], "run_cancelled");
+    let streamed_text = envelopes
+        .iter()
+        .filter(|event| event["type"] == "text_delta")
+        .map(|event| event["payload"]["text"].as_str().unwrap())
+        .collect::<String>();
+    assert_eq!(streamed_text, assistant.content.text);
+    assert!(!streamed_text.contains("BLOCKED"));
+    assert!(!streamed_text.contains("AFTER_BLOCKED"));
+}
+
+#[tokio::test]
+async fn ai_response_disconnect_requests_cancellation_and_persists_terminal() {
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let fixture = tokio::spawn(blocking_chat_fixture(listener, ready_tx, release_rx));
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let operation = Uuid::now_v7().to_string();
+    let identity =
+        crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+    let response = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"Disconnect"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    ready_rx.await.unwrap();
+    drop(response);
+    let _ = release_tx.send(());
+    fixture.await.unwrap();
+
+    let run = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let run = context
+                .state
+                .service
+                .get_ai_run_state(identity.run_id)
+                .await
+                .unwrap();
+            if run.state.is_terminal() {
+                break run;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("disconnect cancellation must become durable");
+    assert_eq!(run.state, junban_domain::AiRunPhase::Cancelled);
+    let assistant = context
+        .state
+        .service
+        .get_ai_message(identity.assistant_message_id)
+        .await
+        .unwrap();
+    assert_eq!(assistant.status, junban_domain::AiMessageStatus::Cancelled);
+    assert!(assistant.content.text.is_empty() || assistant.content.text == "partial");
+    context.wait_until_connections(0).await;
+}
+
+#[tokio::test]
+async fn ai_response_fragmented_sse_persists_and_replays_without_second_provider_round() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let focused_task_id =
+        create_task(&context, "Focused fixture").await["event"]["snapshot"]["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let fixture = tokio::spawn(async move {
+        fragmented_chat_fixture(
+            listener,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n",
+                "data: {\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2},\"choices\":[]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await
+    });
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let operation = Uuid::now_v7().to_string();
+    let uri = format!("/api/v1/ai/sessions/{session_id}/responses");
+    let response = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "message":"Say hello",
+                        "focused_task_id": focused_task_id,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/event-stream"
+    );
+    let streamed = response_bytes(response).await;
+    let provider_request = fixture.await.unwrap();
+    assert!(provider_request.contains("Say hello"));
+    assert!(provider_request.contains("Answer briefly."));
+    assert!(provider_request.contains("Focused fixture"));
+    let envelopes = ai_sse_envelopes(&streamed);
+    assert_eq!(envelopes.first().unwrap()["type"], "run_started");
+    assert_eq!(
+        envelopes
+            .iter()
+            .filter(|event| event["type"] == "text_delta")
+            .map(|event| event["payload"]["text"].as_str().unwrap())
+            .collect::<String>(),
+        "hello"
+    );
+    assert_eq!(
+        envelopes
+            .iter()
+            .filter(|event| event["type"].as_str().unwrap().starts_with("run_")
+                && event["type"] != "run_started")
+            .count(),
+        1
+    );
+    assert_eq!(envelopes.last().unwrap()["type"], "run_completed");
+    for (index, event) in envelopes.iter().enumerate() {
+        assert_eq!(event["version"], 1);
+        assert_eq!(event["generation"], 1);
+        assert_eq!(event["sequence"], (index + 1) as u64);
+    }
+
+    let identity =
+        crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+    let run = context
+        .state
+        .service
+        .get_ai_run_state(identity.run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.state, junban_domain::AiRunPhase::Completed);
+    let assistant = context
+        .state
+        .service
+        .get_ai_message(identity.assistant_message_id)
+        .await
+        .unwrap();
+    assert_eq!(assistant.content.text, "hello");
+    assert_eq!(assistant.status, junban_domain::AiMessageStatus::Completed);
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 1);
+
+    let replay = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "message":"Say hello",
+                        "focused_task_id": focused_task_id,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    let replay = ai_sse_envelopes(&response_bytes(replay).await);
+    assert_eq!(replay.last().unwrap()["type"], "run_completed");
+    assert_eq!(
+        replay.last().unwrap()["run_id"],
+        identity.run_id.to_string()
+    );
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 1);
+
+    let mismatch = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "message":"Changed",
+                        "focused_task_id": focused_task_id,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(mismatch.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json(mismatch).await["error"]["code"],
+        "idempotency_mismatch"
+    );
+
+    let focused_mismatch = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "message":"Say hello",
+                        "focused_task_id": Uuid::now_v7().to_string()
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(focused_mismatch.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json(focused_mismatch).await["error"]["code"],
+        "idempotency_mismatch"
+    );
+}
+
+#[tokio::test]
+async fn ai_nonterminal_preflight_reconciles_after_reopen_without_provider_egress() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let session = configure_loopback_ai_session(&context, listener.local_addr().unwrap()).await;
+    drop(listener);
+    let operation = Uuid::now_v7().to_string();
+    let identity =
+        crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+    seed_ai_response_preflight(
+        &context,
+        junban_domain::AiSessionId::parse(&session).unwrap(),
+        identity,
+        3,
+    )
+    .await;
+    let reopened = context.reopen();
+    assert_eq!(
+        reopened
+            .state
+            .service
+            .get_ai_run_state(identity.run_id)
+            .await
+            .unwrap()
+            .state,
+        junban_domain::AiRunPhase::Cancelled
+    );
+    let response = reopened
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session}/responses"),
+                ),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"Recover me"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let envelopes = ai_sse_envelopes(&response_bytes(response).await);
+    assert_eq!(envelopes.last().unwrap()["type"], "run_cancelled");
+    assert_eq!(
+        reopened
+            .state
+            .service
+            .get_ai_message(identity.assistant_message_id)
+            .await
+            .unwrap()
+            .status,
+        junban_domain::AiMessageStatus::Cancelled
+    );
+    assert!(!reopened.state.ai_runtime().has_runtime());
+    assert_eq!(reopened.state.ai_provider_client_construct_calls(), 0);
+}
+
+#[tokio::test]
+async fn ai_completed_replay_is_exact_after_restart_without_runtime_or_provider_egress() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let fixture = tokio::spawn(async move {
+        fragmented_chat_fixture(
+            listener,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"durable\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await
+    });
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let operation = Uuid::now_v7().to_string();
+    let uri = format!("/api/v1/ai/sessions/{session_id}/responses");
+    let body = json!({"message":"Persist this"}).to_string();
+    let response = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let completed = ai_sse_envelopes(&response_bytes(response).await);
+    assert_eq!(completed.last().unwrap()["type"], "run_completed");
+    let _provider_body = fixture.await.unwrap();
+
+    let expected_replay = context
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await;
+    let expected_replay = response_bytes(expected_replay).await;
+    let restarted = context.reopen();
+    assert!(!restarted.state.ai_runtime().has_runtime());
+    assert_eq!(restarted.state.ai_provider_client_construct_calls(), 0);
+    let replay = restarted
+        .request(
+            operation_header_key(authenticated(Method::POST, &uri), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(response_bytes(replay).await, expected_replay);
+    assert!(!restarted.state.ai_runtime().has_runtime());
+    assert_eq!(restarted.state.ai_provider_client_construct_calls(), 0);
+}
+
+#[tokio::test]
+async fn ai_response_rejects_fragmented_credential_reflection_before_emission_or_persistence() {
+    use tokio::net::TcpListener;
+
+    const SECRET: &str = "credential-reflection-marker";
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let fixture = tokio::spawn(async move {
+        fragmented_chat_fixture(
+            listener,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"prefix credential-\"}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"reflection-marker suffix\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await
+    });
+    let config = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "custom",
+            "model": "fixture-model",
+            "base_url": format!("http://{address}/v1"),
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    let configured = context
+        .request(
+            operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(config.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(configured.status(), StatusCode::OK);
+    let bound = context
+        .request(
+            operation_header(authenticated(
+                Method::PUT,
+                "/api/v1/ai/credentials/ai_provider",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                confirmed_credential(&context, "ai_provider", "api_key", SECRET)
+                    .await
+                    .to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(bound.status(), StatusCode::OK);
+    let created = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"title":"Reflection"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    let session_id = json(created).await["session"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let operation = Uuid::now_v7().to_string();
+    let response = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"Reflect"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response_bytes(response).await;
+    let _provider_body = fixture.await.unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains(SECRET));
+    let envelopes = ai_sse_envelopes(&bytes);
+    assert_eq!(envelopes.last().unwrap()["type"], "run_failed");
+    assert_eq!(
+        envelopes.last().unwrap()["payload"]["error"],
+        "ai_run_failed"
+    );
+
+    let identity =
+        crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+    let assistant = context
+        .state
+        .service
+        .get_ai_message(identity.assistant_message_id)
+        .await
+        .unwrap();
+    assert_eq!(assistant.status, junban_domain::AiMessageStatus::Failed);
+    assert_eq!(assistant.content.text, "prefix ");
+    assert!(!assistant.content.text.contains(SECRET));
+    for name in ["junban.sqlite3", "junban.sqlite3-wal", "junban.sqlite3-shm"] {
+        let path = context.directory.join("profile").join(name);
+        if path.exists() {
+            assert!(!String::from_utf8_lossy(&fs::read(path).unwrap()).contains(SECRET));
+        }
+    }
+    let diagnostics = context
+        .request(
+            authenticated(Method::GET, "/api/v1/diagnostics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert!(!String::from_utf8_lossy(&response_bytes(diagnostics).await).contains(SECRET));
+}
+
+/// Test clients bind a new credential only to the destination they just read.
+async fn confirmed_credential(
+    context: &TestContext,
+    target: &str,
+    kind: &str,
+    secret: &str,
+) -> Value {
+    let response = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/config")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let config = json(response).await;
+    let expected = match target {
+        "ai_provider" => {
+            json!({"target":target,"provider":config["ai"]["provider"],"base_url":config["ai"]["base_url"]})
+        }
+        "voice_stt" => json!({"target":target,"provider":config["voice"]["stt_provider"]}),
+        "voice_tts" => json!({"target":target,"provider":config["voice"]["tts_provider"]}),
+        _ => panic!("unknown credential target"),
+    };
+    json!({"kind":kind, "secret":secret, "expected_destination":expected})
+}
+
+fn default_voice_config() -> Value {
+    json!({
+        "cloud_speech_enabled": false,
+        "stt_provider": "browser",
+        "stt_model": null,
+        "tts_provider": "browser",
+        "tts_model": null,
+        "tts_voice": null,
+        "tts_enabled": true,
+        "voice_mode": "push_to_talk",
+        "grace_period_ms": 1000
+    })
+}
+
+#[tokio::test]
+async fn ai_routes_are_operator_only_before_body_parsing() {
+    let context = TestContext::new();
+    let (_id, token, _) = create_automation_via_api(&context, &["read", "write", "data"]).await;
+    let session = Uuid::now_v7();
+    let memory = Uuid::now_v7();
+    let paths = vec![
+        (Method::GET, "/api/v1/ai/providers".to_owned()),
+        (Method::GET, "/api/v1/ai/config".to_owned()),
+        (Method::PUT, "/api/v1/ai/config".to_owned()),
+        (Method::DELETE, "/api/v1/ai/config".to_owned()),
+        (Method::PUT, "/api/v1/ai/credentials/ai_provider".to_owned()),
+        (
+            Method::DELETE,
+            "/api/v1/ai/credentials/ai_provider".to_owned(),
+        ),
+        (Method::GET, "/api/v1/ai/providers/ollama/models".to_owned()),
+        (Method::GET, "/api/v1/ai/sessions".to_owned()),
+        (Method::POST, "/api/v1/ai/sessions".to_owned()),
+        (Method::GET, format!("/api/v1/ai/sessions/{session}")),
+        (Method::PATCH, format!("/api/v1/ai/sessions/{session}")),
+        (Method::DELETE, format!("/api/v1/ai/sessions/{session}")),
+        (
+            Method::GET,
+            format!("/api/v1/ai/sessions/{session}/messages"),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/ai/sessions/{session}/responses"),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/ai/sessions/{session}/daily-briefing"),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/ai/sessions/{session}/messages/{memory}/edit"),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/ai/sessions/{session}/messages/{memory}/retry"),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/ai/sessions/{session}/messages/{memory}/regenerate"),
+        ),
+        (Method::POST, format!("/api/v1/ai/runs/{session}/cancel")),
+        (Method::POST, format!("/api/v1/ai/sessions/{session}/clear")),
+        (Method::GET, "/api/v1/ai/memories".to_owned()),
+        (Method::POST, "/api/v1/ai/memories".to_owned()),
+        (Method::GET, format!("/api/v1/ai/memories/{memory}")),
+        (Method::PATCH, format!("/api/v1/ai/memories/{memory}")),
+        (Method::DELETE, format!("/api/v1/ai/memories/{memory}")),
+    ];
+    for (method, path) in paths {
+        let response = context
+            .request(
+                bearer(method.clone(), &path, &token)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("idempotency-key", Uuid::now_v7().to_string())
+                    .body(Body::from("{"))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
+        assert_eq!(json(response).await["error"]["code"], "operator_required");
+    }
+
+    let oversized = context
+        .request(
+            bearer(Method::PUT, "/api/v1/ai/credentials/ai_provider", &token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("idempotency-key", Uuid::now_v7().to_string())
+                .body(Body::from(vec![b'x'; MAX_BODY_BYTES + 1]))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(oversized.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn ai_operator_config_credentials_and_loopback_discovery_are_lazy_and_redacted() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    const SECRET: &str = "route-secret-marker-never-published";
+    let context = TestContext::new();
+    assert!(!context.state.ai_runtime().has_runtime());
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+
+    let providers = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/providers")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(providers.status(), StatusCode::OK);
+    let providers = json(providers).await;
+    assert_eq!(providers["providers"].as_array().unwrap().len(), 13);
+    assert!(!providers.to_string().contains("deep_seek"));
+    assert!(providers.to_string().contains("deepseek"));
+    assert!(!providers.to_string().contains("xai"));
+
+    let config = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/config")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(config.status(), StatusCode::OK);
+    assert!(!context.state.ai_runtime().has_runtime());
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+
+    let openai_config = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "openai",
+            "model": "gpt-test",
+            "base_url": "https://api.openai.com/v1",
+            "custom_instructions": "be concise",
+            "daily_briefing_enabled": true,
+            "default_energy": 3,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    let initially_configured = context
+        .request(
+            operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(openai_config.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(initially_configured.status(), StatusCode::OK);
+
+    let credential_operation = Uuid::now_v7().to_string();
+    let credential_body = confirmed_credential(&context, "ai_provider", "api_key", SECRET).await;
+    let credential = context
+        .request(
+            operation_header_key(
+                authenticated(Method::PUT, "/api/v1/ai/credentials/ai_provider"),
+                &credential_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(credential_body.to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(credential.status(), StatusCode::OK);
+    let credential = json(credential).await;
+    let credential_id = credential["credential"]["id"].as_str().unwrap().to_owned();
+    assert!(!credential.to_string().contains(SECRET));
+
+    let replay = context
+        .request(
+            operation_header_key(
+                authenticated(Method::PUT, "/api/v1/ai/credentials/ai_provider"),
+                &credential_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(credential_body.to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(json(replay).await["credential"]["id"], credential_id);
+
+    let connection =
+        rusqlite::Connection::open(context.directory.join("profile").join("junban.sqlite3"))
+            .unwrap();
+    let (receipt_request, receipt_response): (String, String) = connection
+        .query_row(
+            "SELECT request_json, response_json FROM operation_receipts WHERE operation_id = ?1",
+            [&credential_operation],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let event_json: String = connection
+        .query_row(
+            "SELECT event_json FROM events WHERE operation_id = ?1",
+            [&credential_operation],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!receipt_request.contains(SECRET));
+    assert!(!receipt_response.contains(SECRET));
+    assert!(!event_json.contains(SECRET));
+    drop(connection);
+    let openapi_artifact = include_str!("../../../openapi/junban-v1.json");
+    assert!(!openapi_artifact.contains(SECRET));
+    assert!(!include_str!("../../../src/ui/api/generated.ts").contains(SECRET));
+    let openapi: Value = serde_json::from_str(openapi_artifact).unwrap();
+    let secret_schema =
+        &openapi["components"]["schemas"]["PutAiCredentialRequest"]["properties"]["secret"];
+    assert_eq!(secret_schema["writeOnly"], true);
+    assert!(secret_schema.get("default").is_none());
+    assert!(secret_schema.get("example").is_none());
+
+    let config_operation = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let response = context
+            .request(
+                operation_header_key(
+                    authenticated(Method::PUT, "/api/v1/ai/config"),
+                    &config_operation,
+                )
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(openai_config.to_string()))
+                .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json(response).await;
+        assert_eq!(body["ai"]["provider"], "openai");
+        assert_eq!(body["credentials"]["ai_provider"]["id"], credential_id);
+        assert!(!body.to_string().contains(SECRET));
+    }
+
+    let rejected_delete = context
+        .request(
+            operation_header(authenticated(Method::DELETE, "/api/v1/ai/config"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(rejected_delete.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let cleared = context
+        .request(
+            operation_header(authenticated(
+                Method::DELETE,
+                "/api/v1/ai/credentials/ai_provider",
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    assert!(json(cleared).await["credential"].is_null());
+
+    let deleted = context
+        .request(
+            operation_header(authenticated(Method::DELETE, "/api/v1/ai/config"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert!(!json(deleted).await["ai"]["enabled"].as_bool().unwrap());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let fixture = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = vec![0_u8; 2048];
+        let read = socket.read(&mut request).await.unwrap();
+        let request = String::from_utf8_lossy(&request[..read]);
+        assert!(request.starts_with("GET /v1/models "));
+        let body = r#"{"data":[{"id":"model-b","name":"Model B"},{"id":"model-a"}]}"#;
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+    });
+    let ollama_config = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "ollama",
+            "model": "model-a",
+            "base_url": format!("http://{address}/v1"),
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    let configured = context
+        .request(
+            operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(ollama_config.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(
+        configured.status(),
+        StatusCode::OK,
+        "{}",
+        json(configured).await
+    );
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+
+    let models = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/providers/ollama/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(models.status(), StatusCode::OK);
+    let models = json(models).await;
+    assert_eq!(models["models"].as_array().unwrap().len(), 2);
+    assert_eq!(models["models"][0]["id"], "model-b");
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 1);
+    fixture.await.unwrap();
+
+    for name in ["junban.sqlite3", "junban.sqlite3-wal", "junban.sqlite3-shm"] {
+        let path = context.directory.join("profile").join(name);
+        if path.exists() {
+            assert!(
+                !String::from_utf8_lossy(&fs::read(path).unwrap()).contains(SECRET),
+                "secret material entered SQLite file {name}"
+            );
+        }
+    }
+    let diagnostics = context
+        .request(
+            authenticated(Method::GET, "/api/v1/diagnostics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert!(!String::from_utf8_lossy(&response_bytes(diagnostics).await).contains(SECRET));
+    assert!(!openapi_json().contains(SECRET));
+}
+
+#[tokio::test]
+async fn voice_credential_targets_bind_and_clear_presence_only_metadata() {
+    let context = TestContext::new();
+    let config = json!({
+        "ai": {
+            "enabled": false,
+            "provider": null,
+            "model": null,
+            "base_url": null,
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": {
+            "cloud_speech_enabled": true,
+            "stt_provider": "openai",
+            "stt_model": "whisper-fixture",
+            "tts_provider": "inworld",
+            "tts_model": "tts-fixture",
+            "tts_voice": "voice-fixture",
+            "tts_enabled": true,
+            "voice_mode": "push_to_talk",
+            "grace_period_ms": 1000
+        }
+    });
+    let configured = context
+        .request(
+            operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(config.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(configured.status(), StatusCode::OK);
+
+    for (target, kind) in [("voice_stt", "api_key"), ("voice_tts", "inworld_jwt")] {
+        let marker = format!("{target}-private-route-fixture");
+        let response = context
+            .request(
+                operation_header(authenticated(
+                    Method::PUT,
+                    &format!("/api/v1/ai/credentials/{target}"),
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    confirmed_credential(&context, target, kind, &marker)
+                        .await
+                        .to_string(),
+                ))
+                .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = json(response).await;
+        assert_eq!(response["target"], target);
+        assert_eq!(response["credential"]["present"], true);
+        assert!(!response.to_string().contains(&marker));
+    }
+
+    let confirmed = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/config")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    let confirmed = json(confirmed).await;
+    assert_eq!(confirmed["credentials"]["voice_stt"]["present"], true);
+    assert_eq!(confirmed["credentials"]["voice_tts"]["present"], true);
+
+    for target in ["voice_stt", "voice_tts"] {
+        let response = context
+            .request(
+                operation_header(authenticated(
+                    Method::DELETE,
+                    &format!("/api/v1/ai/credentials/{target}"),
+                ))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(json(response).await["credential"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn bound_ai_credential_blocks_every_authority_transition_before_drain_or_network() {
+    use tokio::net::TcpListener;
+
+    const MARKER: &str = "bound-authority-secret-marker";
+    let context = TestContext::new();
+    let openai = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "openai",
+            "model": "model-a",
+            "base_url": "https://api.openai.com/v1",
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    assert_eq!(
+        context
+            .request(
+                operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(openai.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        context
+            .request(
+                operation_header(authenticated(
+                    Method::PUT,
+                    "/api/v1/ai/credentials/ai_provider",
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    confirmed_credential(&context, "ai_provider", "api_key", MARKER)
+                        .await
+                        .to_string(),
+                ))
+                .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    let fixture = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture_url = format!("http://{}/v1", fixture.local_addr().unwrap());
+    let before = context.state.service.get_settings().await.unwrap();
+    let guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 1)
+        .unwrap();
+    for (provider, base_url) in [
+        ("ollama", fixture_url.clone()),
+        ("custom", fixture_url.clone()),
+        ("anthropic", "https://api.anthropic.com".to_owned()),
+    ] {
+        let changed = json!({
+            "ai": {
+                "enabled": true,
+                "provider": provider,
+                "model": "model-b",
+                "base_url": base_url,
+                "custom_instructions": "",
+                "daily_briefing_enabled": false,
+                "default_energy": null,
+                "auto_send": false,
+                "smart_endpoint": false
+            },
+            "voice": default_voice_config()
+        });
+        let response = context
+            .request(
+                operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(changed.to_string()))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = json(response).await;
+        assert!(body["error"]["fields"].get("ai.provider").is_some());
+        assert!(
+            guard.is_live(),
+            "validation must happen before runtime drain"
+        );
+        assert_eq!(context.state.service.get_settings().await.unwrap(), before);
+        assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), fixture.accept())
+            .await
+            .is_err(),
+        "rejected authority reached the fixture"
+    );
+    drop(guard);
+
+    assert_eq!(
+        context
+            .request(
+                operation_header(authenticated(
+                    Method::DELETE,
+                    "/api/v1/ai/credentials/ai_provider",
+                ))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let first_custom = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let second_custom = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let custom = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "custom",
+            "model": "model-a",
+            "base_url": format!("http://{}/v1", first_custom.local_addr().unwrap()),
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    assert_eq!(
+        context
+            .request(
+                operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(custom.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        context
+            .request(
+                operation_header(authenticated(
+                    Method::PUT,
+                    "/api/v1/ai/credentials/ai_provider",
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    confirmed_credential(&context, "ai_provider", "bearer", MARKER)
+                        .await
+                        .to_string(),
+                ))
+                .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let before = context.state.service.get_settings().await.unwrap();
+    let guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 2)
+        .unwrap();
+    let mut moved_custom = custom;
+    moved_custom["ai"]["base_url"] =
+        json!(format!("http://{}/v1", second_custom.local_addr().unwrap()));
+    let response = context
+        .request(
+            operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(moved_custom.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json(response).await;
+    assert!(body["error"]["fields"].get("ai.base_url").is_some());
+    assert!(guard.is_live());
+    assert_eq!(context.state.service.get_settings().await.unwrap(), before);
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+    for listener in [&first_custom, &second_custom] {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn bound_speech_credentials_block_provider_changes_before_drain() {
+    let context = TestContext::new();
+    let configured = json!({
+        "ai": {
+            "enabled": false,
+            "provider": null,
+            "model": null,
+            "base_url": null,
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": {
+            "cloud_speech_enabled": true,
+            "stt_provider": "openai",
+            "stt_model": null,
+            "tts_provider": "inworld",
+            "tts_model": null,
+            "tts_voice": null,
+            "tts_enabled": true,
+            "voice_mode": "push_to_talk",
+            "grace_period_ms": 1000
+        }
+    });
+    assert_eq!(
+        context
+            .request(
+                operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(configured.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    for (target, kind) in [("voice_stt", "api_key"), ("voice_tts", "inworld_basic")] {
+        assert_eq!(
+            context
+                .request(
+                    operation_header(authenticated(
+                        Method::PUT,
+                        &format!("/api/v1/ai/credentials/{target}"),
+                    ))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        confirmed_credential(
+                            &context,
+                            target,
+                            kind,
+                            &format!("{target}-authority-marker")
+                        )
+                        .await
+                        .to_string(),
+                    ))
+                    .unwrap(),
+                )
+                .await
+                .status(),
+            StatusCode::OK
+        );
+    }
+    let before = context.state.service.get_settings().await.unwrap();
+    let guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 1)
+        .unwrap();
+    for (field, stt, tts) in [
+        ("voice.stt_provider", "groq", "inworld"),
+        ("voice.tts_provider", "openai", "openai"),
+    ] {
+        let mut changed = configured.clone();
+        changed["voice"]["stt_provider"] = json!(stt);
+        changed["voice"]["tts_provider"] = json!(tts);
+        let response = context
+            .request(
+                operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(changed.to_string()))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = json(response).await;
+        assert!(body["error"]["fields"].get(field).is_some());
+        assert!(guard.is_live());
+        assert_eq!(context.state.service.get_settings().await.unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn credential_put_for_none_authority_rejects_before_drain_or_secret_publication() {
+    const MARKER: &str = "none-authority-must-not-stage";
+    let context = TestContext::new();
+    let unselected_guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 1)
+        .unwrap();
+    let unselected = context
+        .request(
+            operation_header(authenticated(
+                Method::PUT,
+                "/api/v1/ai/credentials/ai_provider",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                confirmed_credential(&context, "ai_provider", "bearer", MARKER)
+                    .await
+                    .to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(unselected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let unselected = json(unselected).await;
+    assert!(
+        unselected["error"]["fields"]
+            .get("credential.target")
+            .is_some()
+    );
+    assert!(!unselected.to_string().contains(MARKER));
+    assert!(unselected_guard.is_live());
+    assert!(!context.directory.join("profile/ai-secrets.json").exists());
+    drop(unselected_guard);
+
+    let ollama = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "ollama",
+            "model": "fixture",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    assert_eq!(
+        context
+            .request(
+                operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(ollama.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 1)
+        .unwrap();
+    let response = context
+        .request(
+            operation_header(authenticated(
+                Method::PUT,
+                "/api/v1/ai/credentials/ai_provider",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                confirmed_credential(&context, "ai_provider", "bearer", MARKER)
+                    .await
+                    .to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json(response).await;
+    assert!(body["error"]["fields"].get("credential.kind").is_some());
+    assert!(!body.to_string().contains(MARKER));
+    assert!(guard.is_live());
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+    assert!(!context.directory.join("profile/ai-secrets.json").exists());
+}
+
+#[tokio::test]
+async fn reflected_discovery_credential_is_rejected_without_response_leak() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    const MARKER: &str = "discovery-success-reflection-marker";
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let fixture = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0_u8; 2048];
+        let _ = socket.read(&mut request).await.unwrap();
+        let body = format!(r#"{{"data":[{{"id":"model-{MARKER}"}}]}}"#);
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+    });
+    let context = TestContext::new();
+    let configured = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "custom",
+            "model": "fixture",
+            "base_url": format!("http://{address}/v1"),
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    assert_eq!(
+        context
+            .request(
+                operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(configured.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        context
+            .request(
+                operation_header(authenticated(
+                    Method::PUT,
+                    "/api/v1/ai/credentials/ai_provider",
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    confirmed_credential(&context, "ai_provider", "bearer", MARKER)
+                        .await
+                        .to_string(),
+                ))
+                .unwrap(),
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let response = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/providers/custom/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = response_bytes(response).await;
+    assert!(!String::from_utf8_lossy(&body).contains(MARKER));
+    fixture.await.unwrap();
+}
+
+#[tokio::test]
+async fn ai_reconfigure_cancels_and_drains_before_commit_then_resumes() {
+    let context = TestContext::new();
+    let guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 1)
+        .unwrap();
+    let body = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "ollama",
+            "model": "fixture",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    let app = context.app.clone();
+    let request = operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let pending = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+    while guard.is_live() {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !context
+            .state
+            .service
+            .get_settings()
+            .await
+            .unwrap()
+            .ai
+            .enabled
+    );
+    assert!(
+        !pending.is_finished(),
+        "commit ran before held guard dropped"
+    );
+    drop(guard);
+    let response = pending.await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        context
+            .state
+            .service
+            .get_settings()
+            .await
+            .unwrap()
+            .ai
+            .enabled
+    );
+    assert!(context.state.ai_runtime().is_accepting());
+
+    // A post-drop commit failure must still resume admission with old confirmed settings.
+    let mismatch = json!({
+        "ai": {
+            "enabled": false,
+            "provider": null,
+            "model": null,
+            "base_url": null,
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    let operation = Uuid::now_v7().to_string();
+    let first = context
+        .request(
+            operation_header_key(authenticated(Method::PUT, "/api/v1/ai/config"), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let failed = context
+        .request(
+            operation_header_key(authenticated(Method::PUT, "/api/v1/ai/config"), &operation)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(mismatch.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(failed.status(), StatusCode::CONFLICT);
+    assert!(
+        context
+            .state
+            .service
+            .get_settings()
+            .await
+            .unwrap()
+            .ai
+            .enabled
+    );
+    assert!(context.state.ai_runtime().is_accepting());
+    drop(
+        context
+            .state
+            .ai_runtime()
+            .admit_run(junban_domain::AiRunId::new(), 1)
+            .unwrap(),
+    );
+}
+
+#[tokio::test]
+async fn cancelled_handler_after_storage_result_does_not_cancel_reconfigure_worker() {
+    let context = TestContext::new();
+    let body = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "ollama",
+            "model": "detached-worker",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    context.state.test_hooks.ai_reconfigure.arm();
+    let app = context.app.clone();
+    let request = operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let handler = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
+    assert!(
+        context
+            .state
+            .service
+            .get_settings()
+            .await
+            .unwrap()
+            .ai
+            .enabled,
+        "storage result was not committed before the test gate"
+    );
+    assert!(!context.state.ai_runtime().is_accepting());
+    handler.abort();
+    assert!(handler.await.unwrap_err().is_cancelled());
+    assert!(!context.state.ai_runtime().is_accepting());
+
+    context.state.test_hooks.ai_reconfigure.release();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !context.state.ai_runtime().is_accepting() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("detached worker finished its exact epoch");
+    assert!(
+        context
+            .state
+            .service
+            .get_settings()
+            .await
+            .unwrap()
+            .ai
+            .enabled
+    );
+}
+
+#[tokio::test]
+async fn cancelled_handler_during_drain_cannot_strand_temporary_lifecycle() {
+    let context = TestContext::new();
+    let guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 1)
+        .unwrap();
+    let body = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "ollama",
+            "model": "cancelled-during-drain",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    let app = context.app.clone();
+    let request = operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let handler = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+    while guard.is_live() {
+        tokio::task::yield_now().await;
+    }
+    handler.abort();
+    assert!(handler.await.unwrap_err().is_cancelled());
+    assert!(!context.state.ai_runtime().is_accepting());
+    assert!(
+        !context
+            .state
+            .service
+            .get_settings()
+            .await
+            .unwrap()
+            .ai
+            .enabled
+    );
+    drop(guard);
+
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let settings = context.state.service.get_settings().await.unwrap();
+            if settings.ai.enabled && context.state.ai_runtime().is_accepting() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("detached drain/drop/commit/finish sequence completed");
+}
+
+#[tokio::test]
+async fn shutdown_invalidates_inflight_epoch_after_commit_and_never_resumes() {
+    let context = TestContext::new();
+    let body = json!({
+        "ai": {
+            "enabled": true,
+            "provider": "ollama",
+            "model": "shutdown-overlap",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    context.state.test_hooks.ai_reconfigure.arm();
+    let app = context.app.clone();
+    let request = operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let handler = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
+    assert!(!context.state.ai_runtime().is_accepting());
+    context.state.begin_ai_shutdown();
+    context.state.test_hooks.ai_reconfigure.release();
+    let response = handler.await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(response).await["error"]["code"],
+        "ai_runtime_unavailable"
+    );
+    assert!(!context.state.ai_runtime().is_accepting());
+    assert!(
+        context
+            .state
+            .service
+            .get_settings()
+            .await
+            .unwrap()
+            .ai
+            .enabled,
+        "commit completed before shutdown invalidated the epoch"
+    );
+    context
+        .state
+        .shutdown_ai_runtime(Duration::from_secs(1))
+        .await;
+    assert!(!context.state.ai_runtime().is_accepting());
+}
+
+#[tokio::test(start_paused = true)]
+async fn ai_reconfigure_timeout_leaves_database_and_secret_file_unchanged() {
+    const SECRET: &str = "timeout-secret-marker";
+    let context = TestContext::new();
+    let config = json!({
+        "ai": {
+            "enabled": false,
+            "provider": "openai",
+            "model": null,
+            "base_url": "https://api.openai.com/v1",
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": default_voice_config()
+    });
+    let configured = context
+        .request(
+            operation_header(authenticated(Method::PUT, "/api/v1/ai/config"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(config.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(configured.status(), StatusCode::OK);
+    let guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 1)
+        .unwrap();
+    let app = context.app.clone();
+    let request = operation_header(authenticated(
+        Method::PUT,
+        "/api/v1/ai/credentials/ai_provider",
+    ))
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(
+        confirmed_credential(&context, "ai_provider", "api_key", SECRET)
+            .await
+            .to_string(),
+    ))
+    .unwrap();
+    let pending = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+    while guard.is_live() {
+        tokio::task::yield_now().await;
+    }
+    let secrets = context.directory.join("profile/ai-secrets.json");
+    assert!(!secrets.exists());
+    assert!(
+        context
+            .state
+            .service
+            .get_settings()
+            .await
+            .unwrap()
+            .ai
+            .credential_id
+            .is_none()
+    );
+    tokio::time::advance(AI_RECONFIGURE_DRAIN_DEADLINE).await;
+    tokio::task::yield_now().await;
+    let response = pending.await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(response).await["error"]["code"],
+        "ai_reconfigure_timeout"
+    );
+    assert!(!secrets.exists());
+    assert!(
+        context
+            .state
+            .service
+            .get_settings()
+            .await
+            .unwrap()
+            .ai
+            .credential_id
+            .is_none()
+    );
+    assert!(!context.state.ai_runtime().is_accepting());
+    drop(guard);
+}
+
+#[tokio::test]
+async fn malformed_and_oversize_ai_credentials_never_publish_secret() {
+    let context = TestContext::new();
+    let secrets = context.directory.join("profile/ai-secrets.json");
+    let malformed = context
+        .request(
+            operation_header(authenticated(
+                Method::PUT,
+                "/api/v1/ai/credentials/ai_provider",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                confirmed_credential(&context, "ai_provider", "api_key", "has\ncontrol")
+                    .await
+                    .to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(malformed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!secrets.exists());
+
+    let oversized_secret = "x".repeat(junban_domain::AI_SECRET_BYTES_MAX + 1);
+    let oversized = context
+        .request(
+            operation_header(authenticated(
+                Method::PUT,
+                "/api/v1/ai/credentials/ai_provider",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                confirmed_credential(&context, "ai_provider", "api_key", &oversized_secret)
+                    .await
+                    .to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(oversized.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!secrets.exists());
+
+    let oversized_body = context
+        .request(
+            operation_header(authenticated(
+                Method::PUT,
+                "/api/v1/ai/credentials/ai_provider",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(vec![b'x'; crate::MAX_AI_CONFIG_BODY_BYTES + 1]))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(oversized_body.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(!secrets.exists());
+}
+
+#[tokio::test]
+async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
+    let context = TestContext::new();
+
+    let created = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"title":"Alpha"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created_body = json(created).await;
+    let session_id = created_body["session"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(created_body["session"]["title"], "Alpha");
+    assert_eq!(created_body["event"]["event_type"], "ai.session.changed");
+    assert!(created_body["event"]["snapshot"].is_null());
+    assert!(
+        !created_body["event"]
+            .to_string()
+            .contains("message_body_marker")
+    );
+
+    let operation = Uuid::now_v7().to_string();
+    let first = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/ai/sessions"),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"title":"Retry me"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_body = json(first).await;
+    let retry_id = first_body["session"]["id"].as_str().unwrap().to_owned();
+    let second = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/ai/sessions"),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"title":"Retry me"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(second.status(), StatusCode::CREATED);
+    let second_body = json(second).await;
+    assert_eq!(second_body["session"]["id"], retry_id);
+    assert_eq!(second_body["event"], first_body["event"]);
+
+    let renamed = context
+        .request(
+            operation_header(authenticated(
+                Method::PATCH,
+                &format!("/api/v1/ai/sessions/{session_id}"),
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"title":"Alpha renamed"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert_eq!(json(renamed).await["session"]["title"], "Alpha renamed");
+
+    let got = context
+        .request(
+            authenticated(Method::GET, &format!("/api/v1/ai/sessions/{session_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(got.status(), StatusCode::OK);
+    assert_eq!(json(got).await["title"], "Alpha renamed");
+
+    // Seed additional sessions for recent-first paging.
+    for title in ["Beta", "Gamma"] {
+        let response = context
+            .request(
+                operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"title": title}).to_string()))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+    let page1 = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/sessions?limit=2")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(page1.status(), StatusCode::OK);
+    let page1_body = json(page1).await;
+    assert_eq!(page1_body["sessions"].as_array().unwrap().len(), 2);
+    let cursor = page1_body["next_cursor"].as_str().unwrap().to_owned();
+    let page2 = context
+        .request(
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/ai/sessions?limit=2&cursor={cursor}"),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(page2.status(), StatusCode::OK);
+    let page2_body = json(page2).await;
+    assert!(!page2_body["sessions"].as_array().unwrap().is_empty());
+    let page1_ids: Vec<_> = page1_body["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["id"].as_str().unwrap().to_owned())
+        .collect();
+    for session in page2_body["sessions"].as_array().unwrap() {
+        assert!(!page1_ids.contains(&session["id"].as_str().unwrap().to_owned()));
+    }
+
+    let bad_cursor = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/sessions?cursor=%%%")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(bad_cursor.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let messages = context
+        .request(
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/ai/sessions/{session_id}/messages?after_sequence=0&limit=10"),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(messages.status(), StatusCode::OK);
+    assert!(
+        json(messages).await["messages"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let cleared = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/sessions/{session_id}/clear"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let cleared_body = json(cleared).await;
+    assert_eq!(cleared_body["session"]["message_count"], 0);
+    assert!(cleared_body["event"]["snapshot"].is_null());
+
+    let memory_op = Uuid::now_v7().to_string();
+    let memory_created = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/ai/memories"),
+                &memory_op,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"content":"remember this"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(memory_created.status(), StatusCode::CREATED);
+    let memory_body = json(memory_created).await;
+    let memory_id = memory_body["memory"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(memory_body["memory"]["content"], "remember this");
+    assert!(memory_body["event"]["snapshot"].is_null());
+    assert!(!memory_body["event"].to_string().contains("remember this"));
+
+    let memory_retry = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/ai/memories"),
+                &memory_op,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"content":"remember this"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(memory_retry.status(), StatusCode::CREATED);
+    let memory_retry_body = json(memory_retry).await;
+    assert_eq!(memory_retry_body["memory"]["id"], memory_id);
+    assert_eq!(memory_retry_body["event"], memory_body["event"]);
+
+    let memory_patched = context
+        .request(
+            operation_header(authenticated(
+                Method::PATCH,
+                &format!("/api/v1/ai/memories/{memory_id}"),
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"content":"updated memory"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(memory_patched.status(), StatusCode::OK);
+    assert_eq!(
+        json(memory_patched).await["memory"]["content"],
+        "updated memory"
+    );
+
+    // Seed more memories for paging and cross-kind cursor rejection.
+    for index in 0..2 {
+        let response = context
+            .request(
+                operation_header(authenticated(Method::POST, "/api/v1/ai/memories"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"content": format!("mem-{index}")}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+    let mem_page = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/memories?limit=1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(mem_page.status(), StatusCode::OK);
+    let mem_page_body = json(mem_page).await;
+    let mem_cursor = mem_page_body["next_cursor"].as_str().unwrap().to_owned();
+    let cross = context
+        .request(
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/ai/sessions?cursor={mem_cursor}"),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(cross.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let unknown_session = context
+        .request(
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/ai/sessions/{}", Uuid::now_v7()),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(unknown_session.status(), StatusCode::NOT_FOUND);
+
+    let bad_limit = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/sessions?limit=0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(bad_limit.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let over_limit = context
+        .request(
+            authenticated(Method::GET, "/api/v1/ai/sessions?limit=101")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(over_limit.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let strict_body = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"title":"x","extra":1}"#))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(strict_body.status(), StatusCode::BAD_REQUEST);
+
+    let deleted_memory = context
+        .request(
+            operation_header(authenticated(
+                Method::DELETE,
+                &format!("/api/v1/ai/memories/{memory_id}"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(deleted_memory.status(), StatusCode::OK);
+    assert_eq!(
+        json(deleted_memory).await["event"]["event_type"],
+        "ai.memory.deleted"
+    );
+
+    let deleted_session = context
+        .request(
+            operation_header(authenticated(
+                Method::DELETE,
+                &format!("/api/v1/ai/sessions/{session_id}"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(deleted_session.status(), StatusCode::OK);
+    assert_eq!(
+        json(deleted_session).await["event"]["event_type"],
+        "ai.session.deleted"
+    );
+    let missing = context
+        .request(
+            authenticated(Method::GET, &format!("/api/v1/ai/sessions/{session_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
+    // P6-API-001: committed create/rename must not race a concurrent delete into a false 404.
+    let context = TestContext::new();
+
+    // --- create holds ai_reconfigure through post-commit fetch ---
+    context.state.test_hooks.ai_reconfigure.arm();
+    let app = context.app.clone();
+    let create_request = operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"title":"serialized-create"}).to_string()))
+        .unwrap();
+    let create_handle = tokio::spawn(async move { app.oneshot(create_request).await.unwrap() });
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
+
+    let listed = context
+        .state
+        .service
+        .list_ai_sessions(junban_app::ListAiSessionsRequest {
+            cursor: None,
+            limit: Some(10),
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.sessions.len(), 1);
+    let session_id = listed.sessions[0].id.to_string();
+
+    let app = context.app.clone();
+    let delete_request = operation_header(authenticated(
+        Method::DELETE,
+        &format!("/api/v1/ai/sessions/{session_id}"),
+    ))
+    .body(Body::empty())
+    .unwrap();
+    let delete_handle = tokio::spawn(async move { app.oneshot(delete_request).await.unwrap() });
+    // Give delete a chance to contend for the serialize permit while create still holds it.
+    for _ in 0..32 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        context
+            .state
+            .service
+            .get_ai_session(junban_domain::AiSessionId::parse(&session_id).unwrap())
+            .await
+            .is_ok(),
+        "delete must not interleave between create commit and canonical fetch"
+    );
+
+    context.state.test_hooks.ai_reconfigure.release();
+    let created = create_handle.await.unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created_body = json(created).await;
+    assert_eq!(created_body["session"]["id"], session_id);
+    assert_eq!(created_body["session"]["title"], "serialized-create");
+
+    let deleted = delete_handle.await.unwrap();
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert!(
+        context
+            .state
+            .service
+            .get_ai_session(junban_domain::AiSessionId::parse(&session_id).unwrap())
+            .await
+            .is_err()
+    );
+
+    // --- rename holds the same permit through post-commit fetch ---
+    let seeded = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"title":"before-rename"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(seeded.status(), StatusCode::CREATED);
+    let rename_id = json(seeded).await["session"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    context.state.test_hooks.ai_reconfigure.arm();
+    let app = context.app.clone();
+    let rename_request = operation_header(authenticated(
+        Method::PATCH,
+        &format!("/api/v1/ai/sessions/{rename_id}"),
+    ))
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(json!({"title":"after-rename"}).to_string()))
+    .unwrap();
+    let rename_handle = tokio::spawn(async move { app.oneshot(rename_request).await.unwrap() });
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
+
+    let app = context.app.clone();
+    let delete_rename_request = operation_header(authenticated(
+        Method::DELETE,
+        &format!("/api/v1/ai/sessions/{rename_id}"),
+    ))
+    .body(Body::empty())
+    .unwrap();
+    let delete_rename_handle =
+        tokio::spawn(async move { app.oneshot(delete_rename_request).await.unwrap() });
+    for _ in 0..32 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        context
+            .state
+            .service
+            .get_ai_session(junban_domain::AiSessionId::parse(&rename_id).unwrap())
+            .await
+            .is_ok(),
+        "delete must not interleave between rename commit and canonical fetch"
+    );
+
+    context.state.test_hooks.ai_reconfigure.release();
+    let renamed = rename_handle.await.unwrap();
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let renamed_body = json(renamed).await;
+    assert_eq!(renamed_body["session"]["id"], rename_id);
+    assert_eq!(renamed_body["session"]["title"], "after-rename");
+
+    let deleted_rename = delete_rename_handle.await.unwrap();
+    assert_eq!(deleted_rename.status(), StatusCode::OK);
+
+    // Idempotent create retry still returns the original identity under the serialize path.
+    let operation = Uuid::now_v7().to_string();
+    let first = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/ai/sessions"),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"title":"retry-serialize"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_body = json(first).await;
+    let retry = context
+        .request(
+            operation_header_key(
+                authenticated(Method::POST, "/api/v1/ai/sessions"),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"title":"retry-serialize"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(retry.status(), StatusCode::CREATED);
+    let retry_body = json(retry).await;
+    assert_eq!(retry_body["session"]["id"], first_body["session"]["id"]);
+    assert_eq!(retry_body["event"], first_body["event"]);
+}
+
+#[tokio::test]
+async fn ai_list_query_extraction_rejects_malformed_unknown_and_invalid_forms() {
+    // P6-API-002: every AI list query maps extractor failures to stable 422 envelopes.
+    let context = TestContext::new();
+    let created = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"title":"query-target"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let session_id = json(created).await["session"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let cases = vec![
+        // sessions list
+        "/api/v1/ai/sessions?limit=-1".to_owned(),
+        "/api/v1/ai/sessions?limit=abc".to_owned(),
+        "/api/v1/ai/sessions?extra=1".to_owned(),
+        "/api/v1/ai/sessions?limit=10&limit=20".to_owned(),
+        "/api/v1/ai/sessions?cursor=%%%".to_owned(),
+        // messages list
+        format!("/api/v1/ai/sessions/{session_id}/messages?after_sequence=-1"),
+        format!("/api/v1/ai/sessions/{session_id}/messages?after_sequence=abc"),
+        format!("/api/v1/ai/sessions/{session_id}/messages?limit=nope"),
+        format!("/api/v1/ai/sessions/{session_id}/messages?unknown=1"),
+        format!("/api/v1/ai/sessions/{session_id}/messages?limit=1&limit=2"),
+        // memories list
+        "/api/v1/ai/memories?limit=-3".to_owned(),
+        "/api/v1/ai/memories?limit=xyz".to_owned(),
+        "/api/v1/ai/memories?foo=bar".to_owned(),
+        "/api/v1/ai/memories?limit=1&limit=2".to_owned(),
+        "/api/v1/ai/memories?cursor=%%%".to_owned(),
+    ];
+
+    for path in &cases {
+        let response = context
+            .request(
+                authenticated(Method::GET, path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "expected 422 for {path}"
+        );
+        let header_id = response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let body = json(response).await;
+        assert_eq!(body["error"]["code"], "validation_error", "{path}");
+        assert_eq!(body["request_id"], header_id, "{path}");
+        assert!(
+            body["error"]["fields"].is_object() || body["error"]["message"].is_string(),
+            "{path}"
+        );
+    }
+
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    for operation in ["list_ai_sessions", "list_ai_messages", "list_ai_memories"] {
+        let mut found = false;
+        for item in doc["paths"].as_object().unwrap().values() {
+            if let Some(get) = item.get("get")
+                && get.get("operationId").and_then(|value| value.as_str()) == Some(operation)
+            {
+                assert!(
+                    get["responses"].get("422").is_some(),
+                    "{operation} must document 422"
+                );
+                assert!(
+                    get["responses"].get("400").is_none(),
+                    "{operation} must not document query extraction as 400"
+                );
+                found = true;
+            }
+        }
+        assert!(found, "missing OpenAPI operation {operation}");
+    }
+}
+
+#[tokio::test]
+async fn ai_json_routes_report_exact_32kib_body_limit() {
+    // P6-API-003: AI JSON handlers report the effective 32 KiB ceiling, not the ordinary 512 KiB.
+    let context = TestContext::new();
+    let oversized = vec![b'x'; 40 * 1024];
+    let session = Uuid::now_v7();
+    let memory = Uuid::now_v7();
+    let routes = [
+        (Method::PUT, "/api/v1/ai/config".to_owned()),
+        (Method::PUT, "/api/v1/ai/credentials/ai_provider".to_owned()),
+        (Method::POST, "/api/v1/ai/sessions".to_owned()),
+        (Method::PATCH, format!("/api/v1/ai/sessions/{session}")),
+        (
+            Method::POST,
+            format!("/api/v1/ai/sessions/{session}/responses"),
+        ),
+        (Method::POST, "/api/v1/ai/memories".to_owned()),
+        (Method::PATCH, format!("/api/v1/ai/memories/{memory}")),
+    ];
+
+    for (method, path) in &routes {
+        let response = context
+            .request(
+                operation_header(authenticated(method.clone(), path))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(oversized.clone()))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "{method} {path}"
+        );
+        let body = json(response).await;
+        assert_eq!(body["error"]["code"], "body_too_large", "{method} {path}");
+        assert_eq!(
+            body["error"]["message"],
+            format!(
+                "request body must not exceed {} bytes",
+                crate::MAX_AI_CONFIG_BODY_BYTES
+            ),
+            "{method} {path}"
+        );
+        assert!(
+            !body.to_string().contains(&"x".repeat(64)),
+            "413 must never echo the oversized body for {method} {path}"
+        );
+    }
+
+    // Auth denial still happens before body parsing and never echoes the payload.
+    let denied = context
+        .request(
+            request(Method::POST, "/api/v1/ai/sessions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(oversized))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    let denied_body = json(denied).await;
+    assert_ne!(denied_body["error"]["code"], "body_too_large");
+    assert!(!denied_body.to_string().contains(&"x".repeat(64)));
+}
+
+#[tokio::test]
+async fn ai_approval_decisions_enforce_four_kib_limit_after_authorization() {
+    let context = TestContext::new();
+    let approval = Uuid::now_v7();
+    let path = format!("/api/v1/ai/approvals/{approval}/approve");
+    let oversized = vec![b'x'; 5 * 1024];
+    let denied = context
+        .request(
+            request(Method::POST, &path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(oversized.clone()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+
+    let limited = context
+        .request(
+            operation_header(authenticated(Method::POST, &path))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(oversized))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(limited.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let body = json(limited).await;
+    assert_eq!(body["error"]["code"], "body_too_large");
+    assert_eq!(
+        body["error"]["message"],
+        "request body must not exceed 4096 bytes"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn ai_session_delete_timeout_leaves_durable_state_unchanged() {
+    let context = TestContext::new();
+    let created = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"title":"keep-me"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let session_id = json(created).await["session"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let guard = context
+        .state
+        .ai_runtime()
+        .admit_run(junban_domain::AiRunId::new(), 1)
+        .unwrap();
+    let app = context.app.clone();
+    let request = operation_header(authenticated(
+        Method::DELETE,
+        &format!("/api/v1/ai/sessions/{session_id}"),
+    ))
+    .body(Body::empty())
+    .unwrap();
+    let pending = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+    while guard.is_live() {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        context
+            .state
+            .service
+            .get_ai_session(junban_domain::AiSessionId::parse(&session_id).unwrap())
+            .await
+            .is_ok()
+    );
+    tokio::time::advance(AI_RECONFIGURE_DRAIN_DEADLINE).await;
+    tokio::task::yield_now().await;
+    let response = pending.await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(response).await["error"]["code"],
+        "ai_reconfigure_timeout"
+    );
+    assert!(
+        context
+            .state
+            .service
+            .get_ai_session(junban_domain::AiSessionId::parse(&session_id).unwrap())
+            .await
+            .is_ok(),
+        "timeout must leave the session durable"
+    );
+    assert!(!context.state.ai_runtime().is_accepting());
+    drop(guard);
+}
+
+#[tokio::test]
+async fn cancelled_ai_memory_mutation_still_completes_owned_worker() {
+    let context = TestContext::new();
+    context.state.test_hooks.ai_reconfigure.arm();
+    let app = context.app.clone();
+    let request = operation_header(authenticated(Method::POST, "/api/v1/ai/memories"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"content":"detached-memory"}).to_string()))
+        .unwrap();
+    let handler = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+    context.state.test_hooks.ai_reconfigure.wait_reached().await;
+    let listed = context
+        .state
+        .service
+        .list_ai_memories(junban_app::ListAiMemoriesRequest {
+            cursor: None,
+            limit: Some(10),
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.memories.len(), 1);
+    assert_eq!(listed.memories[0].content, "detached-memory");
+    assert!(!context.state.ai_runtime().is_accepting());
+    handler.abort();
+    assert!(handler.await.unwrap_err().is_cancelled());
+    context.state.test_hooks.ai_reconfigure.release();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !context.state.ai_runtime().is_accepting() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("memory mutation worker finished its exact epoch");
+    let listed = context
+        .state
+        .service
+        .list_ai_memories(junban_app::ListAiMemoriesRequest {
+            cursor: None,
+            limit: Some(10),
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.memories.len(), 1);
+}
+
+#[cfg(feature = "plugin-sdk")]
+fn command_plugin_package(component: &[u8], key: &ed25519_dalek::SigningKey) -> Vec<u8> {
+    use junban_plugin_sdk::{
+        Capability, CommandDeclaration, HttpMethod, HttpOrigin, HttpScope, Permission,
+        PermissionScope, Publisher, RuntimeManifest, RuntimeProfile, UnscopedPermission,
+        WitAuthority, pack_package, signer_key_id,
+    };
+
+    let public_key = key.verifying_key().to_bytes();
+    let manifest = RuntimeManifest {
+        schema_version: 1,
+        id: "command-fence-plugin".to_owned(),
+        name: "Command fence plugin".to_owned(),
+        description: "Command contribution fence API fixture".to_owned(),
+        version: "1.0.0".to_owned(),
+        publisher: Publisher {
+            id: "command-fence-publisher".to_owned(),
+            name: "Command Fence Publisher".to_owned(),
+            key_id: signer_key_id(&public_key).to_string(),
+        },
+        license: "MIT".to_owned(),
+        junban_compatibility: "^0.1".to_owned(),
+        wit: WitAuthority {
+            package: "junban:plugin".to_owned(),
+            world: "plugin".to_owned(),
+            version: "0.1.0".to_owned(),
+        },
+        runtime_profile: RuntimeProfile::Rust,
+        component_sha256: junban_plugin_sdk::Sha256Digest::of(component).to_string(),
+        permissions: {
+            let unscoped = |capability| Permission {
+                capability,
+                scope: PermissionScope::Unscoped(UnscopedPermission {}),
+            };
+            vec![
+                unscoped(Capability::Commands),
+                Permission {
+                    capability: Capability::Http,
+                    scope: PermissionScope::Http(HttpScope {
+                        origins: vec![HttpOrigin("https://example.test".to_owned())],
+                        methods: vec![HttpMethod::Post],
+                    }),
+                },
+                unscoped(Capability::Logging),
+                unscoped(Capability::ProjectsRead),
+                unscoped(Capability::Settings),
+                unscoped(Capability::Storage),
+                unscoped(Capability::TagsRead),
+                unscoped(Capability::TasksRead),
+                unscoped(Capability::TasksWrite),
+            ]
+        },
+        dependencies: Vec::new(),
+        commands: vec![CommandDeclaration {
+            id: "run".to_owned(),
+            title: "Run".to_owned(),
+            description: "Run fixture".to_owned(),
+            icon: None,
+            inputs: Vec::new(),
+        }],
+        subscriptions: Vec::new(),
+        surfaces: Vec::new(),
+        settings: Vec::new(),
+        services: Vec::new(),
+    };
+    pack_package(&manifest, component, key).unwrap()
+}
+
+#[cfg(feature = "plugin-sdk")]
+async fn install_command_plugin(context: &TestContext) -> junban_app::InstalledPlugin {
+    use junban_app::{
+        PluginInstallSource, PluginPackageAdmission, PluginPackageAuthority, StagedFile,
+        TrustPublisherRequest,
+    };
+
+    let component = include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm");
+    let key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
+    let public_key = key.verifying_key().to_bytes();
+    let bytes = command_plugin_package(component, &key);
+    let package = PluginPackageAuthority::inspect(&bytes).unwrap();
+    context
+        .state
+        .service
+        .trust_publisher(
+            OperationId::new(),
+            TrustPublisherRequest::new(public_key),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    context
+        .state
+        .service
+        .set_community_plugin_policy(OperationId::new(), true, Timestamp::now())
+        .await
+        .unwrap();
+    let staged_path = context.directory.join("command-fence-plugin.jbp");
+    fs::write(&staged_path, &bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&staged_path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let staged = StagedFile::new(staged_path, u64::try_from(bytes.len()).unwrap());
+    let admission = PluginPackageAdmission::inspect(staged).unwrap();
+    context
+        .state
+        .service
+        .install_plugin_admission(
+            OperationId::new(),
+            admission,
+            PluginInstallSource::LocalPackage,
+            false,
+            false,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    context
+        .state
+        .service
+        .get_installed_plugin(package.plugin_id().clone())
+        .await
+        .unwrap()
+}
+
+#[cfg(all(feature = "plugin-sdk", unix))]
+fn install_test_plugin_host_sibling() {
+    let current = env::current_exe().expect("server test executable");
+    let directory = current.parent().expect("server test executable directory");
+    let sibling = directory.join("junban-plugin-host");
+    if sibling.is_file() {
+        return;
+    }
+    // Cargo 1.100 places test executables under <profile>/build/<crate>/<hash>/out.
+    let built_host = directory
+        .ancestors()
+        .find(|path| path.file_name().is_some_and(|name| name == "build"))
+        .and_then(std::path::Path::parent)
+        .expect("Cargo target profile directory")
+        .join("junban-plugin-host");
+    fs::hard_link(&built_host, &sibling).unwrap_or_else(|error| {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            panic!(
+                "hard-link the built junban-plugin-host beside the server test executable: {error}"
+            );
+        }
+    });
+}
+
+#[cfg(all(feature = "plugin-sdk", unix))]
+async fn install_enabled_pomodoro_plugin(context: &TestContext) -> u64 {
+    install_test_plugin_host_sibling();
+    let (status, publishers) = get_json(context, "/api/v1/plugins/publishers").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(publishers["publishers"], json!([]));
+    let (status, entry) =
+        get_json(context, "/api/v1/plugins/registry/pomodoro?version=0.1.0").await;
+    assert_eq!(status, StatusCode::OK);
+    let installed = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                "/api/v1/plugins/registry/pomodoro/install",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "version":entry["version"], "expected_package_sha256":entry["package_sha256"],
+                    "replace_existing":false
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(installed.status(), StatusCode::OK);
+
+    let (_, plugin) = get_json(context, "/api/v1/plugins/pomodoro").await;
+    assert_eq!(plugin["provenance"], "bundled");
+    let package_generation = plugin["package_generation"].as_u64().unwrap();
+    let grants = context
+        .request(
+            operation_header(authenticated(
+                Method::PUT,
+                "/api/v1/plugins/pomodoro/grants",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "package_generation": package_generation,
+                    "permissions": plugin["requested_permissions"]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(grants.status(), StatusCode::OK);
+
+    let enabled = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                "/api/v1/plugins/pomodoro/enable",
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(enabled.status(), StatusCode::OK);
+    let (_, plugin) = get_json(context, "/api/v1/plugins/pomodoro").await;
+    assert_eq!(plugin["runtime_state"], "active");
+    package_generation
+}
+
+#[cfg(all(feature = "plugin-sdk", unix))]
+#[tokio::test]
+async fn plugin_worker_retries_a_due_plugin_without_an_unrelated_event() {
+    let context = TestContext::new();
+    install_enabled_pomodoro_plugin(&context).await;
+    context.state.shutdown_plugin_runtime().await;
+    // Reopen-shaped persisted state: a prior activation failed and its
+    // deadline elapsed with no clients and no more task mutations.
+    let due = Timestamp::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap();
+    let connection =
+        rusqlite::Connection::open(context.state.profile_dir.join("junban.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE plugins SET runtime_state = 'degraded', failure_count = 1,
+         last_error_code = 'timeout', next_retry_at = ?1 WHERE plugin_id = 'pomodoro'",
+            [due.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    let retry = context
+        .state
+        .plugin_runtime
+        .next_reconcile_retry_at()
+        .await
+        .unwrap();
+    assert_eq!(retry, Some(due));
+    let before = context.state.plugin_event_reconciliations();
+    context.state.ensure_plugin_event_worker(retry);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        context.state.wait_for_plugin_event_reconciliation(before),
+    )
+    .await
+    .unwrap();
+    let (_, plugin) = get_json(&context, "/api/v1/plugins/pomodoro").await;
+    assert_eq!(plugin["runtime_state"], "active");
+    assert!(plugin["next_retry_at"].is_null());
+    context.state.shutdown_plugin_runtime().await;
+}
+
+#[cfg(all(feature = "plugin-sdk", unix))]
+#[tokio::test]
+async fn plugin_setting_mutations_validate_effective_complete_pomodoro_settings() {
+    let context = TestContext::new();
+    let generation = install_enabled_pomodoro_plugin(&context).await;
+    let settings_path = "/api/v1/plugins/pomodoro/settings";
+    let (_, settings) = get_json(&context, settings_path).await;
+    assert_eq!(settings["settings"], json!([]));
+
+    let set = |operation_id: &str, key: &str, value: i64| {
+        operation_header_key(
+            authenticated(
+                Method::PUT,
+                &format!("/api/v1/plugins/pomodoro/settings/{key}"),
+            ),
+            operation_id,
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"package_generation": generation, "value": value}).to_string(),
+        ))
+        .unwrap()
+    };
+
+    // A fresh plugin has no override rows. The real Pomodoro guest requires all four
+    // declarations, so this succeeds only when the other three manifest defaults are supplied.
+    let long_break_operation = Uuid::new_v4().to_string();
+    let first = context
+        .request(set(&long_break_operation, "long-break-minutes", 20))
+        .await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let (_, settings) = get_json(&context, settings_path).await;
+    assert_eq!(
+        settings["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|setting| (
+                setting["key"].as_str().unwrap(),
+                setting["value"].as_i64().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [("long-break-minutes", 20)]
+    );
+
+    // Break=18 is valid only with the prior long-break=20 override; its manifest default is 15.
+    // The other two declarations must still arrive with their defaults.
+    let break_operation = Uuid::new_v4().to_string();
+    let second = context
+        .request(set(&break_operation, "break-minutes", 18))
+        .await;
+    assert_eq!(second.status(), StatusCode::OK);
+    let second_bytes = response_bytes(second).await;
+    let (_, settings) = get_json(&context, settings_path).await;
+    assert_eq!(
+        settings["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|setting| (
+                setting["key"].as_str().unwrap(),
+                setting["value"].as_i64().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [("break-minutes", 18), ("long-break-minutes", 20)]
+    );
+
+    // Deleting the break override restores its five-minute default for guest validation and
+    // removes only that override row.
+    let deleted = context
+        .request(
+            operation_header(authenticated(
+                Method::DELETE,
+                &format!(
+                    "/api/v1/plugins/pomodoro/settings/break-minutes?package_generation={generation}"
+                ),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(deleted.status(), StatusCode::OK);
+    let (_, settings) = get_json(&context, settings_path).await;
+    assert_eq!(settings["settings"].as_array().unwrap().len(), 1);
+    assert_eq!(settings["settings"][0]["key"], "long-break-minutes");
+    assert_eq!(settings["settings"][0]["value"], 20);
+
+    // Pomodoro rejects a regular break longer than the persisted long break.
+    let rejected = context
+        .request(set(&Uuid::new_v4().to_string(), "break-minutes", 21))
+        .await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json(rejected).await["error"]["code"],
+        "plugin_settings_rejected"
+    );
+    let (_, settings) = get_json(&context, settings_path).await;
+    assert_eq!(settings["settings"].as_array().unwrap().len(), 1);
+    assert_eq!(settings["settings"][0]["key"], "long-break-minutes");
+    assert_eq!(settings["settings"][0]["value"], 20);
+
+    // Make the current state reject break=18, then replay its earlier successful operation.
+    // Success with byte-identical output proves replay bypasses the transient guest and leaves
+    // the newer override untouched.
+    assert_eq!(
+        context
+            .request(set(&Uuid::new_v4().to_string(), "long-break-minutes", 10,))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let revision = context
+        .state
+        .service
+        .get_sync_state()
+        .await
+        .unwrap()
+        .revision;
+    let replay = context
+        .request(set(&break_operation, "break-minutes", 18))
+        .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(response_bytes(replay).await, second_bytes);
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_sync_state()
+            .await
+            .unwrap()
+            .revision,
+        revision
+    );
+    let (_, settings) = get_json(&context, settings_path).await;
+    assert_eq!(
+        settings["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|setting| (
+                setting["key"].as_str().unwrap(),
+                setting["value"].as_i64().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [("long-break-minutes", 10)]
+    );
+
+    let disabled = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                "/api/v1/plugins/pomodoro/disable",
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(disabled.status(), StatusCode::OK);
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn plugin_command_api_rejects_stale_contribution_fences_before_dispatch() {
+    let context = TestContext::new();
+    let plugin = install_command_plugin(&context).await;
+    let invoke = |operation_id: &str,
+                  package_generation: u64,
+                  activation_epoch: u64,
+                  host_session_id: &str| {
+        operation_header_key(
+            authenticated(
+                Method::POST,
+                "/api/v1/plugins/command-fence-plugin/commands/run",
+            ),
+            operation_id,
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({
+                "package_generation": package_generation,
+                "activation_epoch": activation_epoch,
+                "host_session_id": host_session_id,
+                "values": []
+            })
+            .to_string(),
+        ))
+        .unwrap()
+    };
+    let operation_id = Uuid::new_v4().to_string();
+
+    for request in [
+        invoke(
+            &operation_id,
+            plugin.package_generation + 1,
+            plugin.activation_epoch,
+            &OperationId::new().to_string(),
+        ),
+        invoke(
+            &Uuid::new_v4().to_string(),
+            plugin.package_generation,
+            plugin.activation_epoch + 1,
+            &OperationId::new().to_string(),
+        ),
+        invoke(
+            &Uuid::new_v4().to_string(),
+            plugin.package_generation,
+            plugin.activation_epoch,
+            "stale-session",
+        ),
+    ] {
+        let response = context.request(request).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            json(response).await["error"]["code"],
+            "stale_plugin_authority"
+        );
+    }
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn core_requests_run_while_plugin_startup_is_pending() {
+    let context = TestContext::new();
+    let gate = context.state.plugin_reconfigure.lock().await;
+    let startup = context.state.spawn_plugin_startup();
+    let created = create_task(&context, "core remains available").await;
+    assert_eq!(
+        created["event"]["snapshot"]["task"]["title"],
+        "core remains available"
+    );
+    assert!(!startup.is_finished());
+    drop(gate);
+    startup.await.unwrap();
+    context.state.shutdown_plugin_runtime().await;
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn dormant_plugin_startup_owns_no_event_worker_and_shutdown_remains_empty() {
+    let context = TestContext::new();
+
+    context.state.start_plugin_runtime().await.unwrap();
+    assert!(!context.state.plugin_event_worker_is_running());
+    assert_eq!(context.state.plugin_event_worker_starts(), 0);
+
+    context.state.shutdown_plugin_runtime().await;
+    assert!(!context.state.plugin_event_worker_is_running());
+}
+
+#[cfg(all(feature = "plugin-sdk", unix))]
+#[tokio::test]
+async fn first_enable_route_lazily_starts_one_durable_event_worker() {
+    let context = TestContext::new();
+    context.state.start_plugin_runtime().await.unwrap();
+    assert!(!context.state.plugin_event_worker_is_running());
+
+    let generation = install_enabled_pomodoro_plugin(&context).await;
+    assert!(generation > 0);
+    assert!(context.state.plugin_event_worker_is_running());
+    assert_eq!(context.state.plugin_event_worker_starts(), 1);
+    assert_eq!(
+        context
+            .state
+            .plugin_runtime
+            .snapshot()
+            .await
+            .unwrap()
+            .lifecycle,
+        crate::plugin_runtime::PluginRuntimeLifecycle::Running
+    );
+
+    let starts = context.state.plugin_event_worker_starts();
+    let (first, second) = tokio::join!(
+        context.state.start_plugin_runtime(),
+        context.state.start_plugin_runtime(),
+    );
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(context.state.plugin_event_worker_starts(), starts);
+
+    let reconciliations = context.state.plugin_event_reconciliations();
+    let task = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/tasks"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"title": "Wake active plugin"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(task.status(), StatusCode::CREATED);
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        context
+            .state
+            .wait_for_plugin_event_reconciliation(reconciliations),
+    )
+    .await
+    .expect("active event worker reconciles an ordinary task event");
+    assert_eq!(context.state.plugin_event_worker_starts(), starts);
+
+    let disabled = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                "/api/v1/plugins/pomodoro/disable",
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(disabled.status(), StatusCode::OK);
+    assert!(context.state.plugin_event_worker_is_running());
+    assert_eq!(context.state.plugin_event_worker_starts(), starts);
+
+    context.state.shutdown_plugin_runtime().await;
+    assert!(!context.state.plugin_event_worker_is_running());
+    assert_eq!(context.state.plugin_event_worker_starts(), starts);
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn inspect_reports_missing_host_interface_without_installing() {
+    let context = TestContext::new();
+    let mut guest =
+        include_bytes!("../../junban-plugin-sdk/consumers/rust/rust-consumer.wasm").to_vec();
+    // Equal-length WIT names preserve all component section and string lengths.
+    let provided = b"junban:plugin/host-tasks@0.1.0";
+    let missing = b"junban:plugin/host-notes@0.1.0";
+    let mut rest = guest.as_mut_slice();
+    while let Some(start) = rest
+        .windows(provided.len())
+        .position(|name| name == provided)
+    {
+        let (prefix, suffix) = rest.split_at_mut(start + provided.len());
+        prefix[start..].copy_from_slice(missing);
+        rest = suffix;
+    }
+    let bytes = command_plugin_package(&guest, &ed25519_dalek::SigningKey::from_bytes(&[41; 32]));
+    let response = context
+        .request(
+            authenticated(Method::POST, "/api/v1/plugins/packages/inspect")
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .body(Body::from(bytes))
+                .unwrap(),
+        )
+        .await;
+    let status = response.status();
+    let body = json(response).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "unsupported_plugin_import");
+    assert_eq!(
+        body["error"]["message"],
+        "This plugin needs `junban:plugin/host-notes@0.1.0`, which this version of Junban does not provide."
+    );
+
+    let inventory = context
+        .request(
+            authenticated(Method::GET, "/api/v1/plugins")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(inventory.status(), StatusCode::OK);
+    assert_eq!(json(inventory).await["plugins"], json!([]));
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn plugin_operator_routes_are_authenticated_and_registry_is_signed() {
+    let context = TestContext::new();
+
+    let unauthenticated = context
+        .request(
+            request(Method::GET, "/api/v1/plugins")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let (_, automation_token, _) =
+        create_automation_via_api(&context, &["read", "write", "data"]).await;
+    let automation = context
+        .request(
+            bearer(Method::GET, "/api/v1/plugins", &automation_token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(automation.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json(automation).await["error"]["code"], "operator_required");
+
+    let plugins = context
+        .request(
+            authenticated(Method::GET, "/api/v1/plugins")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(plugins.status(), StatusCode::OK);
+    let plugins: Value = serde_json::from_slice(&response_bytes(plugins).await).unwrap();
+    assert_eq!(plugins["plugins"], json!([]));
+    assert_eq!(
+        context
+            .state
+            .plugin_runtime
+            .snapshot()
+            .await
+            .unwrap()
+            .graph_size,
+        0
+    );
+
+    let registry = context
+        .request(
+            authenticated(Method::GET, "/api/v1/plugins/registry")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(registry.status(), StatusCode::OK);
+    let registry: Value = serde_json::from_slice(&response_bytes(registry).await).unwrap();
+    assert_eq!(
+        registry["index_sha256"],
+        "41d2218b830bf5d547049053d40a925a3431a7e5d364acc31754ea02f9fd413c"
+    );
+    let entries = registry["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["plugin_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["automation", "import-typescript", "pomodoro"]
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["version"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["0.1.0", "0.1.0", "0.1.0"]
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["runtime_profile"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["rust", "typescript", "rust"]
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["package_sha256"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "14457dc76c42c23178ec56fa5e4fcb9fa27dd1996a795db70cf64adf07e48ee1",
+            "69daf8a5346a7d9e213f8d4e49aaa11f12014ebfa1252082750e1597d1805085",
+            "829723f49e2ec911f93d40dfcc2664ee08f495f9e710d227434f07456e0d103b",
+        ]
+    );
+    assert!(entries.iter().all(|entry| {
+        entry["publisher_key_id"]
+            == "35ab9815a29650c2985186daa06eef9362ff0312b89df0b080517ddcf18b8595"
+    }));
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["requested_capabilities"].clone())
+            .collect::<Vec<_>>(),
+        [
+            json!(["events:subscribe", "tasks:write"]),
+            json!(["commands", "tasks:write"]),
+            json!(["commands", "settings", "storage", "ui:status", "ui:view"]),
+        ]
+    );
+    assert_eq!(
+        context
+            .state
+            .plugin_runtime
+            .snapshot()
+            .await
+            .unwrap()
+            .graph_size,
+        0
+    );
+
+    let malformed = context
+        .request(
+            operation_header(authenticated(
+                Method::PUT,
+                "/api/v1/plugins/community-policy",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{"))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+    let malformed = json(malformed).await;
+    assert_eq!(malformed["error"]["code"], "invalid_json");
+    assert!(malformed["request_id"].as_str().is_some());
+
+    let wrong_type = context
+        .request(
+            authenticated(Method::POST, "/api/v1/plugins/packages/inspect")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("x"))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(wrong_type.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(
+        json(wrong_type).await["error"]["code"],
+        "unsupported_media_type"
+    );
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn local_package_install_refuses_any_difference_from_the_inspected_authority() {
+    let context = TestContext::new();
+    let package = fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "../../plugins/registry/sha256/14457dc76c42c23178ec56fa5e4fcb9fa27dd1996a795db70cf64adf07e48ee1.jbp",
+        ),
+    )
+    .unwrap();
+    let upload = |uri: &str| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(package.clone()))
+            .unwrap()
+    };
+    let preview = context
+        .request(upload("/api/v1/plugins/packages/inspect"))
+        .await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let preview = json(preview).await;
+    let confirmed = [
+        ("expected_plugin_id", "plugin_id"),
+        ("expected_version", "version"),
+        ("expected_package_sha256", "package_sha256"),
+        ("expected_publisher_key_id", "publisher_key_id"),
+        ("expected_permission_hash", "permission_hash"),
+        ("expected_compatibility", "junban_compatibility"),
+    ]
+    .map(|(name, field)| (name, preview[field].as_str().unwrap().to_owned()));
+    let install = |changed: Option<(&str, &str)>| {
+        let query = confirmed
+            .iter()
+            .map(|(name, value)| {
+                let value = match changed {
+                    Some((field, wrong)) if field == *name => wrong,
+                    _ => value.as_str(),
+                };
+                let value = percent_encoding::utf8_percent_encode(
+                    value,
+                    percent_encoding::NON_ALPHANUMERIC,
+                );
+                format!("{name}={value}")
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        upload(&format!("/api/v1/plugins/packages/install?{query}"))
+    };
+
+    let zeros = "0".repeat(64);
+    for changed in [
+        ("expected_plugin_id", "a-different-plugin"),
+        ("expected_version", "9.9.9"),
+        ("expected_package_sha256", zeros.as_str()),
+        ("expected_publisher_key_id", zeros.as_str()),
+        ("expected_permission_hash", zeros.as_str()),
+        ("expected_compatibility", "^2.0"),
+    ] {
+        let response = context.request(install(Some(changed))).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{changed:?}");
+        assert_eq!(
+            json(response).await["error"]["code"],
+            "plugin_confirmation_mismatch",
+            "{changed:?}"
+        );
+    }
+    // The exact inspected authority gets past this check, so the refusals above are not noise.
+    let exact = json(context.request(install(None)).await).await;
+    assert_ne!(
+        exact["error"]["code"], "plugin_confirmation_mismatch",
+        "{exact}"
+    );
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn bundled_registry_install_uses_private_staging_and_uninstall_removes_package() {
+    let context = TestContext::new();
+    let digest = "14457dc76c42c23178ec56fa5e4fcb9fa27dd1996a795db70cf64adf07e48ee1";
+    let install = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                "/api/v1/plugins/registry/automation/install",
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({
+                    "version": "0.1.0",
+                    "expected_package_sha256": digest,
+                    "replace_existing": false,
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    let install_status = install.status();
+    let install_body = json(install).await;
+    assert_eq!(install_status, StatusCode::OK, "{install_body}");
+    let schema: Value = serde_json::from_str(&openapi_json()).unwrap();
+    let schemas = &schema["components"]["schemas"];
+    let event = &install_body["event"];
+    let tag = &event["primary"]["resource_type"];
+    assert_eq!(tag, "plugin");
+    assert!(
+        schemas["ResourceTypeDto"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(tag)
+    );
+    let snapshot = &event["snapshot"];
+    let plugin_variant = schemas["ResourceSnapshotDto"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|variant| {
+            variant["properties"]["resource_type"]["enum"][0] == snapshot["resource_type"]
+        })
+        .expect("actual plugin snapshot tag is in the public contract");
+    assert_eq!(
+        plugin_variant["properties"]["plugin"]["$ref"],
+        "#/components/schemas/PluginSummaryDto"
+    );
+    let summary = &snapshot["plugin"];
+    assert_eq!(summary["plugin_id"], "automation");
+    for key in schemas["PluginSummaryDto"]["required"].as_array().unwrap() {
+        assert!(
+            summary.get(key.as_str().unwrap()).is_some(),
+            "missing {key}"
+        );
+    }
+
+    let profile = context.directory.join("profile");
+    let package = profile
+        .join("plugins/packages/sha256")
+        .join(format!("{digest}.jbp"));
+    assert!(package.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            fs::metadata(profile.join("plugins"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(profile.join("plugins/staging"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&package).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    let uninstall = context
+        .request(
+            operation_header(authenticated(Method::DELETE, "/api/v1/plugins/automation"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(uninstall.status(), StatusCode::OK);
+    assert!(!package.exists());
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn plugin_mutation_replay_is_byte_stable_after_state_changes_and_rejects_changed_body() {
+    let context = TestContext::new();
+    let operation_id = Uuid::new_v4().to_string();
+    let mutate = |key: &str, enabled: bool| {
+        operation_header_key(
+            authenticated(Method::PUT, "/api/v1/plugins/community-policy"),
+            key,
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "enabled": enabled }).to_string()))
+        .unwrap()
+    };
+
+    let original = context.request(mutate(&operation_id, true)).await;
+    assert_eq!(original.status(), StatusCode::OK);
+    let original = response_bytes(original).await;
+
+    let changed = context
+        .request(mutate(&Uuid::new_v4().to_string(), false))
+        .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+
+    let replay = context.request(mutate(&operation_id, true)).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(response_bytes(replay).await, original);
+
+    let mismatch = context.request(mutate(&operation_id, false)).await;
+    assert_eq!(mismatch.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json(mismatch).await["error"]["code"],
+        "idempotency_mismatch"
+    );
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[test]
+fn plugin_mutations_declare_required_idempotency_headers() {
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    let mutation_ids = [
+        "install_plugin_registry_entry",
+        "install_plugin_package",
+        "enable_plugin",
+        "disable_plugin",
+        "retry_plugin",
+        "uninstall_plugin",
+        "trust_plugin_publisher",
+        "revoke_plugin_publisher",
+        "set_plugin_community_policy",
+        "replace_plugin_grants",
+        "revoke_plugin_grants",
+        "set_plugin_setting",
+        "delete_plugin_setting",
+        "invoke_plugin_command",
+        "invoke_plugin_surface_action",
+    ];
+    for mutation_id in mutation_ids {
+        let operation = doc["paths"]
+            .as_object()
+            .unwrap()
+            .values()
+            .flat_map(|item| item.as_object().unwrap().values())
+            .find(|operation| operation["operationId"] == mutation_id)
+            .unwrap_or_else(|| panic!("missing plugin operation {mutation_id}"));
+        let declared = operation["parameters"]
+            .as_array()
+            .is_some_and(|parameters| {
+                parameters.iter().any(|parameter| {
+                    parameter["name"] == "Idempotency-Key"
+                        && parameter["in"] == "header"
+                        && parameter["required"] == true
+                        && parameter["schema"]["format"] == "uuid"
+                })
+            });
+        assert!(declared, "{mutation_id} lacks required Idempotency-Key");
+    }
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[test]
+fn every_plugin_operation_documents_operator_forbidden_response() {
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        if !path.starts_with("/api/v1/plugins") {
+            continue;
+        }
+        for method in ["get", "post", "put", "patch", "delete"] {
+            let Some(operation) = item.get(method) else {
+                continue;
+            };
+            assert_eq!(
+                operation["responses"]["403"]["content"]["application/json"]["schema"]["$ref"],
+                "#/components/schemas/ErrorEnvelope",
+                "{method} {path} does not document operator-only 403"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[test]
+fn plugin_public_input_schemas_are_concrete_and_discriminated() {
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    let schemas = doc["components"]["schemas"].as_object().unwrap();
+    assert_eq!(
+        schemas["ReplacePluginGrantsBody"]["properties"]["permissions"]["items"]["$ref"],
+        "#/components/schemas/PluginPermissionDto"
+    );
+    assert_eq!(
+        schemas["PluginCapabilityDto"]["enum"],
+        json!([
+            "tasks:read",
+            "tasks:write",
+            "projects:read",
+            "projects:write",
+            "tags:read",
+            "tags:write",
+            "events:subscribe",
+            "settings",
+            "storage",
+            "commands",
+            "ui:view",
+            "ui:panel",
+            "ui:status",
+            "services:provide",
+            "services:consume",
+            "http",
+            "logging"
+        ])
+    );
+    assert_eq!(
+        schemas["PluginPermissionDto"]["properties"]["scope"]["$ref"],
+        "#/components/schemas/PluginPermissionScopeDto"
+    );
+    assert_eq!(
+        schemas["SetPluginSettingBody"]["properties"]["value"]["$ref"],
+        "#/components/schemas/PluginSettingValueDto"
+    );
+    assert_eq!(
+        schemas["InvokePluginCommandBody"]["properties"]["values"]["items"]["$ref"],
+        "#/components/schemas/PluginNamedValueDto"
+    );
+    assert_eq!(
+        schemas["InvokePluginCommandBody"]["required"],
+        json!([
+            "package_generation",
+            "activation_epoch",
+            "host_session_id",
+            "values"
+        ])
+    );
+    assert_eq!(
+        schemas["InvokePluginCommandBody"]["properties"]["package_generation"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        schemas["InvokePluginCommandBody"]["properties"]["activation_epoch"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        schemas["InvokePluginCommandBody"]["properties"]["host_session_id"]["type"],
+        "string"
+    );
+    assert_eq!(
+        schemas["InvokePluginActionBody"]["properties"]["values"]["items"]["$ref"],
+        "#/components/schemas/PluginScalarNamedValueDto"
+    );
+    assert!(schemas["PluginDataValueDto"]["oneOf"].is_array());
+    assert!(schemas["PluginScalarValueDto"]["oneOf"].is_array());
+    assert_eq!(
+        schemas["PluginMutationResponse"]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        vec!["event"]
+    );
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[test]
+fn installed_plugin_settings_openapi_is_concrete_and_discriminated() {
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    let schemas = &doc["components"]["schemas"];
+    assert_eq!(
+        schemas["InstalledPluginDto"]["properties"]["settings"]["items"]["$ref"],
+        "#/components/schemas/PluginSettingDeclarationDto"
+    );
+    assert_eq!(
+        schemas["PluginSettingDeclarationDto"]["properties"]["schema"]["$ref"],
+        "#/components/schemas/PluginSettingSchemaDto"
+    );
+    assert_eq!(
+        schemas["PluginSettingSchemaDto"]["discriminator"],
+        json!({
+            "propertyName": "type",
+            "mapping": {
+                "text": "#/components/schemas/PluginTextSettingSchemaDto",
+                "integer": "#/components/schemas/PluginIntegerSettingSchemaDto",
+                "boolean": "#/components/schemas/PluginBooleanSettingSchemaDto",
+                "select": "#/components/schemas/PluginSelectSettingSchemaDto"
+            }
+        })
+    );
+    assert_eq!(
+        schemas["PluginSettingSchemaDto"]["oneOf"],
+        json!([
+            { "$ref": "#/components/schemas/PluginTextSettingSchemaDto" },
+            { "$ref": "#/components/schemas/PluginIntegerSettingSchemaDto" },
+            { "$ref": "#/components/schemas/PluginBooleanSettingSchemaDto" },
+            { "$ref": "#/components/schemas/PluginSelectSettingSchemaDto" }
+        ])
+    );
+    for (schema, tag_schema, tag) in [
+        (
+            "PluginTextSettingSchemaDto",
+            "PluginTextSettingSchemaTypeDto",
+            "text",
+        ),
+        (
+            "PluginIntegerSettingSchemaDto",
+            "PluginIntegerSettingSchemaTypeDto",
+            "integer",
+        ),
+        (
+            "PluginBooleanSettingSchemaDto",
+            "PluginBooleanSettingSchemaTypeDto",
+            "boolean",
+        ),
+        (
+            "PluginSelectSettingSchemaDto",
+            "PluginSelectSettingSchemaTypeDto",
+            "select",
+        ),
+    ] {
+        assert_eq!(
+            schemas[schema]["properties"]["type"]["$ref"],
+            format!("#/components/schemas/{tag_schema}")
+        );
+        assert_eq!(schemas[tag_schema]["enum"], json!([tag]));
+    }
+    assert_eq!(
+        schemas["PluginSelectSettingSchemaDto"]["properties"]["options"]["items"]["$ref"],
+        "#/components/schemas/PluginSettingOptionDto"
+    );
+    assert!(
+        !schemas["PluginTextSettingSchemaDto"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field == "default"),
+        "secret text declarations must be representable without exposing a default"
+    );
+}
+
+#[test]
+fn openapi_operations_have_explicit_route_classification() {
+    let doc: Value = serde_json::from_str(&openapi_json()).unwrap();
+    let paths = doc["paths"].as_object().unwrap();
+    let mut openapi_ops = std::collections::BTreeSet::new();
+    for (path, item) in paths {
+        for method in ["get", "post", "patch", "put", "delete"] {
+            if item.get(method).is_some() {
+                openapi_ops.insert((method.to_ascii_uppercase(), path.clone()));
+            }
+        }
+    }
+
+    let mut classified = std::collections::BTreeSet::new();
+    for route in classified_routes() {
+        classified.insert((route.method.to_owned(), route.path.to_owned()));
+    }
+
+    let missing: Vec<_> = openapi_ops.difference(&classified).cloned().collect();
+    let extra: Vec<_> = classified
+        .difference(&openapi_ops)
+        .filter(|(method, path)| {
+            // Classification may include only OpenAPI ops; extras are unexpected.
+            let _ = method;
+            !path.starts_with("/api/")
+        })
+        .cloned()
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "OpenAPI operations missing classification: {missing:?}"
+    );
+    // Every classified route should be in OpenAPI (no silent dead classifications).
+    let stale: Vec<_> = classified.difference(&openapi_ops).cloned().collect();
+    assert!(
+        stale.is_empty(),
+        "classified routes absent from OpenAPI: {stale:?}"
+    );
+    let _ = extra;
+}
+
+#[tokio::test]
+async fn expired_automation_credential_is_rejected() {
+    let context = TestContext::new();
+    let id = Uuid::now_v7();
+    let token = mint_automation_token(&id);
+    // expires_at not strictly after creation is rejected at create time.
+    let body = json!({
+        "id": id.to_string(),
+        "label": "expired",
+        "scopes": ["read"],
+        "expires_at": "2000-01-01T00:00:00Z",
+        "token": token,
+    });
+    let response = context
+        .request(
+            authenticated(Method::POST, "/api/v1/auth/credentials")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn durable_dispatch_finish_wins_queued_cancel_and_emits_one_exact_bounded_result() {
+    let context = TestContext::new();
+    let session = context
+        .state
+        .service
+        .create_ai_session(
+            OperationId::parse(&Uuid::new_v4().to_string()).unwrap(),
+            junban_app::CreateAiSessionRequest {
+                title: "dispatch worker".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let session_id = junban_domain::AiSessionId::parse(&session.event.primary.unwrap().id).unwrap();
+    let turn_id = junban_domain::AiTurnId::new();
+    let assistant_message_id = junban_domain::AiMessageId::new();
+    let run_id = junban_domain::AiRunId::new();
+    let approval_id = junban_domain::AiApprovalId::new();
+    context
+        .state
+        .service
+        .upsert_ai_message(
+            OperationId::parse(&Uuid::new_v4().to_string()).unwrap(),
+            junban_app::UpsertAiMessageRequest {
+                message_id: assistant_message_id,
+                session_id,
+                turn_id,
+                role: junban_domain::AiMessageRole::Assistant,
+                status: junban_domain::AiMessageStatus::Streaming,
+                content: junban_domain::AiMessageContent::text("").unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let now = Timestamp::now();
+    context
+        .state
+        .service
+        .upsert_ai_run_state(
+            OperationId::parse(&Uuid::new_v4().to_string()).unwrap(),
+            junban_app::UpsertAiRunStateRequest {
+                state: junban_domain::AiRunState {
+                    run_id,
+                    session_id,
+                    turn_id,
+                    assistant_message_id,
+                    generation: 1,
+                    state: junban_domain::AiRunPhase::Running,
+                    approval_id: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    context
+        .state
+        .service
+        .propose_ai_approval(
+            OperationId::parse(&Uuid::new_v4().to_string()).unwrap(),
+            junban_app::ProposeAiApprovalRequest {
+                approval_id,
+                session_id,
+                turn_id,
+                run_id,
+                generation: 1,
+                tool_name: "create_task".into(),
+                arguments_json: r#"{"title":"from approval"}"#.into(),
+                assistant_content: {
+                    let mut content = junban_domain::AiMessageContent::text("").unwrap();
+                    content.tool_name = Some("create_task".into());
+                    content.tool_arguments_json = Some(r#"{"title":"from approval"}"#.into());
+                    content
+                },
+            },
+        )
+        .await
+        .unwrap();
+    context
+        .state
+        .service
+        .set_ai_approval_status(
+            OperationId::parse(&Uuid::new_v4().to_string()).unwrap(),
+            junban_app::SetAiApprovalStatusRequest {
+                approval_id,
+                status: junban_domain::AiApprovalStatus::Approved,
+                dispatch_operation_id: None,
+                assistant_content: None,
+            },
+        )
+        .await
+        .unwrap();
+    let mut approved_content = context
+        .state
+        .service
+        .get_ai_message(assistant_message_id)
+        .await
+        .unwrap()
+        .content;
+    crate::ai_tool_transcript::push_tool_event(
+        &mut approved_content,
+        junban_domain::AiToolEventType::ToolApproved,
+        json!({"approval_id": approval_id.to_string()}),
+    )
+    .unwrap();
+    let dispatch_operation_id = OperationId::parse(&Uuid::new_v4().to_string()).unwrap();
+    context
+        .state
+        .service
+        .set_ai_approval_status(
+            OperationId::parse(&Uuid::new_v4().to_string()).unwrap(),
+            junban_app::SetAiApprovalStatusRequest {
+                approval_id,
+                status: junban_domain::AiApprovalStatus::Consumed,
+                dispatch_operation_id: Some(dispatch_operation_id),
+                assistant_content: Some(approved_content.clone()),
+            },
+        )
+        .await
+        .unwrap();
+
+    let guard = context.state.ai_runtime.admit_run(run_id, 1).unwrap();
+    guard.await_approval(approval_id).unwrap();
+    let permit = context
+        .state
+        .ai_runtime
+        .begin_decision(run_id, 1, approval_id)
+        .unwrap();
+    let epoch = context.state.ai_runtime.begin_reconfigure().unwrap();
+    assert!(
+        guard.is_live(),
+        "authorization queues cancellation until completion"
+    );
+    assert!(
+        !context
+            .state
+            .ai_runtime
+            .wait_drained(Duration::from_millis(1))
+            .await
+    );
+
+    let consumed = context
+        .state
+        .service
+        .get_ai_approval(approval_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        consumed.operation_id.as_deref(),
+        Some(dispatch_operation_id.to_string().as_str())
+    );
+    let (action, canonical_arguments) =
+        crate::validate_tool_call(&consumed.tool_name, &consumed.arguments_json).unwrap();
+    assert_eq!(canonical_arguments, consumed.arguments_json);
+    let tool_result = crate::execute_tool(
+        &context.state.service,
+        &action,
+        &crate::ToolExecContext::sample_now(),
+        Some(dispatch_operation_id),
+    )
+    .await;
+    assert_eq!(
+        tool_result.operation_id.as_deref(),
+        Some(
+            crate::derive_child_operation_id(dispatch_operation_id, "mutation", 0)
+                .to_string()
+                .as_str()
+        )
+    );
+    let payload = crate::AiDecisionPayload::from_tool_result(
+        dispatch_operation_id,
+        crate::AiTerminalOutcome::Completed,
+        &tool_result,
+    )
+    .unwrap();
+    assert!(payload.tool_result_json().len() <= crate::MAX_AI_DECISION_PAYLOAD_BYTES);
+    let mut content = approved_content;
+    crate::ai_tool_transcript::push_tool_event(
+        &mut content,
+        junban_domain::AiToolEventType::ToolResult,
+        serde_json::from_str(payload.tool_result_json()).unwrap(),
+    )
+    .unwrap();
+    content.tool_result_json = Some(payload.tool_result_json().to_owned());
+    let finish_operation_id = OperationId::parse(&Uuid::new_v4().to_string()).unwrap();
+    let finish_request = junban_app::FinishAiResponseRequest {
+        assistant_message_id,
+        session_id,
+        turn_id,
+        run_id,
+        generation: 1,
+        message_status: junban_domain::AiMessageStatus::Completed,
+        content,
+        run_phase: junban_domain::AiRunPhase::Completed,
+        dispatch_operation_id: Some(dispatch_operation_id),
+    };
+    let committed = context
+        .state
+        .service
+        .finish_ai_response(finish_operation_id, finish_request.clone())
+        .await
+        .unwrap();
+    assert!(committed.newly_committed);
+    assert!(
+        !context
+            .state
+            .ai_runtime
+            .wait_drained(Duration::from_millis(1))
+            .await
+    );
+    assert_eq!(
+        permit
+            .complete(crate::AiDecisionCompletion::Dispatched(payload.clone()))
+            .unwrap(),
+        crate::AiDecisionCompletionState::Terminal(crate::AiTerminalOutcome::Completed)
+    );
+    assert!(
+        !guard.is_live(),
+        "queued cancellation stops further provider work"
+    );
+    assert!(guard.owns_terminal(crate::AiTerminalOutcome::Completed));
+    assert_eq!(
+        guard.wait_for_decision(approval_id).await.unwrap(),
+        crate::AiDecisionNotification::Dispatched(payload.clone())
+    );
+    assert_eq!(payload.dispatch_operation_id(), dispatch_operation_id);
+    assert_eq!(
+        guard.wait_for_decision(approval_id).await.unwrap_err(),
+        crate::AiRuntimeError::DecisionUnavailable,
+        "the exact dispatch result is consumable only once"
+    );
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_ai_run_state(run_id)
+            .await
+            .unwrap()
+            .state,
+        junban_domain::AiRunPhase::Completed
+    );
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_ai_message(assistant_message_id)
+            .await
+            .unwrap()
+            .content
+            .tool_result_json
+            .as_deref(),
+        Some(payload.tool_result_json())
+    );
+    assert!(
+        !context
+            .state
+            .service
+            .finish_ai_response(finish_operation_id, finish_request)
+            .await
+            .unwrap()
+            .newly_committed
+    );
+    assert_eq!(
+        guard.linearize_terminal(crate::AiTerminalOutcome::Cancelled),
+        None
+    );
+    drop(guard);
+    assert!(
+        context
+            .state
+            .ai_runtime
+            .wait_drained(Duration::from_secs(1))
+            .await
+    );
+    context
+        .state
+        .ai_runtime
+        .drop_reconfigure_runtime(epoch)
+        .unwrap();
+    context.state.ai_runtime.finish_reconfigure(epoch).unwrap();
+}
+
+#[tokio::test]
+async fn ai_auto_schedule_exact_immediate_preview_persists_canonical_proposal() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let (date, canonical_apply) = exact_auto_schedule_apply_fixture(&context).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let preview_arguments = json!({"date": date}).to_string();
+    let preview_frame = provider_tool_frame(
+        "auto-schedule-preview",
+        "auto_schedule_day",
+        &preview_arguments,
+    );
+    let apply_frame = provider_tool_frame(
+        "auto-schedule-apply",
+        "apply_auto_schedule_day",
+        &canonical_apply,
+    );
+    let fixture = tokio::spawn(async move {
+        let (first, _) = listener.accept().await.unwrap();
+        let first =
+            fragmented_chat_socket(first, &[preview_frame.as_str(), "data: [DONE]\n\n"]).await;
+        let (second, _) = listener.accept().await.unwrap();
+        let second =
+            fragmented_chat_socket(second, &[apply_frame.as_str(), "data: [DONE]\n\n"]).await;
+        (first, second)
+    });
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let response_operation = Uuid::now_v7().to_string();
+    let response = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &response_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"message":"Preview then apply exactly"}).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    let mut streamed = Vec::new();
+    let proposal = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frame = body.frame().await.unwrap().unwrap();
+            if let Ok(data) = frame.into_data() {
+                streamed.extend_from_slice(&data);
+            }
+            if let Some(event) = ai_sse_envelopes(&streamed)
+                .into_iter()
+                .find(|event| event["type"] == "tool_proposed")
+            {
+                break event;
+            }
+        }
+    })
+    .await
+    .expect("exact apply proposal must persist and stream");
+
+    let identity = crate::ai_identity::AiResponseIdentity::derive(
+        OperationId::parse(&response_operation).unwrap(),
+    );
+    let approval_id = identity.round(2).approval_id;
+    assert_eq!(
+        proposal["payload"]["approval_id"].as_str(),
+        Some(approval_id.to_string().as_str())
+    );
+    let approval = context
+        .state
+        .service
+        .get_ai_approval(approval_id)
+        .await
+        .unwrap();
+    assert_eq!(approval.tool_name, "apply_auto_schedule_day");
+    assert_eq!(approval.arguments_json, canonical_apply);
+    assert_eq!(
+        approval.action_hash,
+        junban_domain::ai_approval_action_hash(
+            "apply_auto_schedule_day",
+            &approval.arguments_json,
+        )
+        .unwrap()
+    );
+    assert_eq!(proposal["payload"]["action_hash"], approval.action_hash);
+    let apply_value: Value = serde_json::from_str(&approval.arguments_json).unwrap();
+    assert_eq!(proposal["payload"]["arguments"], apply_value);
+    let parsed_date: jiff::civil::Date = date.parse().unwrap();
+    assert!(
+        context
+            .state
+            .service
+            .list_timeblocking_range(parsed_date, parsed_date)
+            .await
+            .unwrap()
+            .blocks
+            .is_empty(),
+        "proposal admission must not execute the apply action"
+    );
+    let _provider_requests = fixture.await.unwrap();
+    drop(body);
+}
+
+#[tokio::test]
+async fn ai_auto_schedule_preview_from_prior_run_cannot_authorize_direct_apply() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let (date, canonical_apply) = exact_auto_schedule_apply_fixture(&context).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let preview_frame = provider_tool_frame(
+        "prior-preview",
+        "auto_schedule_day",
+        &json!({"date": date}).to_string(),
+    );
+    let apply_frame = provider_tool_frame(
+        "cross-run-apply",
+        "apply_auto_schedule_day",
+        &canonical_apply,
+    );
+    let fixture = tokio::spawn(async move {
+        let (first, _) = listener.accept().await.unwrap();
+        fragmented_chat_socket(first, &[preview_frame.as_str(), "data: [DONE]\n\n"]).await;
+        let (second, _) = listener.accept().await.unwrap();
+        fragmented_chat_socket(
+            second,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Preview complete.\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await;
+        let (third, _) = listener.accept().await.unwrap();
+        fragmented_chat_socket(third, &[apply_frame.as_str(), "data: [DONE]\n\n"]).await;
+        let (fourth, _) = listener.accept().await.unwrap();
+        fragmented_chat_socket(
+            fourth,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"I will preview again.\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await
+    });
+    let session_id = configure_loopback_ai_session(&context, address).await;
+
+    let prior_operation = Uuid::now_v7().to_string();
+    let prior = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &prior_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"Preview it"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    let prior_events = ai_sse_envelopes(&response_bytes(prior).await);
+    assert_eq!(prior_events.last().unwrap()["type"], "run_completed");
+
+    let direct_operation = Uuid::now_v7().to_string();
+    let direct = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &direct_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"Apply it"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    let direct_events = ai_sse_envelopes(&response_bytes(direct).await);
+    assert_eq!(direct_events.last().unwrap()["type"], "run_completed");
+    assert!(
+        direct_events
+            .iter()
+            .all(|event| event["type"] != "tool_proposed")
+    );
+    let rejection = direct_events
+        .iter()
+        .find(|event| event["type"] == "tool_result")
+        .unwrap();
+    assert_eq!(rejection["payload"]["tool"], "apply_auto_schedule_day");
+    assert_eq!(rejection["payload"]["outcome"], "error");
+    assert_eq!(rejection["payload"]["data"]["code"], "preview_required");
+    assert_eq!(
+        rejection["payload"]["data"]["message"],
+        "call auto_schedule_day immediately before apply_auto_schedule_day with the exact returned date and proposed_blocks"
+    );
+    let direct_identity = crate::ai_identity::AiResponseIdentity::derive(
+        OperationId::parse(&direct_operation).unwrap(),
+    );
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_ai_approval(direct_identity.round(1).approval_id)
+            .await
+            .unwrap_err(),
+        AppError::NotFound
+    );
+    let fourth_request: Value = serde_json::from_str(&fixture.await.unwrap()).unwrap();
+    let tool_message = fourth_request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .unwrap();
+    let trusted_result: Value =
+        serde_json::from_str(tool_message["content"].as_str().unwrap()).unwrap();
+    assert_eq!(trusted_result["data"]["code"], "preview_required");
+    let parsed_date: jiff::civil::Date = date.parse().unwrap();
+    assert!(
+        context
+            .state
+            .service
+            .list_timeblocking_range(parsed_date, parsed_date)
+            .await
+            .unwrap()
+            .blocks
+            .is_empty(),
+        "rejected direct apply must not mutate"
+    );
+}
+
+#[tokio::test]
+async fn ai_auto_schedule_intervening_tool_result_invalidates_preview() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let (date, canonical_apply) = exact_auto_schedule_apply_fixture(&context).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let preview_frame = provider_tool_frame(
+        "immediate-preview",
+        "auto_schedule_day",
+        &json!({"date": date}).to_string(),
+    );
+    let intervening_frame = provider_tool_frame("intervening-read", "list_projects", "{}");
+    let apply_frame =
+        provider_tool_frame("stale-apply", "apply_auto_schedule_day", &canonical_apply);
+    let fixture = tokio::spawn(async move {
+        for frame in [preview_frame, intervening_frame, apply_frame] {
+            let (socket, _) = listener.accept().await.unwrap();
+            fragmented_chat_socket(socket, &[frame.as_str(), "data: [DONE]\n\n"]).await;
+        }
+        let (final_socket, _) = listener.accept().await.unwrap();
+        fragmented_chat_socket(
+            final_socket,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Preview required.\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await
+    });
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let operation = Uuid::now_v7().to_string();
+    let response = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"message":"Preview, inspect, apply"}).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    let events = ai_sse_envelopes(&response_bytes(response).await);
+    assert_eq!(events.last().unwrap()["type"], "run_completed");
+    assert!(events.iter().all(|event| event["type"] != "tool_proposed"));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "tool_result")
+            .map(|event| event["payload"]["data"]["code"].as_str())
+            .collect::<Vec<_>>(),
+        vec![None, None, Some("preview_required")]
+    );
+    let identity =
+        crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_ai_approval(identity.round(3).approval_id)
+            .await
+            .unwrap_err(),
+        AppError::NotFound
+    );
+    let final_request: Value = serde_json::from_str(&fixture.await.unwrap()).unwrap();
+    let tool_messages = final_request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .collect::<Vec<_>>();
+    assert_eq!(tool_messages.len(), 3);
+    let result: Value =
+        serde_json::from_str(tool_messages.last().unwrap()["content"].as_str().unwrap()).unwrap();
+    assert_eq!(result["data"]["code"], "preview_required");
+}
+
+#[tokio::test]
+async fn ai_response_executes_read_tool_and_continues_with_exact_registry() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let fixture = tokio::spawn(async move {
+        let (first, _) = listener.accept().await.unwrap();
+        let first = fragmented_chat_socket(
+            first,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"provider-call-1\",\"function\":{\"name\":\"list_projects\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await;
+        let (second, _) = listener.accept().await.unwrap();
+        let second = fragmented_chat_socket(
+            second,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"There are no projects.\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await;
+        (first, second)
+    });
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let operation_key = Uuid::new_v4().to_string();
+    let response = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &operation_key,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"List projects"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let envelopes = ai_sse_envelopes(&response_bytes(response).await);
+    let (first, second) = fixture.await.unwrap();
+    let first: Value = serde_json::from_str(&first).unwrap();
+    let second: Value = serde_json::from_str(&second).unwrap();
+    assert_eq!(first["tools"].as_array().unwrap().len(), 49);
+    assert_eq!(second["tools"].as_array().unwrap().len(), 49);
+    assert!(
+        second["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| {
+                message["role"] == "tool"
+                    && message["tool_call_id"] == "provider-call-1"
+                    && message["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("list_projects")
+            })
+    );
+    assert_eq!(
+        envelopes
+            .iter()
+            .filter(|event| event["type"] == "tool_result")
+            .count(),
+        1
+    );
+    assert_eq!(envelopes.last().unwrap()["type"], "run_completed");
+    assert_eq!(
+        envelopes
+            .iter()
+            .filter(|event| event["type"] == "text_delta")
+            .map(|event| event["payload"]["text"].as_str().unwrap())
+            .collect::<String>(),
+        "There are no projects."
+    );
+    assert!(
+        !serde_json::to_string(&envelopes)
+            .unwrap()
+            .contains("provider-call-1")
+    );
+
+    let assistant_message_id = envelopes.last().unwrap()["payload"]["assistant_message_id"]
+        .as_str()
+        .unwrap();
+    let assistant = context
+        .state
+        .service
+        .get_ai_message(junban_domain::AiMessageId::parse(assistant_message_id).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(assistant.content.tool_events.len(), 1);
+    assert_eq!(assistant.content.tool_events[0].assistant_utf8_offset, 0);
+    assert_eq!(
+        assistant.content.tool_events[0].event_type,
+        junban_domain::AiToolEventType::ToolResult
+    );
+    assert_eq!(
+        assistant.content.tool_events[0].payload,
+        envelopes[1]["payload"]
+    );
+
+    let replay = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &operation_key,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"List projects"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    let replay_envelopes = ai_sse_envelopes(&response_bytes(replay).await);
+    assert_eq!(&replay_envelopes[1..], &envelopes[1..]);
+}
+
+#[tokio::test]
+async fn ai_mutation_approval_dispatches_detached_and_terminalizes_exactly_once() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let expected_titles = (0..crate::ai_tool_registry::AI_TOOL_COMPOSITE_CREATE_MAX)
+        .map(|index| format!("Approved task {index}"))
+        .collect::<Vec<_>>();
+    let tool_arguments = json!({"titles": expected_titles}).to_string();
+    let provider_frame = format!(
+        "data: {}\n\n",
+        json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "private-provider-id",
+                        "function": {
+                            "name": "bulk_create_tasks",
+                            "arguments": tool_arguments,
+                        },
+                    }],
+                },
+                "finish_reason": "tool_calls",
+            }],
+        })
+    );
+    let fixture = tokio::spawn(async move {
+        fragmented_chat_fixture(listener, &[provider_frame.as_str(), "data: [DONE]\n\n"]).await
+    });
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let response_operation = Uuid::new_v4().to_string();
+    let response = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &response_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"Create it"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut response_body = response.into_body();
+    let mut streamed = Vec::new();
+    let proposal = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frame = response_body.frame().await.unwrap().unwrap();
+            if let Ok(data) = frame.into_data() {
+                streamed.extend_from_slice(&data);
+            }
+            if let Some(proposal) = ai_sse_envelopes(&streamed)
+                .into_iter()
+                .find(|event| event["type"] == "tool_proposed")
+            {
+                break proposal;
+            }
+        }
+    })
+    .await
+    .expect("durable proposal must stream");
+    let approval_id = proposal["payload"]["approval_id"].as_str().unwrap();
+    let action_hash = proposal["payload"]["action_hash"].as_str().unwrap();
+    let decision_operation = Uuid::now_v7().to_string();
+    let decision_body = json!({"action_hash":action_hash}).to_string();
+    let approved = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/approvals/{approval_id}/approve"),
+                ),
+                &decision_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(decision_body.clone()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    let approved_json = json(approved).await;
+    assert_eq!(approved_json["approval"]["status"], "consumed");
+    assert_eq!(approved_json["run"]["state"], "completed");
+    assert_eq!(approved_json["result"]["outcome"], "success");
+    let result_created = approved_json["result"]["data"]["created"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        result_created.len(),
+        crate::ai_tool_registry::AI_TOOL_COMPOSITE_CREATE_MAX
+    );
+    assert!(result_created.iter().all(|row| {
+        row["task_id"].as_str().is_some()
+            && row["operation_id"].as_str().is_some()
+            && row["revision"].as_u64().is_some()
+            && row["event_type"].as_str().is_some()
+            && row.get("title").is_none()
+    }));
+    let durable_approval = context
+        .state
+        .service
+        .get_ai_approval(junban_domain::AiApprovalId::parse(approval_id).unwrap())
+        .await
+        .unwrap();
+    let dispatch_root = durable_approval
+        .operation_id
+        .as_deref()
+        .expect("consumed approval has private dispatch authority");
+    assert_eq!(
+        Uuid::parse_str(dispatch_root).unwrap().get_version_num(),
+        4,
+        "trusted dispatch root must be cryptographically random rather than approval-derived",
+    );
+    assert_ne!(
+        approved_json["result"]["operation_id"].as_str(),
+        Some(dispatch_root)
+    );
+    let durable_events = approved_json["message"]["content"]["tool_events"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        durable_events
+            .iter()
+            .map(|event| event["event_type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["tool_proposed", "tool_approved", "tool_result"]
+    );
+    let sqlite_result: Value = serde_json::from_str(
+        approved_json["message"]["content"]["tool_result_json"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        sqlite_result["data"]["created"].as_array().unwrap().len(),
+        crate::ai_tool_registry::AI_TOOL_COMPOSITE_CREATE_MAX
+    );
+    assert_eq!(
+        durable_events.last().unwrap()["payload"]["data"]["created"]
+            .as_array()
+            .unwrap()
+            .len(),
+        crate::ai_tool_registry::AI_TOOL_COMPOSITE_CREATE_MAX
+    );
+
+    streamed.extend_from_slice(&response_body.collect().await.unwrap().to_bytes());
+    let envelopes = ai_sse_envelopes(&streamed);
+    assert_eq!(envelopes.last().unwrap()["type"], "run_completed");
+    assert_eq!(
+        envelopes
+            .iter()
+            .filter(|event| event["type"] == "tool_approved")
+            .count(),
+        1
+    );
+    assert_eq!(
+        envelopes
+            .iter()
+            .filter(|event| event["type"] == "tool_result")
+            .count(),
+        1
+    );
+    assert_eq!(
+        envelopes
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap()["payload"]["data"]["created"]
+            .as_array()
+            .unwrap()
+            .len(),
+        crate::ai_tool_registry::AI_TOOL_COMPOSITE_CREATE_MAX
+    );
+    assert!(!String::from_utf8_lossy(&streamed).contains("private-provider-id"));
+    assert!(!String::from_utf8_lossy(&streamed).contains(dispatch_root));
+    assert!(
+        !serde_json::to_string(&approved_json)
+            .unwrap()
+            .contains(dispatch_root)
+    );
+    let _provider_request = fixture.await.unwrap();
+
+    let tasks = context
+        .request(
+            authenticated(Method::GET, "/api/v1/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(tasks.status(), StatusCode::OK);
+    assert_eq!(
+        json(tasks).await["tasks"].as_array().unwrap().len(),
+        crate::ai_tool_registry::AI_TOOL_COMPOSITE_CREATE_MAX
+    );
+
+    let response_replay = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &response_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"Create it"}).to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response_replay.status(), StatusCode::OK);
+    let response_replay = ai_sse_envelopes(&response_bytes(response_replay).await);
+    assert_eq!(&response_replay[1..], &envelopes[1..]);
+
+    let replay = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/approvals/{approval_id}/approve"),
+                ),
+                &decision_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(decision_body.clone()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(json(replay).await, approved_json);
+
+    let wrong_key = context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/approvals/{approval_id}/approve"),
+            ))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(decision_body))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(wrong_key.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn startup_recovers_consumed_ai_dispatch_without_provider_egress_or_duplicate_effect() {
+    let context = TestContext::new();
+    let created = context
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"title":"Recovery"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let session_id =
+        junban_domain::AiSessionId::parse(json(created).await["session"]["id"].as_str().unwrap())
+            .unwrap();
+    let source = OperationId::parse(&Uuid::now_v7().to_string()).unwrap();
+    let identity = crate::ai_identity::AiResponseIdentity::derive(source);
+    let round = identity.round(1);
+    let (_, canonical_arguments) = crate::ai_tool_registry::validate_tool_call(
+        "create_task",
+        r#"{"title":"Recovered dispatch"}"#,
+    )
+    .unwrap();
+    let mut content = junban_domain::AiMessageContent::text("I will create it.").unwrap();
+    content.tool_name = Some("create_task".to_owned());
+    content.tool_arguments_json = Some(canonical_arguments.clone());
+    context
+        .state
+        .service
+        .upsert_ai_message(
+            round.assistant_tool_update_operation_id,
+            junban_app::UpsertAiMessageRequest {
+                message_id: identity.assistant_message_id,
+                session_id,
+                turn_id: identity.turn_id,
+                role: junban_domain::AiMessageRole::Assistant,
+                status: junban_domain::AiMessageStatus::Streaming,
+                content: content.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let now = Timestamp::now();
+    context
+        .state
+        .service
+        .upsert_ai_run_state(
+            identity.running_run_operation_id,
+            junban_app::UpsertAiRunStateRequest {
+                state: junban_domain::AiRunState {
+                    run_id: identity.run_id,
+                    session_id,
+                    turn_id: identity.turn_id,
+                    assistant_message_id: identity.assistant_message_id,
+                    generation: 1,
+                    state: junban_domain::AiRunPhase::Running,
+                    approval_id: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    context
+        .state
+        .service
+        .propose_ai_approval(
+            round.propose_operation_id,
+            junban_app::ProposeAiApprovalRequest {
+                approval_id: round.approval_id,
+                session_id,
+                turn_id: identity.turn_id,
+                run_id: identity.run_id,
+                generation: 1,
+                tool_name: "create_task".to_owned(),
+                arguments_json: canonical_arguments.clone(),
+                assistant_content: content,
+            },
+        )
+        .await
+        .unwrap();
+    let decision = crate::ai_identity::AiApprovalDecisionIdentity::derive(round.approval_id);
+    context
+        .state
+        .service
+        .set_ai_approval_status(
+            decision.approved_operation_id,
+            junban_app::SetAiApprovalStatusRequest {
+                approval_id: round.approval_id,
+                status: junban_domain::AiApprovalStatus::Approved,
+                dispatch_operation_id: None,
+                assistant_content: None,
+            },
+        )
+        .await
+        .unwrap();
+    let mut approved_content = context
+        .state
+        .service
+        .get_ai_message(identity.assistant_message_id)
+        .await
+        .unwrap()
+        .content;
+    crate::ai_tool_transcript::push_tool_event(
+        &mut approved_content,
+        junban_domain::AiToolEventType::ToolApproved,
+        json!({"approval_id": round.approval_id.to_string()}),
+    )
+    .unwrap();
+    let dispatch_operation_id = OperationId::new();
+    context
+        .state
+        .service
+        .set_ai_approval_status(
+            decision.consume_operation_id,
+            junban_app::SetAiApprovalStatusRequest {
+                approval_id: round.approval_id,
+                status: junban_domain::AiApprovalStatus::Consumed,
+                dispatch_operation_id: Some(dispatch_operation_id),
+                assistant_content: Some(approved_content),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+    context.state.recover_ai_dispatches().await.unwrap();
+    context.state.recover_ai_dispatches().await.unwrap();
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+    assert!(!context.state.ai_runtime().has_runtime());
+    let run = context
+        .state
+        .service
+        .get_ai_run_state(identity.run_id)
+        .await
+        .unwrap();
+    assert_eq!(run.state, junban_domain::AiRunPhase::Completed);
+    let assistant = context
+        .state
+        .service
+        .get_ai_message(identity.assistant_message_id)
+        .await
+        .unwrap();
+    assert_eq!(assistant.status, junban_domain::AiMessageStatus::Completed);
+    let result_json = assistant.content.tool_result_json.as_deref().unwrap();
+    assert!(result_json.contains("success"));
+    assert!(!result_json.contains(&dispatch_operation_id.to_string()));
+    assert_eq!(
+        assistant
+            .content
+            .tool_events
+            .iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>(),
+        vec![
+            junban_domain::AiToolEventType::ToolProposed,
+            junban_domain::AiToolEventType::ToolApproved,
+            junban_domain::AiToolEventType::ToolResult,
+        ]
+    );
+    let tasks = context
+        .request(
+            authenticated(Method::GET, "/api/v1/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(
+        json(tasks).await["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|task| task["title"] == "Recovered dispatch")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn rejected_ai_mutation_returns_stable_result_and_continues_provider_loop() {
+    use tokio::net::TcpListener;
+
+    let context = TestContext::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let fixture = tokio::spawn(async move {
+        let (first, _) = listener.accept().await.unwrap();
+        let first = fragmented_chat_socket(
+            first,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"reject-call\",\"function\":{\"name\":\"create_task\",\"arguments\":\"{\\\"title\\\":\\\"Must not exist\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await;
+        let (second, _) = listener.accept().await.unwrap();
+        let second = fragmented_chat_socket(
+            second,
+            &[
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Understood.\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+        )
+        .await;
+        (first, second)
+    });
+    let session_id = configure_loopback_ai_session(&context, address).await;
+    let response_operation = Uuid::now_v7().to_string();
+    let response = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &response_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"message":"Try then accept rejection"}).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    let mut body = response.into_body();
+    let mut streamed = Vec::new();
+    let proposal = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frame = body.frame().await.unwrap().unwrap();
+            if let Ok(data) = frame.into_data() {
+                streamed.extend_from_slice(&data);
+            }
+            if let Some(event) = ai_sse_envelopes(&streamed)
+                .into_iter()
+                .find(|event| event["type"] == "tool_proposed")
+            {
+                break event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let approval_id = proposal["payload"]["approval_id"].as_str().unwrap();
+    let action_hash = proposal["payload"]["action_hash"].as_str().unwrap();
+    let reject_operation = Uuid::new_v4().to_string();
+    let reject_body = json!({"action_hash":action_hash}).to_string();
+    let rejected = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/approvals/{approval_id}/reject"),
+                ),
+                &reject_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(reject_body.clone()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(rejected.status(), StatusCode::OK);
+    let rejected_json = json(rejected).await;
+    assert_eq!(rejected_json["result"]["data"]["code"], "tool_rejected");
+    streamed.extend_from_slice(&body.collect().await.unwrap().to_bytes());
+    let envelopes = ai_sse_envelopes(&streamed);
+    assert_eq!(envelopes.last().unwrap()["type"], "run_completed");
+    assert_eq!(
+        envelopes
+            .iter()
+            .filter(|event| event["type"] == "tool_rejected")
+            .count(),
+        1
+    );
+    assert_eq!(
+        envelopes
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap()["payload"]["data"]["code"],
+        "tool_rejected"
+    );
+    let (_first, second) = fixture.await.unwrap();
+    let second: Value = serde_json::from_str(&second).unwrap();
+    let tool_message = second["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .unwrap();
+    assert_eq!(tool_message["tool_call_id"], "reject-call");
+    assert!(
+        tool_message["content"]
+            .as_str()
+            .unwrap()
+            .contains("tool_rejected")
+    );
+
+    let identity = crate::ai_identity::AiResponseIdentity::derive(
+        OperationId::parse(&response_operation).unwrap(),
+    );
+    let assistant = context
+        .state
+        .service
+        .get_ai_message(identity.assistant_message_id)
+        .await
+        .unwrap();
+    assert_eq!(assistant.content.tool_name.as_deref(), Some("create_task"));
+    assert!(
+        assistant
+            .content
+            .tool_result_json
+            .as_deref()
+            .unwrap()
+            .contains("tool_rejected")
+    );
+    assert_eq!(
+        assistant
+            .content
+            .tool_events
+            .iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>(),
+        vec![
+            junban_domain::AiToolEventType::ToolProposed,
+            junban_domain::AiToolEventType::ToolRejected,
+            junban_domain::AiToolEventType::ToolResult,
+        ]
+    );
+    let replay = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session_id}/responses"),
+                ),
+                &response_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"message":"Try then accept rejection"}).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    let replay = ai_sse_envelopes(&response_bytes(replay).await);
+    assert_eq!(&replay[1..], &envelopes[1..]);
+
+    let decision_replay = context
+        .request(
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/approvals/{approval_id}/reject"),
+                ),
+                &reject_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(reject_body))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(decision_replay.status(), StatusCode::OK);
+    assert_eq!(
+        json(decision_replay).await["result"],
+        rejected_json["result"]
+    );
+
+    let tasks = context
+        .request(
+            authenticated(Method::GET, "/api/v1/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert!(
+        json(tasks).await["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|task| task["title"] != "Must not exist")
+    );
 }

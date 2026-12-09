@@ -1,0 +1,24 @@
+{
+  "source": "814b2e42b4f0d707cd6ec13d86ed68770dc85589",
+  "package_sha256": "1e158e8eed035433d8bbe3e9eea5d7a82335ef067af8cb9dea2bc3557b323064",
+  "environment": "Private Xvfb/Openbox. Only the installed Junban client window matching the focused PID, XID and title was captured.",
+  "tasks": 500,
+  "pagination": "All four Load more tasks actions were invoked and the terminal row was observed before exercise.",
+  "scroll": "20 native XTest Button5 wheel events. The first row moved from y=46 to y=-1674. See 500-at-start.png, 500-after-scroll.png and 500-last-row.png; separate sampled replay in 500-scroll.webp. The replay is not a frame-time benchmark.",
+  "input_intervals": {
+    "stamp": {
+      "count": 20,
+      "median_ms": 63.368,
+      "p95_ms": 63.975,
+      "max_ms": 64.233
+    },
+    "damage": {
+      "count": 0
+    },
+    "paint": {
+      "count": 0
+    }
+  },
+  "limits": "No per-frame timing claim: the input reached the private X11 client, not Mutter. Mutter native virtual pointer landed on its private overview panel instead of Junban and was not used; in the GPU compositor the accessibility scroll action did reach the rendered 500th row.",
+  "more": "The task detail ellipsis opens the full-page editor, not a menu: task-detail-ellipsis.png and ellipsis-full-page.png."
+}

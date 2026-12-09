@@ -5,16 +5,22 @@
  * Create defaults to today when the Rust parser gives no date.
  */
 import { useMemo } from "react";
+import { getEatTheFrog } from "../api/client";
+import { TodayFrog } from "../components/EatTheFrog";
 import { TaskInput } from "../components/TaskInput";
+import { TaskViewResults } from "../components/TaskList";
 import { OverdueSection } from "../components/OverdueSection";
 import { TodayHeader } from "./today/TodayHeader";
 import { TodayTaskList } from "./today/TodayTaskList";
 import { calendarDayKey } from "../lib/dates";
 import { useToday } from "../hooks/useToday";
 import { useViewTasks } from "../hooks/useViewTasks";
-import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useWorkspace } from "../context/WorkspaceContext";
+
+const getTodayFrog = () => getEatTheFrog({ scope: "today" });
 
 interface TodayProps {
+  onOpenAiSettings: () => void;
   onToggleTask: (id: string) => Promise<boolean>;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
@@ -33,6 +39,7 @@ interface TodayProps {
 }
 
 export function Today({
+  onOpenAiSettings,
   onToggleTask,
   onSelectTask,
   selectedTaskId,
@@ -45,13 +52,14 @@ export function Today({
   phase2DetailVisualFixture = false,
 }: TodayProps) {
   const today = useToday();
-  const { parseQuickEntry, createFromQuickEntry, patchTask } = useTaskMutations();
-  const { tasks, loading, error, reload, asOfDate } = useViewTasks({ view: "today", limit: 100 });
+  const { settings, showGettingStarted } = useWorkspace();
+  const query = useViewTasks({ view: "today", status: "pending", limit: 100 });
+  const { tasks, loading, error, asOfDate, nextCursor } = query;
 
   // Use server as_of_date if available, otherwise browser local date
   const effectiveToday = asOfDate ?? today;
 
-  const showingPhase2DetailFixture = phase2DetailVisualFixture;
+  const showingPhase2DetailFixture = __JUNBAN_QA__ && phase2DetailVisualFixture;
   const overdueTasks = useMemo(
     () =>
       showingPhase2DetailFixture
@@ -77,14 +85,8 @@ export function Today({
     [showingPhase2DetailFixture, tasks, effectiveToday],
   );
 
-  const todayCompletedCount = useMemo(
-    () =>
-      tasks.filter((t) => {
-        if (t.status !== "completed" || !t.completed_at) return false;
-        return calendarDayKey(t.completed_at) === effectiveToday;
-      }).length,
-    [tasks, effectiveToday],
-  );
+  // The list holds pending tasks only, so the owner counts what was finished today.
+  const todayCompletedCount = query.completedToday ?? 0;
 
   const totalCount = showingPhase2DetailFixture
     ? tasks.length
@@ -100,55 +102,6 @@ export function Today({
     [showingPhase2DetailFixture, todayTasks],
   );
 
-  const handleParseAndCreate = async (input: string): Promise<boolean> => {
-    const parsed = await parseQuickEntry(input);
-    const result = await createFromQuickEntry(parsed, {
-      due_date: parsed.due_date ?? effectiveToday,
-    });
-    if (!result) {
-      throw new Error("The task could not be created.");
-    }
-    return true;
-  };
-
-  const handleReschedule = async () => {
-    for (const task of overdueTasks) {
-      await patchTask(task.id, { due_date: effectiveToday });
-    }
-  };
-
-  if (loading) {
-    return (
-      <div>
-        <TodayHeader
-          totalCount={0}
-          todayCompletedCount={0}
-          ringTotal={0}
-          onPlanMyDay={onPlanMyDay}
-          onEndOfDay={onEndOfDay}
-          onWeeklyReview={onWeeklyReview}
-        />
-        <p className="text-sm text-on-surface-muted" role="status">
-          Loading tasks…
-        </p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-4">
-        <p className="text-sm font-medium text-error">Could not load tasks: {error}</p>
-        <button
-          onClick={reload}
-          className="mt-2 rounded-md bg-accent-action px-3 py-1.5 text-sm text-on-accent-action"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div>
       <TodayHeader
@@ -158,38 +111,63 @@ export function Today({
         onPlanMyDay={onPlanMyDay}
         onEndOfDay={onEndOfDay}
         onWeeklyReview={onWeeklyReview}
+        onSelectTask={
+          !showingPhase2DetailFixture && settings?.features.task_jar_enabled
+            ? onSelectTask
+            : undefined
+        }
       />
+      {!loading && nextCursor && (
+        <p className="mb-2 text-xs text-on-surface-muted">
+          Counts and workload reflect loaded tasks.
+        </p>
+      )}
 
-      {workloadMinutes > 0 && (
+      {!loading && (!error || nextCursor) && workloadMinutes > 0 && (
         <p className="mb-2 text-xs text-on-surface-muted" aria-live="polite">
           Workload: {Math.floor(workloadMinutes / 60)}h {workloadMinutes % 60}m estimated
         </p>
       )}
 
       <TaskInput
-        onParseAndCreate={handleParseAndCreate}
-        placeholder="Add a task for today..."
+        origin={{ name: "today" }}
+        onOpenAiSettings={onOpenAiSettings}
+        ownerDate={asOfDate}
+        todayDefault
+        firstRun
         autoFocusTrigger={autoFocusTrigger}
       />
+      {!showingPhase2DetailFixture && settings?.features.eat_the_frog_enabled && (
+        <TodayFrog
+          loadTask={getTodayFrog}
+          morningOnly={settings.frog_morning_only}
+          onSelectTask={onSelectTask}
+          onToggleTask={onToggleTask}
+        />
+      )}
 
-      <OverdueSection
-        tasks={overdueTasks}
-        onToggleTask={onToggleTask}
-        onSelectTask={onSelectTask}
-        onReschedule={handleReschedule}
-        selectedTaskId={selectedTaskId}
-      />
-
-      <TodayTaskList
-        todayTasks={todayTasks}
-        overdueTasks={overdueTasks}
-        onToggleTask={onToggleTask}
-        onSelectTask={onSelectTask}
-        selectedTaskId={selectedTaskId}
-        selectedTaskIds={selectedTaskIds}
-        onMultiSelect={onMultiSelect}
-        todayKey={effectiveToday}
-      />
+      <TaskViewResults query={query}>
+        <OverdueSection
+          tasks={overdueTasks}
+          onToggleTask={onToggleTask}
+          onSelectTask={onSelectTask}
+          today={effectiveToday}
+          selectedTaskId={selectedTaskId}
+        />
+        <TodayTaskList
+          todayTasks={todayTasks}
+          overdueTasks={overdueTasks}
+          completedToday={todayCompletedCount}
+          partial={Boolean(nextCursor || error)}
+          firstRun={showGettingStarted}
+          onToggleTask={onToggleTask}
+          onSelectTask={onSelectTask}
+          selectedTaskId={selectedTaskId}
+          selectedTaskIds={selectedTaskIds}
+          onMultiSelect={onMultiSelect}
+          todayKey={effectiveToday}
+        />
+      </TaskViewResults>
     </div>
   );
 }

@@ -1,0 +1,40 @@
+Junban: third-party voice software and data
+=========================================
+
+The hosted application and native packages include an American English
+pronunciation dictionary derived from CMUdict (Carnegie Mellon University,
+BSD-2-Clause). See CMUdict.txt for the complete notice and acknowledgement.
+sources.json pins the upstream dictionary and its license by URL and SHA-256.
+The conversion tool is scripts/build-cmu-lexicon.py. The number, abbreviation
+and unknown-word rules are part of Junban (MIT).
+
+Kokoro-82M v1.0 q8 and its af_heart voice style (Apache-2.0) and Whisper tiny.en
+q4 (MIT) are optional verified model downloads, not packaged weights. Exact
+revisions, filenames, sizes and hashes are in src/ui/voice/local/manifest.ts.
+Kokoro's model card credits training audio from Koniwa (tnc), CC BY 3.0
+(https://github.com/koniwa/koniwa), and SIWIS, CC BY 4.0
+(https://datashare.ed.ac.uk/handle/10283/2353). No recordings are distributed.
+
+Transformers.js (Apache-2.0) runs the verified models. Two ONNX Runtime Web
+builds supply the same-origin inference WASM and matching modules; see
+ONNX-Runtime-MIT.txt and ONNX-Runtime-ThirdPartyNotices.txt. The detector
+ships the vad-web worklet (ISC) and Silero v5 weights (MIT), with notices in
+VAD-and-Silero.txt. See sources.json for the exact objects and source trees.
+
+Plugin guest in the bundled registry
+------------------------------------
+The signed import-typescript 0.1.0 guest is not a renderer voice asset. Its
+registry package is also embedded verbatim for offline use in the server,
+CLI, MCP and desktop executables, not in the sibling plugin-host executable.
+The guest contains a Mozilla js/src/vm/JSContext.cpp path and StarlingMonkey
+markers. Its ComponentizeJS 0.22.0 recipe pins StarlingMonkey, which selects
+a particular SpiderMonkey build/tag. JSContext.cpp is MPL-2.0; StarlingMonkey's
+own license is in
+StarlingMonkey.txt. See MPL-2.0.txt and the pinned Firefox source in sources.json,
+including toolkit/content/license.html for file-specific terms. The developer tool's npm
+metadata alone cannot license the resulting guest. This is not an audit of
+every linked guest component; retain its own notices and make the appropriate
+source available wherever that guest is distributed. This renderer notice
+does not change or re-sign the historical plugin package.
+
+See THIRD-PARTY.txt for dependency attributions and their license texts.

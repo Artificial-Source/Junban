@@ -1,0 +1,180 @@
+name: Desktop packages
+on:
+  pull_request:
+  push:
+    branches: [desktop-packages]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    name: ${{ matrix.target }} (${{ matrix.bundle }})
+    runs-on: ${{ matrix.os }}
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    # A cold Intel Mac can spend 75 minutes on the production DMG before building signed A and B.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 150 || 90 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, bundle: deb }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, bundle: dmg }
+          - { os: macos-15, target: aarch64-apple-darwin, bundle: dmg }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc, bundle: nsis }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, bundle: nsis }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Retain the executed workflow for provenance verification
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: git fetch --no-tags --depth=1 origin "$GITHUB_WORKFLOW_SHA"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.0"
+          components: clippy
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Install Linux desktop prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            acl binutils p7zip-full xvfb xauth dbus-x11 openbox xdotool at-spi2-core \
+            python3-gi gir1.2-atspi-2.0 python3-dbus imagemagick dunst x11-utils xsel
+      - name: Require native toolchain
+        shell: bash
+        run: |
+          rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
+      - run: pnpm install --frozen-lockfile
+      - name: Check isolation and recovery of the Windows ARM64 input desktop
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $launcher = Join-Path $env:RUNNER_TEMP junban-trial.exe
+          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows scripts/desktop-package/windows-desktop.c -luser32 -o $launcher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 -B scripts/desktop-package/check-windows-desktop.py $launcher
+      - name: Reject prohibited package fixtures
+        if: runner.os == 'Linux'
+        run: python3 -B -m unittest discover -s scripts/desktop-package -p 'test_*.py'
+      - name: Test the desktop QA harness
+        if: runner.os == 'Linux'
+        run: python3 -B -m unittest discover -s tests/desktop
+      - name: Verify platform install-trust rules
+        run: cargo test --locked --release -p junban-server --lib plugin_host_process::install_trust
+      - run: pnpm desktop build --bundles ${{ matrix.bundle }} -- --locked
+      - name: Lint and test the native desktop shell
+        if: runner.os == 'Linux'
+        run: |
+          cargo clippy --locked --release -p junban-desktop --all-targets --all-features -- -D warnings
+          xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop --all-features
+          xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop --all-features \
+            shell::views::tests::workspace_uses_low_memory_compositing_and_keeps_voice -- --ignored --exact
+          JUNBAN_TEST_CLIPBOARD=isolated xvfb-run -a dbus-run-session -- cargo test --locked --release -p junban-desktop \
+            delayed_cross_process_paste_after_copy_returns -- --ignored
+      - name: Test native singleton, login and file permissions
+        if: runner.os != 'Linux'
+        run: cargo test --locked --release -p junban-desktop --all-features
+      - name: Test handle-bound backup publication on NTFS
+        if: runner.os == 'Windows'
+        run: cargo test --locked --release -p junban-storage destination_temporary_file_remains_exclusive_and_is_cleaned_by_handle
+      - name: Install the separate hosted-browser test peer
+        if: runner.os == 'Linux'
+        run: pnpm exec playwright install chromium --with-deps
+      - name: Scan expanded package and verify embedded boot assets before install
+        id: install
+        shell: bash
+        env:
+          DESKTOP_TARGET: ${{ matrix.target }}
+        run: |
+          python3 -B scripts/desktop-package/install.py --target "$DESKTOP_TARGET" \
+            --embed-depfile target/release/junban-desktop.d \
+            --bundle-dir target/release/bundle --evidence target/desktop-evidence/package.json
+      - name: Create and verify the package inventory and unsigned provenance
+        shell: bash
+        env:
+          DESKTOP_TARGET: ${{ matrix.target }}
+        run: |
+          for action in create verify; do
+            python3 -B scripts/desktop-package/provenance.py "$action" --target "$DESKTOP_TARGET" || exit 1
+          done
+      - name: Launch the installed artifact and exercise the real sibling
+        shell: bash
+        run: |
+          prefix=(python3)
+          export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+          if [ "$RUNNER_OS" = Linux ]; then
+            prefix=(bash scripts/desktop-qa/x11-session.sh /usr/bin/python3)
+          fi
+          "${prefix[@]}" -B scripts/desktop-package/smoke.py --bundle-dir target/release/bundle \
+            --install-evidence target/desktop-evidence/package.json \
+            --output target/desktop-evidence/package-smoke.json
+      - name: Observe the installed Linux lifecycle
+        if: runner.os == 'Linux' && !cancelled() && steps.install.outcome == 'success'
+        run: |
+          package=target/desktop-evidence/package.json
+          binary=$(jq -er '.installed.main' "$package")
+          deb=$(realpath "target/release/bundle/deb/$(jq -er '.package.name' "$package")")
+          bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 scripts/desktop-qa/linux.py lifecycle \
+            --binary "$binary" --artifact "$deb" --revision "$SOURCE_SHA" \
+            --output "$PWD/target/desktop-evidence/linux-lifecycle.json"
+      - name: Reject weakened install placement without losing tasks or plugin configuration
+        if: runner.os == 'Linux' && !cancelled() && steps.install.outcome == 'success'
+        run: |
+          package=target/desktop-evidence/package.json
+          deb=$(realpath "target/release/bundle/deb/$(jq -er '.package.name' "$package")")
+          bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 \
+            crates/junban-server/src/plugin_host_process/install_trust/installed_linux.py \
+            --private-parent "$HOME" --artifact "$deb" --revision "$SOURCE_SHA" \
+            --output "$PWD/target/desktop-evidence/linux-install-trust.json"
+      - name: Observe the persistent warning and export under weakened install placement
+        if: runner.os == 'Linux' && !cancelled() && steps.install.outcome == 'success'
+        run: |
+          package=target/desktop-evidence/package.json
+          binary=$(jq -er '.installed.main' "$package")
+          deb=$(realpath "target/release/bundle/deb/$(jq -er '.package.name' "$package")")
+          private=$(mktemp -d "$HOME/.junban-weak-install.XXXXXX")
+          trap 'rm -rf -- "$private"' EXIT
+          bash scripts/desktop-qa/install-prefix.sh "$deb" "$private/install"
+          chmod g+w "$private/install/usr/bin/junban-plugin-host"
+          bash scripts/desktop-qa/x11-session.sh /usr/bin/python3 scripts/desktop-qa/linux.py weak-placement \
+            --binary "$private/install$binary" --artifact "$deb" --revision "$SOURCE_SHA" \
+            --output "$PWD/target/desktop-evidence/linux-weak-warning.json"
+      - name: Exercise CI-only signed installed updates
+        shell: bash
+        if: "!cancelled() && steps.install.outcome == 'success'"
+        env:
+          DESKTOP_TARGET: ${{ matrix.target }}
+        run: |
+          prefix=(python3)
+          if [ "$RUNNER_OS" = Linux ]; then
+            export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+            export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+            prefix=(bash scripts/desktop-qa/x11-session.sh /usr/bin/python3)
+          elif [ "$DESKTOP_TARGET" = aarch64-pc-windows-msvc ]; then
+            prefix=("$RUNNER_TEMP/junban-trial.exe" "$(python3 -c 'import sys; print(sys.executable)')")
+          fi
+          "${prefix[@]}" -B scripts/desktop-package/update.py --target "$DESKTOP_TARGET" \
+            --bundle-dir target/release/bundle --production-evidence target/desktop-evidence/package.json \
+            --output target/desktop-evidence/updater.json
+      - name: Upload PR evidence only
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-evidence-${{ matrix.target }}-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
+          path: |
+            target/desktop-evidence/*.json
+            target/desktop-evidence/provenance/sbom.spdx.json
+            target/desktop-evidence/provenance/provenance.unsigned.json
+            target/desktop-evidence/*-windows/*.png
+          if-no-files-found: warn
+          retention-days: 7

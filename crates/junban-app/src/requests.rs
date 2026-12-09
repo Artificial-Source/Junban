@@ -1,7 +1,9 @@
-//! Explicit request and result shapes for Phase 2 use cases.
+//! Request and result shapes shared by use cases and their repository implementations.
+
+use std::collections::HashMap;
 
 use jiff::{
-    Timestamp, ToSpan, Zoned,
+    Timestamp, ToSpan, ZonedDateTime,
     civil::{Date, Time},
     tz::TimeZone,
 };
@@ -13,6 +15,10 @@ use junban_domain::{
     Template, TemplateId, TimeBlock, TimeBlockId, TimeSlot, TimeSlotId, TimeZoneName, WeekStart,
     WeeklyReviewSummary,
 };
+
+pub use junban_domain::{
+    AppSettings, SettingsPatch, TransferApply, TransferFormat, TransferPreview,
+};
 use serde::{Deserialize, Serialize};
 
 pub const ACTIVITY_PAGE_DEFAULT: u32 = 50;
@@ -21,6 +27,10 @@ pub const ACTIVITY_PAGE_MAX: u32 = 100;
 /// Partial task update. `None` leaves a field unchanged; `Some(None)` clears nullable fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskPatch {
+    /// Compare the task's own revision, not the workspace revision. Omitting
+    /// this field preserves unconditional patch and historical replay semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<TaskTitle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,7 +83,7 @@ pub struct TemporalContext {
 impl TemporalContext {
     /// Sample once from the host zone via Jiff `tz-system`.
     pub fn sample_now() -> Self {
-        let now = Zoned::now();
+        let now = ZonedDateTime::now();
         Self {
             sampled_completion_date: now.date(),
             server_time_zone: now.time_zone().clone(),
@@ -119,7 +129,7 @@ pub struct MoveTarget {
     pub order: OrderAnchor,
 }
 
-/// One sibling/project/section scope for a complete reorder permutation.
+/// One sibling scope for a complete or pending-subset reorder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReorderScope {
     /// `None` = any/unspecified project filter is not used; scope is explicit:
@@ -171,10 +181,13 @@ pub enum BulkAction {
 /// `as_of_date` is the local civil day used for due/overdue views. The recent-
 /// completion timestamps are the exact UTC half-open window covering that local
 /// day and the previous 13 local days (14 local civil days total), computed from
-/// one zoned clock sample so DST transitions stay correct.
+/// one zoned clock sample so DST transitions stay correct. `day_start` narrows
+/// the same window to the local day itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TaskListAsOf {
     pub as_of_date: Date,
+    /// Inclusive lower UTC bound of the local day; it ends at `recent_completed_until`.
+    pub day_start: Timestamp,
     /// Inclusive lower UTC bound for Inbox recent completions.
     pub recent_completed_from: Timestamp,
     /// Exclusive upper UTC bound for Inbox recent completions.
@@ -182,8 +195,8 @@ pub struct TaskListAsOf {
 }
 
 impl TaskListAsOf {
-    /// Build bounds from one local [`Zoned`] clock sample.
-    pub fn from_zoned(now: &Zoned) -> Result<Self, junban_domain::ValidationError> {
+    /// Build bounds from one local [`ZonedDateTime`] clock sample.
+    pub fn from_zoned(now: &ZonedDateTime) -> Result<Self, junban_domain::ValidationError> {
         Self::for_local_date(now.date(), now.time_zone())
     }
 
@@ -204,26 +217,42 @@ impl TaskListAsOf {
                 reason: "date overflow computing recent-completion window",
             }
         })?;
-        let recent_completed_from = first_recent
-            .to_zoned(time_zone.clone())
-            .map_err(|_| junban_domain::ValidationError::Invalid {
-                field: "as_of_date",
-                reason: "could not resolve local day start to a timestamp",
-            })?
-            .timestamp();
-        let recent_completed_until = next_local_day
-            .to_zoned(time_zone.clone())
-            .map_err(|_| junban_domain::ValidationError::Invalid {
-                field: "as_of_date",
-                reason: "could not resolve next local day start to a timestamp",
-            })?
-            .timestamp();
+        let local_day_start = |day: Date| {
+            day.to_zoned_datetime(time_zone.clone())
+                .map(|start| start.timestamp())
+                .map_err(|_| junban_domain::ValidationError::Invalid {
+                    field: "as_of_date",
+                    reason: "could not resolve local day start to a timestamp",
+                })
+        };
+        let day_start = local_day_start(as_of_date)?;
+        let recent_completed_from = local_day_start(first_recent)?;
+        let recent_completed_until = local_day_start(next_local_day)?;
         Ok(Self {
             as_of_date,
+            day_start,
             recent_completed_from,
             recent_completed_until,
         })
     }
+}
+
+/// Candidate scope for a bounded, single-revision planning snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnalysisTaskScope {
+    /// Historical facts (creation, completion, cancellation, streaks and estimate accuracy).
+    History,
+    /// Plan My Day and Task Jar: dated pending work due no later than the sampled day.
+    DueThroughToday,
+    /// Wins on the sampled local day, plus pending work due today or tomorrow.
+    EndOfDay {
+        zone: TimeZone,
+    },
+    /// Nudge rules also consider unscheduled tasks and independent deadlines.
+    Pending,
+    Dreaded,
+    DreadedDueThroughToday,
+    DopamineMenu,
 }
 
 #[cfg(test)]
@@ -245,6 +274,7 @@ mod task_list_as_of_tests {
             as_of.recent_completed_until.to_string(),
             "2026-07-30T06:00:00Z"
         );
+        assert_eq!(as_of.day_start.to_string(), "2026-07-29T06:00:00Z");
         let local_evening: Timestamp = "2026-07-30T00:00:00Z".parse().unwrap();
         assert!(local_evening >= as_of.recent_completed_from);
         assert!(local_evening < as_of.recent_completed_until);
@@ -267,6 +297,7 @@ mod task_list_as_of_tests {
             as_of.recent_completed_until.to_string(),
             "2026-07-29T12:00:00Z"
         );
+        assert_eq!(as_of.day_start.to_string(), "2026-07-28T12:00:00Z");
         let local_morning: Timestamp = "2026-07-28T13:00:00Z".parse().unwrap();
         assert!(local_morning >= as_of.recent_completed_from);
         assert!(local_morning < as_of.recent_completed_until);
@@ -280,7 +311,7 @@ mod task_list_as_of_tests {
     fn from_zoned_uses_the_sample_date_and_zone() {
         let now = Date::constant(2026, 7, 29)
             .at(18, 30, 0, 0)
-            .to_zoned(TimeZone::fixed(tz::offset(-6)))
+            .to_zoned_datetime(TimeZone::fixed(tz::offset(-6)))
             .unwrap();
         let as_of = TaskListAsOf::from_zoned(&now).unwrap();
         assert_eq!(as_of.as_of_date, Date::constant(2026, 7, 29));
@@ -296,18 +327,45 @@ pub struct TaskListPage {
     pub tasks: Vec<Task>,
     pub revision: u64,
     pub as_of_date: Date,
+    /// Tasks completed on the local day `as_of_date`, counted only for the Today view.
+    /// Other filters and paging do not narrow it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_today: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<TaskCursor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectProgress {
+    pub project_id: ProjectId,
+    pub completed: u64,
+    pub total: u64,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogSnapshot {
     pub projects: Vec<Project>,
+    pub project_progress: Vec<ProjectProgress>,
     pub sections: Vec<Section>,
     pub tags: Vec<Tag>,
     pub templates: Vec<Template>,
     pub saved_filters: Vec<SavedFilter>,
     pub revision: u64,
+}
+
+/// Bounded project page for callers that must not load the full catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectListPage {
+    pub projects: Vec<Project>,
+    pub revision: u64,
+    pub truncated: bool,
+}
+
+/// Bounded tag page for callers that must not load the full catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagListPage {
+    pub tags: Vec<Tag>,
+    pub revision: u64,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -574,6 +632,17 @@ pub struct TimeblockingRangeQuery {
     pub to: Date,
 }
 
+/// Independent keyset positions in the two owner tables (both ordered by ID).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TimeblockingOwnerCursor {
+    pub block: Option<TimeBlockId>,
+    pub slot: Option<TimeSlotId>,
+}
+
+impl TimeblockingOwnerCursor {
+    pub const PAGE_SIZE: usize = 128;
+}
+
 /// Bounded range read of series-owner blocks and slots.
 ///
 /// Storage returns durable owners only (including earlier recurring owners that may
@@ -631,10 +700,12 @@ pub struct DailyPlanPage {
 }
 
 impl DailyPlanPage {
-    pub(crate) fn from_summary(summary: DailyPlanSummary, tasks: &[Task], revision: u64) -> Self {
+    pub(crate) fn from_summary(summary: DailyPlanSummary, tasks: Vec<Task>, revision: u64) -> Self {
+        let [overdue_tasks, focus_tasks] =
+            project_tasks(tasks, [&summary.overdue_task_ids, &summary.focus_task_ids]);
         Self {
-            overdue_tasks: tasks_for_ids(tasks, &summary.overdue_task_ids),
-            focus_tasks: tasks_for_ids(tasks, &summary.focus_task_ids),
+            overdue_tasks,
+            focus_tasks,
             overdue_task_ids: summary.overdue_task_ids,
             focus_task_ids: summary.focus_task_ids,
             estimated_total_minutes: summary.estimated_total_minutes,
@@ -662,14 +733,22 @@ pub struct EndOfDayPage {
 impl EndOfDayPage {
     pub(crate) fn from_summary(
         summary: EndOfDaySummary,
-        tasks: &[Task],
+        tasks: Vec<Task>,
         capacity_minutes: u32,
         revision: u64,
     ) -> Self {
+        let [win_tasks, carry_over_tasks, tomorrow_tasks] = project_tasks(
+            tasks,
+            [
+                &summary.win_task_ids,
+                &summary.carry_over_task_ids,
+                &summary.tomorrow_task_ids,
+            ],
+        );
         Self {
-            win_tasks: tasks_for_ids(tasks, &summary.win_task_ids),
-            carry_over_tasks: tasks_for_ids(tasks, &summary.carry_over_task_ids),
-            tomorrow_tasks: tasks_for_ids(tasks, &summary.tomorrow_task_ids),
+            win_tasks,
+            carry_over_tasks,
+            tomorrow_tasks,
             win_task_ids: summary.win_task_ids,
             carry_over_task_ids: summary.carry_over_task_ids,
             tomorrow_task_ids: summary.tomorrow_task_ids,
@@ -705,7 +784,7 @@ pub struct NudgesPage {
     pub revision: u64,
 }
 
-/// Phase 3 read-only temporal defaults until Phase 4 settings mutations exist.
+/// Compatibility projection of the settings aggregate for Phase 3 temporal callers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemporalSettings {
     pub time_zone: String,
@@ -714,6 +793,24 @@ pub struct TemporalSettings {
     pub nudges_enabled: bool,
     pub eat_the_frog_enabled: bool,
     pub task_jar_enabled: bool,
+}
+
+impl TemporalSettings {
+    /// Project persisted settings plus the currently sampled system IANA zone.
+    ///
+    /// `time_zone` is not a user-persisted authority; callers must pass the live
+    /// server-local/system zone name.
+    #[must_use]
+    pub fn from_app_settings(settings: &AppSettings, time_zone: impl Into<String>) -> Self {
+        Self {
+            time_zone: time_zone.into(),
+            capacity_minutes: settings.planning.capacity_minutes,
+            week_start: settings.date_time.week_start,
+            nudges_enabled: settings.features.nudges_enabled,
+            eat_the_frog_enabled: settings.features.eat_the_frog_enabled,
+            task_jar_enabled: settings.features.task_jar_enabled,
+        }
+    }
 }
 
 /// Eat-the-Frog selection (single task or none).
@@ -739,10 +836,132 @@ pub struct DopamineMenuPage {
     pub revision: u64,
 }
 
-fn tasks_for_ids(tasks: &[Task], ids: &[TaskId]) -> Vec<Task> {
-    ids.iter()
-        .filter_map(|id| tasks.iter().find(|task| task.id == *id).cloned())
-        .collect()
+/// Index output positions once, then move each selected task into its domain-ordered slot.
+/// Planning groups are disjoint. Nudges deduplicate their overlapping rule IDs first.
+pub(crate) fn project_tasks<const N: usize>(
+    tasks: Vec<Task>,
+    groups: [&[TaskId]; N],
+) -> [Vec<Task>; N] {
+    let total = groups.iter().map(|ids| ids.len()).sum();
+    if total == 0 {
+        return std::array::from_fn(|_| Vec::new());
+    }
+    let mut positions = HashMap::with_capacity(total);
+    let mut output = groups.map(|ids| {
+        let mut slots = Vec::with_capacity(ids.len());
+        slots.resize_with(ids.len(), || None);
+        slots
+    });
+    for (group, ids) in groups.into_iter().enumerate() {
+        for (index, &id) in ids.iter().enumerate() {
+            positions.insert(ProjectionId(id), (group, index));
+        }
+    }
+    for task in tasks {
+        if let Some(&(group, index)) = positions.get(&ProjectionId(task.id)) {
+            output[group][index] = Some(task);
+        }
+    }
+    output.map(|slots| slots.into_iter().flatten().collect())
+}
+
+#[derive(Eq)]
+#[cfg_attr(not(test), derive(PartialEq, Hash))]
+struct ProjectionId(TaskId);
+
+// Measure actual key comparisons rather than timing a small input in a noisy test runner.
+#[cfg(test)]
+thread_local! {
+    static PROJECTION_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl PartialEq for ProjectionId {
+    fn eq(&self, other: &Self) -> bool {
+        PROJECTION_COMPARISONS.with(|count| count.set(count.get() + 1));
+        self.0 == other.0
+    }
+}
+
+#[cfg(test)]
+impl std::hash::Hash for ProjectionId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.0, state);
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    fn task(n: u16, date: Date) -> Task {
+        let id = format!("00000000-0000-4000-8000-{n:012x}");
+        let mut task = Task::new(
+            TaskId::parse(&id).unwrap(),
+            TaskTitle::new("Equal rank").unwrap(),
+            Some(date),
+            Timestamp::constant(0, 0),
+            7,
+        );
+        task.description = MarkdownText::new(format!("body {n}")).unwrap();
+        task.tag_ids = vec![TagId::new()];
+        task
+    }
+
+    #[test]
+    fn planning_projection_comparisons_scale_linearly() {
+        fn compare(n: u16) -> usize {
+            let day = Date::constant(2026, 7, 28);
+            let ordered: Vec<_> = (0..n).map(|index| task(index, day)).collect();
+            let input: Vec<_> = ordered.iter().rev().cloned().collect();
+            let summary = junban_domain::daily_plan_summary(&input, day, None);
+            let ids: Vec<_> = ordered.iter().map(|task| task.id).collect();
+            PROJECTION_COMPARISONS.set(0);
+            let page = DailyPlanPage::from_summary(summary, input, 7);
+            assert_eq!(page.focus_task_ids, ids);
+            assert_eq!(page.focus_tasks, ordered);
+            assert!(page.overdue_tasks.is_empty());
+            PROJECTION_COMPARISONS.get()
+        }
+
+        let small = compare(1_000);
+        let large = compare(2_000);
+        assert!(small >= 1_000);
+        assert!(large >= 2_000);
+        assert!(large <= 3 * small, "{small} vs. {large} ID comparisons");
+        assert!(large < 4_000, "{large} ID comparisons");
+    }
+
+    #[test]
+    fn end_of_day_projection_moves_disjoint_groups_in_domain_order() {
+        let day = Date::constant(2026, 7, 28);
+        let next = Date::constant(2026, 7, 29);
+        let mut win = task(4, day);
+        win.status = junban_domain::TaskStatus::Completed;
+        win.completed_at = Some("2026-07-28T03:00:00Z".parse().unwrap());
+        let carry_first = task(1, day);
+        let carry_second = task(2, day);
+        let mut tomorrow = task(3, next);
+        tomorrow.estimated_minutes = Some(EstimatedMinutes::new(90).unwrap());
+        let unrelated = task(5, Date::constant(2026, 7, 27));
+        let input = vec![
+            carry_second.clone(),
+            tomorrow.clone(),
+            unrelated,
+            win.clone(),
+            carry_first.clone(),
+        ];
+        let summary = junban_domain::end_of_day_summary(&input, day, &TimeZone::UTC);
+        let page = EndOfDayPage::from_summary(summary, input, 420, 7);
+        assert_eq!(page.win_task_ids, [win.id]);
+        assert_eq!(page.carry_over_task_ids, [carry_first.id, carry_second.id]);
+        assert_eq!(page.tomorrow_task_ids, [tomorrow.id]);
+        assert_eq!(page.win_tasks, [win]);
+        assert_eq!(page.carry_over_tasks, [carry_first, carry_second]);
+        assert_eq!(page.tomorrow_tasks, [tomorrow]);
+        assert_eq!(page.tomorrow_estimated_minutes, 90);
+        assert_eq!(page.completion_rate_percent, 33);
+    }
 }
 
 /// Helper constructors used by tests and thin service wrappers.
@@ -757,6 +976,85 @@ impl TimeBlockPatch {
                 time_zone: Some(range.time_zone),
             }),
             ..Self::default()
+        }
+    }
+}
+
+/// Preview a transfer import without writing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportPreviewRequest {
+    pub format: TransferFormat,
+    pub content: String,
+}
+
+/// Apply a previously previewed transfer import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportApplyRequest {
+    pub format: TransferFormat,
+    pub content: String,
+    pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_name_mapping: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag_name_mapping: Vec<(String, String)>,
+}
+
+impl ImportApplyRequest {
+    #[must_use]
+    pub fn into_apply(self) -> TransferApply {
+        TransferApply {
+            format: self.format,
+            content: self.content,
+            fingerprint: self.fingerprint,
+            project_name_mapping: self.project_name_mapping,
+            tag_name_mapping: self.tag_name_mapping,
+        }
+    }
+}
+
+/// Export format for task transfer downloads (`todoist_json` is import-only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Json,
+    Csv,
+    Markdown,
+}
+
+impl ExportFormat {
+    pub fn parse(value: &str) -> Result<Self, junban_domain::TransferError> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "json" => Ok(Self::Json),
+            "csv" => Ok(Self::Csv),
+            "markdown" | "md" => Ok(Self::Markdown),
+            _ => Err(junban_domain::TransferError::UnsupportedFormat),
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Csv => "csv",
+            Self::Markdown => "markdown",
+        }
+    }
+
+    #[must_use]
+    pub const fn content_type(self) -> &'static str {
+        match self {
+            Self::Json => "application/json; charset=utf-8",
+            Self::Csv => "text/csv; charset=utf-8",
+            Self::Markdown => "text/markdown; charset=utf-8",
+        }
+    }
+
+    #[must_use]
+    pub const fn file_name(self) -> &'static str {
+        match self {
+            Self::Json => "junban-tasks.json",
+            Self::Csv => "junban-tasks.csv",
+            Self::Markdown => "junban-tasks.md",
         }
     }
 }

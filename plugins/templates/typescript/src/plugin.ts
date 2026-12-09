@@ -1,0 +1,70 @@
+import type * as Guest from "junban:plugin/guest@0.1.0";
+import type * as T from "junban:plugin/types@0.1.0";
+import { readKv, setKv } from "./kv";
+import { leaveKv } from "./resync";
+
+const SURFACE = "check-in";
+const KEY = "saved-check-in";
+
+function notFound(field: string, message: string): T.PluginError {
+  return { code: "not-found", field, message };
+}
+
+export const guest = {
+  activate(_context: T.InvocationContext): void {},
+
+  deactivate(_context: T.InvocationContext): void {},
+
+  invokeCommand(_context: T.InvocationContext, call: T.CommandCall): T.PluginOutcome {
+    if (call.commandId !== "save-check-in") {
+      throw notFound("command-id", "Unknown command.");
+    }
+    return setKv(KEY, Uint8Array.of(1));
+  },
+
+  handleEvent(_context: T.InvocationContext, _event: T.EventEnvelope): T.PluginOutcome {
+    return {};
+  },
+
+  renderSurface(_context: T.InvocationContext, request: T.SurfaceRequest): T.Surface {
+    if (request.surfaceId !== SURFACE) {
+      throw notFound("surface-id", "Unknown surface.");
+    }
+    const saved = readKv(KEY)?.[0] === 1;
+    return {
+      surfaceId: SURFACE,
+      rootIndex: 0,
+      nodes: [
+        { id: "root", content: { tag: "stack", val: { gap: 2, align: "stretch" } } },
+        {
+          id: "status",
+          parentIndex: 0,
+          content: {
+            tag: "text",
+            val: {
+              text: saved ? "Check-in saved." : "No check-in yet.",
+              tone: "neutral",
+              size: "medium",
+            },
+          },
+        },
+      ],
+    };
+  },
+
+  handleSurfaceAction(_context: T.InvocationContext, _action: T.SurfaceAction): T.PluginOutcome {
+    throw notFound("action-id", "This plugin declares no actions.");
+  },
+
+  validateSettings(_context: T.InvocationContext, _values: T.SettingValues): T.ValidationIssue[] {
+    return [];
+  },
+
+  resync(_context: T.InvocationContext, page: T.ResyncPage): T.ResyncPageOutcome {
+    return leaveKv(page);
+  },
+
+  callService(_context: T.InvocationContext, _call: T.ServiceCall): T.ServiceData {
+    throw notFound("service-id", "This plugin declares no services.");
+  },
+} satisfies typeof Guest;

@@ -2,15 +2,15 @@
 
 use jiff::Timestamp;
 use junban_app::{
-    AffectedIds, CatalogSnapshot, CommittedMutation, EventType, ProjectDraft, ProjectPatch,
-    RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope, SavedFilterDraft,
-    SavedFilterPatch, SectionDraft, SectionPatch, TagDraft, TagPatch, TemplateApply, TemplateDraft,
-    TemplatePatch,
+    AffectedIds, CatalogSnapshot, CommittedMutation, EventType, ProjectDraft, ProjectListPage,
+    ProjectPatch, RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope, SavedFilterDraft,
+    SavedFilterPatch, SectionDraft, SectionPatch, TagDraft, TagListPage, TagPatch, TemplateApply,
+    TemplateDraft, TemplatePatch,
 };
 use junban_domain::{
-    MAX_BULK_IDS, MarkdownText, OperationId, Project, ProjectId, SavedFilter, SavedFilterId,
-    Section, SectionId, Tag, TagId, TagName, Task, TaskActivityAction, TaskId, TaskTitle, Template,
-    TemplateId, TimeSlotId, ValidationError, validate_project_parent_chain,
+    MAX_BULK_IDS, MAX_TAGS_PER_TASK, MarkdownText, OperationId, Project, ProjectId, SavedFilter,
+    SavedFilterId, Section, SectionId, Tag, TagId, TagName, Task, TaskActivityAction, TaskId,
+    TaskTitle, Template, TemplateId, TimeSlotId, ValidationError, validate_project_parent_chain,
 };
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -18,9 +18,10 @@ use serde::Serialize;
 use crate::helpers::{constraint_conflict, validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
-    ensure_project_exists, field_activity, insert_task, load_project, load_project_parent_edges,
-    load_saved_filter, load_section, load_tag, load_task, load_template, normalize_tag_name,
-    parse_sql, resolve_tag_names, storage_error, update_task_row, view_style_str,
+    ensure_project_exists, field_activity, insert_new_task, load_project,
+    load_project_parent_edges, load_saved_filter, load_section, load_tag, load_task, load_template,
+    normalize_tag_name, parse_sql, reserve_task_sort_order, resolve_tag_names, storage_error,
+    update_task_row, view_style_str,
 };
 use crate::tx::{MutationEffect, canonical_json, global_revision, mutate};
 
@@ -147,14 +148,191 @@ pub(crate) fn list_catalog(connection: &Connection) -> Result<CatalogSnapshot, R
             SavedFilterId::parse(&id).map_err(storage_error)?,
         )?);
     }
+    // At most one count row per project. Do not materialize any task contents.
+    let mut statement = tx.prepare(
+        "SELECT project_id, SUM(status = 'completed'), COUNT(*) FROM tasks
+         WHERE project_id IS NOT NULL AND status != 'cancelled' GROUP BY project_id ORDER BY project_id"
+    ).map_err(storage_error)?;
+    let project_progress = statement
+        .query_map([], |row| {
+            Ok(junban_app::ProjectProgress {
+                project_id: parse_sql(row.get(0)?, ProjectId::parse)?,
+                completed: row.get::<_, i64>(1)?.cast_unsigned(),
+                total: row.get::<_, i64>(2)?.cast_unsigned(),
+            })
+        })
+        .map_err(storage_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_error)?;
     Ok(CatalogSnapshot {
         projects,
+        project_progress,
         sections,
         tags,
         templates,
         saved_filters,
         revision,
     })
+}
+
+pub(crate) fn list_projects_bounded(
+    connection: &Connection,
+    limit: u32,
+) -> Result<ProjectListPage, RepositoryError> {
+    let limit = (limit as usize).clamp(1, MAX_BULK_IDS);
+    let revision = global_revision(connection)?;
+    let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    let fetch = limit + 1;
+    let mut statement = tx
+        .prepare("SELECT id FROM projects ORDER BY sort_order, id LIMIT ?1")
+        .map_err(storage_error)?;
+    let rows = statement
+        .query_map([fetch as i64], |row| row.get::<_, String>(0))
+        .map_err(storage_error)?;
+    let mut ids = rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
+    let truncated = ids.len() > limit;
+    if truncated {
+        ids.truncate(limit);
+    }
+    let mut projects = Vec::with_capacity(ids.len());
+    for id in ids {
+        projects.push(load_project(
+            &tx,
+            ProjectId::parse(&id).map_err(storage_error)?,
+        )?);
+    }
+    Ok(ProjectListPage {
+        projects,
+        revision,
+        truncated,
+    })
+}
+
+pub(crate) fn list_tags_bounded(
+    connection: &Connection,
+    limit: u32,
+) -> Result<TagListPage, RepositoryError> {
+    let limit = (limit as usize).clamp(1, MAX_BULK_IDS);
+    let revision = global_revision(connection)?;
+    let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    let fetch = limit + 1;
+    let mut statement = tx
+        .prepare("SELECT id FROM tags ORDER BY name_normalized LIMIT ?1")
+        .map_err(storage_error)?;
+    let rows = statement
+        .query_map([fetch as i64], |row| row.get::<_, String>(0))
+        .map_err(storage_error)?;
+    let mut ids = rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
+    let truncated = ids.len() > limit;
+    if truncated {
+        ids.truncate(limit);
+    }
+    let mut tags = Vec::with_capacity(ids.len());
+    for id in ids {
+        tags.push(load_tag(&tx, TagId::parse(&id).map_err(storage_error)?)?);
+    }
+    Ok(TagListPage {
+        tags,
+        revision,
+        truncated,
+    })
+}
+
+pub(crate) fn get_project(
+    connection: &Connection,
+    project_id: ProjectId,
+) -> Result<Project, RepositoryError> {
+    let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    load_project(&tx, project_id)
+}
+
+/// Exact multi-project primary-key lookup (one indexed `IN` query, ≤500 unique IDs).
+pub(crate) fn get_projects_by_ids(
+    connection: &Connection,
+    project_ids: &[ProjectId],
+) -> Result<ProjectListPage, RepositoryError> {
+    let mut unique = Vec::with_capacity(project_ids.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for id in project_ids {
+        if seen.insert(*id) {
+            unique.push(*id);
+        }
+    }
+    if unique.len() > MAX_BULK_IDS {
+        return Err(validation(ValidationError::TooMany {
+            field: "project_ids",
+            count: unique.len(),
+            max: MAX_BULK_IDS,
+        }));
+    }
+    let revision = global_revision(connection)?;
+    if unique.is_empty() {
+        return Ok(ProjectListPage {
+            projects: Vec::new(),
+            revision,
+            truncated: false,
+        });
+    }
+
+    let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    let placeholders = unique
+        .iter()
+        .enumerate()
+        .map(|(index, _)| format!("?{}", index + 1))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql =
+        format!("SELECT id FROM projects WHERE id IN ({placeholders}) ORDER BY sort_order, id");
+    let binds = unique.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    let mut statement = tx.prepare(&sql).map_err(storage_error)?;
+    let rows = statement
+        .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(storage_error)?;
+    let ids = rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
+    let mut projects = Vec::with_capacity(ids.len());
+    for id in ids {
+        projects.push(load_project(
+            &tx,
+            ProjectId::parse(&id).map_err(storage_error)?,
+        )?);
+    }
+    Ok(ProjectListPage {
+        projects,
+        revision,
+        truncated: false,
+    })
+}
+
+pub(crate) fn resolve_tags_by_names(
+    connection: &Connection,
+    names: &[TagName],
+) -> Result<Vec<Tag>, RepositoryError> {
+    if names.len() > MAX_TAGS_PER_TASK {
+        return Err(validation(ValidationError::TooMany {
+            field: "tag_names",
+            count: names.len(),
+            max: MAX_TAGS_PER_TASK,
+        }));
+    }
+    let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    let mut tags = Vec::with_capacity(names.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for name in names {
+        let id: String = tx
+            .query_row(
+                "SELECT id FROM tags WHERE name_normalized = ?1",
+                [normalize_tag_name(name.as_str())],
+                |row| row.get(0),
+            )
+            .map_err(crate::rows::map_not_found)?;
+        let tag_id = parse_sql(id, TagId::parse).map_err(storage_error)?;
+        if seen.insert(tag_id) {
+            tags.push(load_tag(&tx, tag_id)?);
+        }
+    }
+    Ok(tags)
 }
 
 pub(crate) fn create_project(
@@ -307,7 +485,7 @@ pub(crate) fn patch_project(
 }
 
 fn load_task_ids_for_project(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     project_id: ProjectId,
 ) -> Result<Vec<TaskId>, RepositoryError> {
     let mut statement = tx
@@ -330,7 +508,7 @@ fn load_task_ids_for_project(
 }
 
 fn load_task_ids_for_section(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     section_id: SectionId,
 ) -> Result<Vec<TaskId>, RepositoryError> {
     let mut statement = tx
@@ -353,7 +531,7 @@ fn load_task_ids_for_section(
 }
 
 fn load_task_ids_for_tag(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     tag_id: TagId,
 ) -> Result<Vec<TaskId>, RepositoryError> {
     let mut statement = tx
@@ -413,6 +591,7 @@ pub(crate) fn delete_project(
             after.section_id = None;
             after.updated_at = now;
             after.revision = revision;
+            reserve_task_sort_order(tx, &mut after)?;
             update_task_row(tx, &after)?;
             if before.project_id != after.project_id {
                 activity.push(field_activity(
@@ -495,7 +674,7 @@ pub(crate) fn delete_project(
 }
 
 fn load_time_slot_ids_for_project(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     project_id: ProjectId,
 ) -> Result<Vec<TimeSlotId>, RepositoryError> {
     let mut statement = tx
@@ -633,6 +812,7 @@ pub(crate) fn delete_section(
             after.section_id = None;
             after.updated_at = now;
             after.revision = revision;
+            reserve_task_sort_order(tx, &mut after)?;
             update_task_row(tx, &after)?;
             activity.push(field_activity(
                 revision,
@@ -680,14 +860,24 @@ pub(crate) fn create_tag(
 ) -> Result<CommittedMutation, RepositoryError> {
     let request = canonical_json(&Req::CreateTag { draft: &draft })?;
     mutate(c, op, request, now, move |tx, _| {
-        let tag = Tag {
-            id: tag_id,
-            name: draft.name,
-            color: draft.color,
-            created_at: now,
-            updated_at: now,
-        };
-        tx.execute(
+        insert_tag_effect(tx, tag_id, draft, now)
+    })
+}
+
+pub(super) fn insert_tag_effect(
+    tx: &Connection,
+    tag_id: TagId,
+    draft: TagDraft,
+    now: Timestamp,
+) -> Result<MutationEffect, RepositoryError> {
+    let tag = Tag {
+        id: tag_id,
+        name: draft.name,
+        color: draft.color,
+        created_at: now,
+        updated_at: now,
+    };
+    tx.execute(
             "INSERT INTO tags(id,name,name_normalized,color,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
             params![
                 tag.id.to_string(),
@@ -699,17 +889,16 @@ pub(crate) fn create_tag(
             ],
         )
         .map_err(constraint_conflict)?;
-        Ok(catalog_effect(
-            EventType::TAG_CREATED,
-            ResourceRef::tag(tag.id),
-            Some(ResourceSnapshot::Tag { tag: tag.clone() }),
-            AffectedIds {
-                tag_ids: vec![tag.id],
-                ..AffectedIds::default()
-            },
-            ("tag", tag.id.to_string()),
-        ))
-    })
+    Ok(catalog_effect(
+        EventType::TAG_CREATED,
+        ResourceRef::tag(tag.id),
+        Some(ResourceSnapshot::Tag { tag: tag.clone() }),
+        AffectedIds {
+            tag_ids: vec![tag.id],
+            ..AffectedIds::default()
+        },
+        ("tag", tag.id.to_string()),
+    ))
 }
 
 pub(crate) fn patch_tag(
@@ -810,7 +999,7 @@ pub(crate) fn delete_tag(
 }
 
 fn write_template_tags(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     template_id: TemplateId,
     tag_names: &[TagName],
 ) -> Result<(), RepositoryError> {
@@ -1004,9 +1193,9 @@ pub(crate) fn apply_template(
                 .map_err(validation)?;
         let mut draft = template.draft_after_substitution(title, description);
         draft.tag_ids = resolve_tag_names(tx, &template.tag_names)?;
-        let task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
+        let mut task = Task::from_draft(task_id, draft, now, revision).map_err(validation)?;
         validate_task_refs(tx, &task)?;
-        insert_task(tx, &task)?;
+        insert_new_task(tx, &mut task)?;
         let activity = vec![field_activity(
             revision,
             0,

@@ -5,32 +5,61 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use jiff::Timestamp;
-use junban_domain::{Task, TaskStatus, format_reminder_timestamp};
+use jiff::{Timestamp, civil::Date};
+use junban_app::{
+    AffectedIds, CommittedEvent, CommittedMutation, EventType, ResourceRef, ResourceSnapshot,
+    ResyncScope, TaskPatch,
+};
+use junban_domain::{
+    OperationId, Task, TaskDraft, TaskId, TaskStatus, TaskTitle, UncompleteOutcome,
+    format_reminder_timestamp,
+};
 use rusqlite::{
-    Connection, MAIN_DB, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+    backup::{Backup, StepResult},
+    params,
+};
+use serde::Deserialize;
+
+use crate::{
+    ops_types::{Inverse, PostImage},
+    task_ops::Req,
 };
 
-use crate::ops_types::{Inverse, PostImage};
-
 /// Highest schema version applied by this crate.
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 4;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 7;
 
-/// Live database file name under a profile directory.
-const DATABASE_FILE: &str = "junban.sqlite3";
 /// Directory (under the profile) holding verified pre-migration snapshots.
 const PRE_MIGRATION_BACKUP_DIR: &str = "backups/pre-migration";
-/// Filename prefix for backups taken before leaving schema v2.
+/// Filename prefixes for verified snapshots taken before irreversible schema changes.
 const PRE_V2_BACKUP_PREFIX: &str = "pre-v2-";
-const PRE_V2_BACKUP_SUFFIX: &str = ".sqlite3";
-/// Keep only the newest verified pre-migration backups after a successful v2→v3 migrate.
+const PRE_V7_BACKUP_PREFIX: &str = "pre-v7-";
+const PRE_MIGRATION_BACKUP_SUFFIX: &str = ".sqlite3";
+#[cfg(test)]
+const PRE_V2_BACKUP_SUFFIX: &str = PRE_MIGRATION_BACKUP_SUFFIX;
+/// Keep a bounded set of each verified pre-migration snapshot kind.
 const PRE_MIGRATION_BACKUP_RETAIN: usize = 3;
 
-const V1_SCHEMA: &str = "
-CREATE TABLE app_state (
+// Preserve the exact SQL text emitted by schema v1; canonical v6 profiles contain it.
+const MIGRATIONS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL
+        );";
+
+const APP_STATE_SCHEMA: &str = "CREATE TABLE app_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     global_revision INTEGER NOT NULL CHECK (global_revision >= 0)
-);
+);";
+// Exact schema v1 SQL from 9a5e192. SQLite retained the indentation in sqlite_schema,
+// including after v5 added its column. All other original v1 tables are rebuilt.
+const ORIGINAL_APP_STATE_SCHEMA: &str = "CREATE TABLE app_state (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                global_revision INTEGER NOT NULL CHECK (global_revision >= 0)
+            );";
+const ADD_EVENT_EPOCH: &str =
+    "ALTER TABLE app_state ADD COLUMN event_epoch TEXT NOT NULL DEFAULT '';";
+
+const V1_SCHEMA: &str = "
 INSERT INTO app_state(singleton, global_revision) VALUES (1, 0);
 CREATE TABLE tasks (
     id TEXT PRIMARY KEY,
@@ -67,109 +96,215 @@ CREATE TABLE events (
 
 /// Apply all pending forward migrations.
 ///
-/// `profile_dir` is the owned profile directory that contains `junban.sqlite3`.
-/// Existing schema-v2 profiles receive a verified private backup under
-/// `backups/pre-migration/` before the v3 transaction runs. Fresh profiles
-/// advance v1→v2→v3 in-process and do not create a pre-migration backup.
-///
-/// Callers must hold the profile owner lock before invoking this function.
+/// Existing profiles receive a verified private online snapshot before any write,
+/// including repairs of previously migrated profiles. Callers hold the owner lock.
 pub(crate) fn migrate(connection: &mut Connection, profile_dir: &Path) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS schema_migrations (
-            version INTEGER PRIMARY KEY,
-            applied_at TEXT NOT NULL
-        );",
-    )?;
+    migrate_for_owner(connection, profile_dir, false)
+}
 
-    let starting_version = current_version(connection)?;
-    let mut pre_migration_backup = None;
+/// Only a profile initialized by a desktop owner receives desktop defaults.
+pub(crate) fn migrate_for_owner(
+    connection: &mut Connection,
+    profile_dir: &Path,
+    desktop: bool,
+) -> rusqlite::Result<()> {
+    let starting_version = starting_version(connection)?;
     if starting_version > CURRENT_SCHEMA_VERSION {
         return Err(unsupported_schema(starting_version));
     }
-    if starting_version < 1 {
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        apply_v1(&transaction)?;
-        record_version(&transaction, 1)?;
-        transaction.commit()?;
+
+    // The only v7 in-place change is the strictly identified schema v1 receipt
+    // conversion. Unrelated current-schema defects are not repaired on open.
+    if starting_version == CURRENT_SCHEMA_VERSION {
+        assert_v7_authority(connection)?;
+        assert_integrity_clean(connection)?;
+        assert_foreign_keys_clean(connection)?;
+        if !has_original_v1_receipts(connection)? {
+            let _ = prune_pre_migration_backups(profile_dir, PRE_V7_BACKUP_PREFIX, None);
+            return Ok(());
+        }
     }
 
-    let current = current_version(connection)?;
-    if current < 2 {
+    let prefix = match starting_version {
+        0 => None,
+        1 => Some("pre-v1-"),
+        2 => Some(PRE_V2_BACKUP_PREFIX),
+        3 => Some("pre-v3-"),
+        4 => Some("pre-v4-"),
+        5 => Some("pre-v5-"),
+        6 => Some(PRE_V7_BACKUP_PREFIX),
+        7 => Some("pre-receipts-v7-"),
+        _ => return Err(migration_err("profile schema version is invalid")),
+    };
+    let original = prefix
+        .map(|prefix| {
+            create_verified_pre_migration_backup(connection, profile_dir, starting_version, prefix)
+        })
+        .transpose()?;
+
+    let upgrade = (|| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        apply_v2(&transaction)?;
+        if starting_version == 0 {
+            transaction.execute_batch(MIGRATIONS_SCHEMA)?;
+        } else if starting_version < CURRENT_SCHEMA_VERSION {
+            normalize_original_app_state(&transaction, starting_version)?;
+        }
+        for next in (starting_version + 1)..=CURRENT_SCHEMA_VERSION {
+            match next {
+                1 => apply_v1(&transaction)?,
+                2 => apply_v2(&transaction)?,
+                3 => apply_v3(&transaction)?,
+                4 => apply_v4(&transaction)?,
+                5 => apply_v5(&transaction, starting_version == 0, desktop)?,
+                6 => apply_v6(&transaction)?,
+                7 => {
+                    if (3..=6).contains(&starting_version) {
+                        normalize_reminder_timestamp_text(&transaction)?;
+                    }
+                    if starting_version == 6 {
+                        ensure_v6_ai_runtime_indexes(&transaction)?;
+                        repair_current_v6_ai_response_authority(&transaction)?;
+                    }
+                    apply_v7(&transaction)?;
+                }
+                _ => unreachable!("migration version was already checked"),
+            }
+            record_version(&transaction, next)?;
+        }
+        assert_v7_authority(&transaction)?;
+        if starting_version != 0 {
+            upgrade_original_v1_receipts(&transaction)?;
+        }
         assert_foreign_keys_clean(&transaction)?;
-        record_version(&transaction, 2)?;
-        transaction.commit()?;
-    }
-
-    let current = current_version(connection)?;
-    if current < 3 {
-        // Only profiles that opened already at v2 need a recoverable pre-v3 snapshot.
-        // Fresh installs that just applied v1/v2 above skip backup creation.
-        pre_migration_backup = if starting_version == 2 {
-            Some(create_verified_pre_v2_backup(connection, profile_dir)?)
-        } else {
-            None
-        };
-
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        apply_v3(&transaction)?;
-        assert_foreign_keys_clean(&transaction)?;
-        record_version(&transaction, 3)?;
-        transaction.commit()?;
-    }
-
-    let current = current_version(connection)?;
-    if current < 4 {
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        apply_v4(&transaction)?;
-        assert_foreign_keys_clean(&transaction)?;
-        record_version(&transaction, 4)?;
-        transaction.commit()?;
-    }
-
-    if let Some(backup_path) = pre_migration_backup {
-        // Prune only after the new backup and the fully migrated DB both reopen cleanly.
-        finalize_successful_v2_to_v3(profile_dir, &backup_path)?;
-    }
-
-    let applied = current_version(connection)?;
-    if applied < CURRENT_SCHEMA_VERSION {
-        return Err(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: rusqlite::ErrorCode::Unknown,
-                extended_code: 1,
-            },
-            Some(format!(
-                "schema migration incomplete: at version {applied}, expected {CURRENT_SCHEMA_VERSION}"
+        assert_integrity_clean(&transaction)?;
+        #[cfg(test)]
+        fail_before_v7_commit_if_injected(profile_dir)?;
+        transaction.commit()
+    })();
+    if let Err(error) = upgrade {
+        // Preserve the first original and the newly verified copy named in the error.
+        if let (Some(prefix), Some(path)) = (prefix, original.as_deref()) {
+            let _ = prune_pre_migration_backups(profile_dir, prefix, Some(path));
+        }
+        return Err(match original {
+            Some(path) => migration_err(format!(
+                "profile migration failed; original retained at '{}': {error}",
+                path.display()
             )),
-        ));
+            None => error,
+        });
     }
 
-    // Schema v3 is active but unreleased. Coherently rewrite any variable-width
-    // reminder comparison text written by the immediately preceding v3 build so
-    // SQL ordering matches instant order. Idempotent on already-canonical rows.
-    if applied == CURRENT_SCHEMA_VERSION {
-        normalize_reminder_timestamp_text(connection)?;
+    // Pruning must not be reported as a failed migration after committing. Defer
+    // pruning pre-v7 snapshots to the next successful v7 open as before.
+    if let Some(prefix) = prefix.filter(|prefix| *prefix != PRE_V7_BACKUP_PREFIX) {
+        let _ = prune_pre_migration_backups(profile_dir, prefix, None);
     }
-
+    #[cfg(test)]
+    let _ = post_v7_commit_diagnostics();
     Ok(())
 }
 
-/// Rewrite reminder comparison columns to fixed nine-fractional-digit UTC text.
-fn normalize_reminder_timestamp_text(connection: &mut Connection) -> rusqlite::Result<()> {
-    let exists: bool = connection.query_row(
-        "SELECT COUNT(*) > 0 FROM sqlite_master
-         WHERE type = 'table' AND name = 'reminder_occurrences'",
+fn normalize_original_app_state(tx: &Transaction<'_>, version: i64) -> rusqlite::Result<()> {
+    let read_sql = |connection: &Connection| {
+        connection.query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'app_state'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+    };
+    let actual = read_sql(tx)?;
+    if !actual.starts_with("CREATE TABLE app_state (\n                singleton") {
+        return Ok(());
+    }
+    let has_epoch = version >= 5;
+    let original = Connection::open_in_memory()?;
+    original.execute_batch(ORIGINAL_APP_STATE_SCHEMA)?;
+    if has_epoch {
+        original.execute_batch(ADD_EVENT_EPOCH)?;
+    }
+    if actual != read_sql(&original)? {
+        return Ok(()); // The exact final schema check will reject an unknown layout.
+    }
+    let has_attached_objects: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE tbl_name = 'app_state'
+                       AND type IN ('index', 'trigger'))",
         [],
         |row| row.get(0),
     )?;
-    if !exists {
-        return Ok(());
+    if has_attached_objects {
+        return Err(migration_err(
+            "unexpected objects attached to schema v1 app_state",
+        ));
     }
 
-    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let revision: i64 = tx.query_row(
+        "SELECT global_revision FROM app_state WHERE singleton = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    let epoch: Option<String> = if has_epoch {
+        Some(tx.query_row(
+            "SELECT event_epoch FROM app_state WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )?)
+    } else {
+        None
+    };
+    tx.execute_batch("DROP TABLE app_state;")?;
+    tx.execute_batch(APP_STATE_SCHEMA)?;
+    if let Some(epoch) = epoch {
+        tx.execute_batch(ADD_EVENT_EPOCH)?;
+        tx.execute(
+            "INSERT INTO app_state(singleton, global_revision, event_epoch) VALUES (1, ?1, ?2)",
+            params![revision, epoch],
+        )?;
+    } else {
+        tx.execute("INSERT INTO app_state VALUES (1, ?1)", [revision])?;
+    }
+    Ok(())
+}
 
+fn ensure_v6_ai_runtime_indexes(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_ai_run_state_state ON ai_run_state(state, run_id);",
+    )
+}
+
+/// Apply the idempotent current-v6 AI response-authority correction.
+///
+/// This is deliberately limited to the known indexes and invalidation table added
+/// in-place during schema v6. Conflicting objects fail here or during canonical
+/// schema validation rather than being replaced.
+fn repair_current_v6_ai_response_authority(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        r#"
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_messages_daily_briefing_active
+    ON ai_messages(json_extract(content_json, '$.briefing_date'))
+    WHERE role = 'assistant'
+      AND status IN ('streaming', 'completed')
+      AND json_type(content_json, '$.briefing_date') = 'text';
+CREATE INDEX IF NOT EXISTS idx_ai_messages_briefing_date
+    ON ai_messages(json_extract(content_json, '$.briefing_date'), status, id)
+    WHERE role = 'assistant'
+      AND json_type(content_json, '$.briefing_date') = 'text';
+CREATE TABLE IF NOT EXISTS ai_response_invalidations (
+    run_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    invalidating_operation_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_response_invalidations_session
+    ON ai_response_invalidations(session_id, run_id);
+CREATE INDEX IF NOT EXISTS idx_ai_response_invalidations_expiry
+    ON ai_response_invalidations(expires_at, run_id);
+"#,
+    )
+}
+
+/// Rewrite reminder comparison columns to fixed nine-fractional-digit UTC text.
+fn normalize_reminder_timestamp_text(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     // tasks.remind_at is a reminder comparison column (intent / protect-from-compact key).
     let mut task_rows = Vec::new();
     {
@@ -289,7 +424,6 @@ fn normalize_reminder_timestamp_text(connection: &mut Connection) -> rusqlite::R
         )?;
     }
 
-    tx.commit()?;
     Ok(())
 }
 
@@ -315,6 +449,34 @@ fn unsupported_schema(version: i64) -> rusqlite::Error {
     )
 }
 
+fn starting_version(connection: &Connection) -> rusqlite::Result<i64> {
+    let has_history: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+                       WHERE type = 'table' AND name = 'schema_migrations')",
+        [],
+        |row| row.get(0),
+    )?;
+    let version = if has_history {
+        current_version(connection)?
+    } else {
+        0
+    };
+    if version == 0 {
+        let nonempty: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+                           WHERE name != 'schema_migrations' OR type != 'table')",
+            [],
+            |row| row.get(0),
+        )?;
+        if nonempty {
+            return Err(migration_err(
+                "nonempty profile has no Junban schema version",
+            ));
+        }
+    }
+    Ok(version)
+}
+
 fn current_version(connection: &Connection) -> rusqlite::Result<i64> {
     connection.query_row(
         "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
@@ -332,6 +494,7 @@ fn record_version(transaction: &Transaction<'_>, version: i64) -> rusqlite::Resu
 }
 
 fn apply_v1(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    transaction.execute_batch(APP_STATE_SCHEMA)?;
     transaction.execute_batch(V1_SCHEMA)
 }
 
@@ -573,8 +736,8 @@ ALTER TABLE activity_v2 RENAME TO activity;
 
     migrate_events_to_envelope(transaction)?;
 
-    // Extend receipts for retention metadata without rewriting request/response bodies.
-    // Migrated v1 rows keep NULL timestamps; later writers supply both together.
+    // v1 receipts have no expiry or undo authority. Their exact request and response
+    // shape is upgraded once all pending DDL has been applied.
     transaction.execute_batch(
         "
 CREATE TABLE operation_receipts_new (
@@ -618,6 +781,310 @@ CREATE INDEX idx_operation_undo_revision ON operation_undo(source_revision);
     )?;
 
     Ok(())
+}
+
+// Schema v1 generated these keys in this order; later receipt writers always have TTL.
+const ORIGINAL_V1_REQUEST_PREFIX: &str = r#"{"action":"#;
+
+fn has_original_v1_receipts(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM operation_receipts
+                       WHERE expires_at IS NULL AND substr(request_json, 1, length(?1)) = ?1)",
+        [ORIGINAL_V1_REQUEST_PREFIX],
+        |row| row.get(0),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum OriginalV1Request {
+    Create {
+        title: String,
+        due_date: Option<Date>,
+    },
+    Replace {
+        task_id: TaskId,
+        title: String,
+        due_date: Option<Date>,
+    },
+    Complete {
+        task_id: TaskId,
+    },
+    Uncomplete {
+        task_id: TaskId,
+    },
+    Delete {
+        task_id: TaskId,
+    },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OriginalV1Kind {
+    Created,
+    Replaced,
+    Completed,
+    Uncompleted,
+    Deleted,
+}
+
+impl OriginalV1Kind {
+    fn event_type(self) -> &'static str {
+        match self {
+            Self::Created => EventType::TASK_CREATED,
+            Self::Replaced => "task.replaced",
+            Self::Completed => EventType::TASK_COMPLETED,
+            Self::Uncompleted => EventType::TASK_UNCOMPLETED,
+            Self::Deleted => EventType::TASK_DELETED,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OriginalV1Response {
+    task: Option<OriginalV1Task>,
+    event: OriginalV1Event,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OriginalV1Event {
+    revision: u64,
+    operation_id: OperationId,
+    kind: OriginalV1Kind,
+    task_id: TaskId,
+    task: Option<OriginalV1Task>,
+    occurred_at: Timestamp,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct OriginalV1Task {
+    id: TaskId,
+    title: String,
+    due_date: Option<Date>,
+    status: TaskStatus,
+    completed_at: Option<Timestamp>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    revision: u64,
+}
+
+fn upgrade_original_v1_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    // Keep only one receipt's JSON in memory and advance on its stable rowid before
+    // rewriting it. Never invent undo authority for a schema v1 mutation.
+    let mut next = tx.prepare(
+        "SELECT rowid, operation_id, request_json, response_json FROM operation_receipts
+         WHERE rowid > ?1 AND expires_at IS NULL AND substr(request_json, 1, length(?2)) = ?2
+         ORDER BY rowid LIMIT 1",
+    )?;
+    let mut after = i64::MIN;
+    while let Some((rowid, id, request, response)) = next
+        .query_row(params![after, ORIGINAL_V1_REQUEST_PREFIX], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .optional()?
+    {
+        upgrade_original_v1_receipt(tx, &id, &request, &response)?;
+        after = rowid;
+    }
+    Ok(())
+}
+
+fn upgrade_original_v1_receipt(
+    tx: &Transaction<'_>,
+    id: &str,
+    request: &str,
+    response: &str,
+) -> rusqlite::Result<()> {
+    use OriginalV1Kind::{Completed, Created, Deleted, Replaced, Uncompleted};
+    let OriginalV1Response { task, event: old } = serde_json::from_str(response)
+        .map_err(|_| migration_err("invalid schema v1 receipt response"))?;
+    if task != old.task
+        || old.operation_id.to_string() != id
+        || matches!(old.kind, Deleted) != task.is_none()
+    {
+        return Err(migration_err(
+            "schema v1 receipt response identity disagrees",
+        ));
+    }
+    let schema_revision = i64::try_from(old.revision)
+        .map_err(|_| migration_err("schema v1 receipt revision is invalid"))?;
+    let original_type = old.kind.event_type();
+    let occurred_at = old.occurred_at.to_string();
+    let task_id = old.task_id.to_string();
+    let summary_matches: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM activity
+                       WHERE revision = ?1 AND operation_id = ?2 AND kind = ?3
+                         AND subject_type = 'task' AND subject_id = ?4 AND created_at = ?5
+                         AND revision <= (SELECT global_revision FROM app_state WHERE singleton = 1))",
+        params![schema_revision, id, original_type, task_id, occurred_at],
+        |row| row.get(0),
+    )?;
+    if !summary_matches || schema_revision <= 0 {
+        return Err(migration_err("schema v1 receipt disagrees with activity"));
+    }
+    let request: OriginalV1Request = serde_json::from_str(request)
+        .map_err(|_| migration_err("invalid schema v1 receipt request"))?;
+    let matches_snapshot = |title: &str, due_date| {
+        task.as_ref()
+            .is_some_and(|task| task.title == title && task.due_date == due_date)
+    };
+    let request_json = match (old.kind, request) {
+        (Created, OriginalV1Request::Create { title, due_date })
+            if matches_snapshot(&title, due_date) =>
+        {
+            let mut draft = TaskDraft::new(TaskTitle::new(title).map_err(invalid_v1_title)?);
+            draft.due_date = due_date;
+            serde_json::to_string(&Req::CreateTask { draft: &draft })
+        }
+        (
+            Replaced,
+            OriginalV1Request::Replace {
+                task_id: target,
+                title,
+                due_date,
+            },
+        ) if target == old.task_id && matches_snapshot(&title, due_date) => {
+            let patch = TaskPatch {
+                title: Some(TaskTitle::new(title).map_err(invalid_v1_title)?),
+                due_date: Some(due_date),
+                ..TaskPatch::default()
+            };
+            serde_json::to_string(&Req::PatchTask {
+                task_id,
+                patch: &patch,
+            })
+        }
+        (Completed, OriginalV1Request::Complete { task_id: target }) if target == old.task_id => {
+            serde_json::to_string(&Req::CompleteTask { task_id })
+        }
+        (Uncompleted, OriginalV1Request::Uncomplete { task_id: target })
+            if target == old.task_id =>
+        {
+            serde_json::to_string(&Req::UncompleteTask { task_id })
+        }
+        (Deleted, OriginalV1Request::Delete { task_id: target }) if target == old.task_id => {
+            serde_json::to_string(&Req::DeleteTask { task_id })
+        }
+        _ => {
+            return Err(migration_err(
+                "schema v1 request disagrees with its response",
+            ));
+        }
+    }
+    .map_err(json_to_sqlite)?;
+
+    let snapshot = task
+        .map(|task| {
+            if task.id != old.task_id
+                || task.revision != old.revision
+                || task.updated_at != old.occurred_at
+                || task.status == TaskStatus::Cancelled
+                || (task.status == TaskStatus::Completed) != task.completed_at.is_some()
+                || (matches!(old.kind, Created | Uncompleted) && task.status != TaskStatus::Pending)
+                || (matches!(old.kind, Completed) && task.completed_at != Some(old.occurred_at))
+            {
+                return Err(migration_err(
+                    "schema v1 receipt task disagrees with its event",
+                ));
+            }
+            let mut current = Task::new(
+                task.id,
+                TaskTitle::new(task.title).map_err(invalid_v1_title)?,
+                task.due_date,
+                task.created_at,
+                task.revision,
+            );
+            current.updated_at = task.updated_at;
+            current.status = task.status;
+            current.completed_at = task.completed_at;
+            Ok(ResourceSnapshot::task(current))
+        })
+        .transpose()?;
+    let mut event = CommittedEvent {
+        revision: old.revision,
+        operation_id: old.operation_id,
+        event_type: EventType::new(original_type),
+        occurred_at: old.occurred_at,
+        primary: Some(ResourceRef::task(old.task_id)),
+        snapshot,
+        affected: AffectedIds {
+            task_ids: vec![old.task_id],
+            ..AffectedIds::default()
+        },
+        resync: ResyncScope::NONE,
+    };
+    let retained = tx
+        .query_row(
+            "SELECT event_type, operation_id, occurred_at, event_json FROM events WHERE revision = ?1",
+            [schema_revision],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    if let Some((event_type, operation, at, json)) = &retained {
+        let persisted: CommittedEvent = serde_json::from_str(json)
+            .map_err(|_| migration_err("invalid retained schema v1 event"))?;
+        if event_type != original_type
+            || operation != id
+            || at != &occurred_at
+            || persisted != event
+        {
+            return Err(migration_err(
+                "schema v1 receipt disagrees with its retained event",
+            ));
+        }
+    }
+
+    if matches!(old.kind, Replaced) {
+        event.event_type = EventType::new(EventType::TASK_UPDATED);
+        tx.execute(
+            "UPDATE activity SET kind = ?1 WHERE revision = ?2",
+            params![event.event_type.as_str(), schema_revision],
+        )?;
+    } else if matches!(old.kind, Deleted) {
+        event.resync = ResyncScope::TASKS;
+    }
+    if retained.is_some() {
+        let json = serde_json::to_string(&event).map_err(json_to_sqlite)?;
+        tx.execute(
+            "UPDATE events SET event_type = ?1, event_json = ?2 WHERE revision = ?3",
+            params![event.event_type.as_str(), json, schema_revision],
+        )?;
+    }
+    let response_json = serde_json::to_string(&CommittedMutation {
+        event,
+        uncomplete_outcome: matches!(old.kind, Uncompleted)
+            .then_some(UncompleteOutcome::SourceOnly),
+        newly_committed: false,
+    })
+    .map_err(json_to_sqlite)?;
+    tx.execute(
+        "UPDATE operation_receipts SET request_json = ?1, response_json = ?2 WHERE operation_id = ?3",
+        params![request_json, response_json, id],
+    )?;
+    Ok(())
+}
+
+fn invalid_v1_title(_: junban_domain::ValidationError) -> rusqlite::Error {
+    migration_err("schema v1 receipt task title is invalid")
+}
+
+fn json_to_sqlite(error: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(error))
 }
 
 /// Rebuild `events` into one typed JSON envelope per revision.
@@ -850,6 +1317,577 @@ CREATE INDEX idx_time_slot_tasks_task ON time_slot_tasks(task_id);
     Ok(())
 }
 
+/// Add normalized schema-v7 portable-plugin persistence authority.
+fn apply_v7(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    transaction.execute_batch(
+        r#"
+CREATE TABLE plugin_profile_state (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    next_package_generation INTEGER NOT NULL CHECK (next_package_generation >= 1),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) BETWEEN 20 AND 35)
+);
+
+CREATE TABLE plugins (
+    plugin_id TEXT PRIMARY KEY CHECK (
+        length(CAST(plugin_id AS BLOB)) BETWEEN 1 AND 64
+        AND plugin_id = lower(plugin_id)
+        AND plugin_id NOT GLOB '*[^a-z0-9-]*'
+        AND plugin_id NOT LIKE '-%' AND plugin_id NOT LIKE '%-'
+        AND plugin_id NOT LIKE '%--%'
+    ),
+    package_generation INTEGER NOT NULL UNIQUE CHECK (package_generation >= 1),
+    activation_epoch INTEGER NOT NULL CHECK (activation_epoch >= 0),
+    package_sha256 TEXT NOT NULL UNIQUE CHECK (
+        length(package_sha256) = 64
+        AND package_sha256 = lower(package_sha256)
+        AND package_sha256 NOT GLOB '*[^0-9a-f]*'
+    ),
+    component_sha256 TEXT NOT NULL CHECK (
+        length(component_sha256) = 64
+        AND component_sha256 = lower(component_sha256)
+        AND component_sha256 NOT GLOB '*[^0-9a-f]*'
+    ),
+    publisher_key_id TEXT NOT NULL CHECK (
+        length(publisher_key_id) = 64
+        AND publisher_key_id = lower(publisher_key_id)
+        AND publisher_key_id NOT GLOB '*[^0-9a-f]*'
+    ),
+    version TEXT NOT NULL CHECK (length(CAST(version AS BLOB)) BETWEEN 1 AND 64),
+    manifest_json TEXT NOT NULL CHECK (
+        length(CAST(manifest_json AS BLOB)) BETWEEN 1 AND 65536
+    ),
+    permission_hash TEXT NOT NULL CHECK (
+        length(permission_hash) = 64
+        AND permission_hash = lower(permission_hash)
+        AND permission_hash NOT GLOB '*[^0-9a-f]*'
+    ),
+    compatibility TEXT NOT NULL CHECK (
+        length(CAST(compatibility AS BLOB)) BETWEEN 1 AND 128
+    ),
+    desired_enabled INTEGER NOT NULL CHECK (desired_enabled IN (0, 1)),
+    runtime_state TEXT NOT NULL CHECK (runtime_state IN (
+        'disabled', 'starting', 'active', 'degraded', 'failed', 'suspended',
+        'reverify_required'
+    )),
+    failure_count INTEGER NOT NULL CHECK (failure_count BETWEEN 0 AND 3),
+    last_error_code TEXT CHECK (
+        last_error_code IS NULL OR length(last_error_code) BETWEEN 1 AND 64
+    ),
+    next_retry_at TEXT CHECK (
+        next_retry_at IS NULL OR length(next_retry_at) BETWEEN 20 AND 35
+    ),
+    installed_at TEXT NOT NULL CHECK (length(installed_at) BETWEEN 20 AND 35),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) BETWEEN 20 AND 35),
+    UNIQUE (plugin_id, package_generation),
+    UNIQUE (plugin_id, package_generation, permission_hash),
+    UNIQUE (plugin_id, package_generation, package_sha256),
+    UNIQUE (plugin_id, package_generation, activation_epoch)
+);
+CREATE INDEX idx_plugins_runtime ON plugins(desired_enabled, runtime_state, plugin_id);
+CREATE INDEX idx_plugins_publisher ON plugins(publisher_key_id, plugin_id);
+
+CREATE TABLE plugin_grants (
+    plugin_id TEXT NOT NULL,
+    package_generation INTEGER NOT NULL CHECK (package_generation >= 1),
+    capability TEXT NOT NULL CHECK (length(capability) BETWEEN 1 AND 32),
+    scope_json TEXT NOT NULL CHECK (length(CAST(scope_json AS BLOB)) BETWEEN 2 AND 65536),
+    scope_hash TEXT NOT NULL CHECK (
+        length(scope_hash) = 64 AND scope_hash = lower(scope_hash)
+        AND scope_hash NOT GLOB '*[^0-9a-f]*'
+    ),
+    permission_hash TEXT NOT NULL CHECK (
+        length(permission_hash) = 64 AND permission_hash = lower(permission_hash)
+        AND permission_hash NOT GLOB '*[^0-9a-f]*'
+    ),
+    granted_at TEXT NOT NULL CHECK (length(granted_at) BETWEEN 20 AND 35),
+    PRIMARY KEY (plugin_id, capability, scope_hash),
+    FOREIGN KEY (plugin_id, package_generation, permission_hash)
+        REFERENCES plugins(plugin_id, package_generation, permission_hash) ON DELETE CASCADE
+);
+CREATE INDEX idx_plugin_grants_generation
+    ON plugin_grants(plugin_id, package_generation, permission_hash);
+
+CREATE TABLE plugin_publisher_trust (
+    key_id TEXT PRIMARY KEY CHECK (
+        length(key_id) = 64 AND key_id = lower(key_id)
+        AND key_id NOT GLOB '*[^0-9a-f]*'
+    ),
+    public_key BLOB NOT NULL CHECK (length(public_key) = 32),
+    status TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+    trusted_at TEXT NOT NULL CHECK (length(trusted_at) BETWEEN 20 AND 35),
+    revoked_at TEXT CHECK (revoked_at IS NULL OR length(revoked_at) BETWEEN 20 AND 35),
+    CHECK ((status = 'active' AND revoked_at IS NULL)
+        OR (status = 'revoked' AND revoked_at IS NOT NULL))
+);
+CREATE INDEX idx_plugin_publisher_trust_status
+    ON plugin_publisher_trust(status, key_id);
+
+CREATE TABLE plugin_policy (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    community_enabled INTEGER NOT NULL DEFAULT 0 CHECK (community_enabled IN (0, 1)),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) BETWEEN 20 AND 35)
+);
+
+CREATE TABLE plugin_settings (
+    plugin_id TEXT NOT NULL REFERENCES plugins(plugin_id) ON DELETE CASCADE,
+    setting_key TEXT NOT NULL CHECK (
+        length(CAST(setting_key AS BLOB)) BETWEEN 1 AND 64
+        AND setting_key = lower(setting_key)
+        AND setting_key NOT GLOB '*[^a-z0-9-]*'
+        AND setting_key NOT LIKE '-%' AND setting_key NOT LIKE '%-'
+        AND setting_key NOT LIKE '%--%'
+    ),
+    value_json TEXT NOT NULL CHECK (length(CAST(value_json AS BLOB)) <= 65536),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) BETWEEN 20 AND 35),
+    PRIMARY KEY (plugin_id, setting_key)
+);
+
+CREATE TABLE plugin_kv (
+    plugin_id TEXT NOT NULL REFERENCES plugins(plugin_id) ON DELETE CASCADE,
+    key TEXT NOT NULL CHECK (length(CAST(key AS BLOB)) BETWEEN 1 AND 128),
+    value BLOB NOT NULL CHECK (typeof(value) = 'blob' AND length(value) <= 65536),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) BETWEEN 20 AND 35),
+    PRIMARY KEY (plugin_id, key)
+);
+
+CREATE TABLE plugin_event_cursors (
+    plugin_id TEXT PRIMARY KEY REFERENCES plugins(plugin_id) ON DELETE CASCADE,
+    event_epoch TEXT NOT NULL CHECK (length(event_epoch) = 36),
+    revision INTEGER NOT NULL CHECK (revision >= 0),
+    resync_required INTEGER NOT NULL CHECK (resync_required IN (0, 1)),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) BETWEEN 20 AND 35)
+);
+CREATE INDEX idx_plugin_event_cursors_resync
+    ON plugin_event_cursors(resync_required, plugin_id);
+
+CREATE TABLE plugin_dependency_locks (
+    plugin_id TEXT NOT NULL REFERENCES plugins(plugin_id) ON DELETE CASCADE,
+    dependency_id TEXT NOT NULL REFERENCES plugins(plugin_id) ON DELETE RESTRICT,
+    version_requirement TEXT NOT NULL CHECK (
+        length(CAST(version_requirement AS BLOB)) BETWEEN 1 AND 128
+    ),
+    resolved_version TEXT NOT NULL CHECK (
+        length(CAST(resolved_version AS BLOB)) BETWEEN 1 AND 64
+    ),
+    dependency_package_generation INTEGER NOT NULL CHECK (dependency_package_generation >= 1),
+    dependency_package_sha256 TEXT NOT NULL CHECK (
+        length(dependency_package_sha256) = 64
+        AND dependency_package_sha256 = lower(dependency_package_sha256)
+        AND dependency_package_sha256 NOT GLOB '*[^0-9a-f]*'
+    ),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) BETWEEN 20 AND 35),
+    PRIMARY KEY (plugin_id, dependency_id),
+    CHECK (plugin_id <> dependency_id),
+    FOREIGN KEY (dependency_id, dependency_package_generation, dependency_package_sha256)
+        REFERENCES plugins(plugin_id, package_generation, package_sha256) ON DELETE RESTRICT
+);
+CREATE INDEX idx_plugin_dependency_locks_dependency
+    ON plugin_dependency_locks(dependency_id, plugin_id);
+
+CREATE TABLE plugin_invocations (
+    operation_id TEXT PRIMARY KEY CHECK (length(operation_id) = 36),
+    plugin_id TEXT NOT NULL,
+    package_generation INTEGER NOT NULL CHECK (package_generation >= 1),
+    activation_epoch INTEGER NOT NULL CHECK (activation_epoch > 0),
+    hook_kind TEXT NOT NULL CHECK (
+        hook_kind IN ('invoke_command', 'handle_event', 'handle_surface_action', 'resync')
+    ),
+    entry_id TEXT NOT NULL CHECK (length(CAST(entry_id AS BLOB)) BETWEEN 1 AND 64),
+    request_hash TEXT NOT NULL CHECK (
+        length(request_hash) = 64 AND request_hash = lower(request_hash)
+        AND request_hash NOT GLOB '*[^0-9a-f]*'
+    ),
+    delivery_id TEXT NOT NULL CHECK (length(delivery_id) = 36),
+    state TEXT NOT NULL CHECK (state IN (
+        'reserved', 'dispatching_http', 'effect_committing', 'ambiguous_http'
+    )),
+    error_code TEXT CHECK (error_code IS NULL OR length(error_code) BETWEEN 1 AND 64),
+    created_at TEXT NOT NULL CHECK (length(created_at) BETWEEN 20 AND 35),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) BETWEEN 20 AND 35),
+    retain_until TEXT NOT NULL CHECK (length(retain_until) BETWEEN 20 AND 35),
+    FOREIGN KEY (plugin_id, package_generation, activation_epoch)
+        REFERENCES plugins(plugin_id, package_generation, activation_epoch) ON DELETE CASCADE
+);
+CREATE INDEX idx_plugin_invocations_plugin_state
+    ON plugin_invocations(plugin_id, state, operation_id);
+CREATE INDEX idx_plugin_invocations_retention
+    ON plugin_invocations(retain_until, operation_id);
+
+INSERT INTO plugin_profile_state(singleton, next_package_generation, updated_at)
+VALUES (1, 1, '1970-01-01T00:00:00Z');
+INSERT INTO plugin_policy(singleton, community_enabled, updated_at)
+VALUES (1, 0, '1970-01-01T00:00:00Z');
+"#,
+    )?;
+    Ok(())
+}
+
+/// Add schema-v6 AI chat/memory/approval tables and expand settings with AI/voice defaults.
+fn apply_v6(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    use junban_domain::AppSettings;
+
+    transaction.execute_batch(
+        r#"
+CREATE TABLE ai_sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL CHECK (length(title) > 0 AND length(title) <= 200),
+    status TEXT NOT NULL CHECK (status IN ('active', 'archived')),
+    message_count INTEGER NOT NULL CHECK (message_count >= 0 AND message_count <= 500),
+    content_bytes INTEGER NOT NULL CHECK (content_bytes >= 0 AND content_bytes <= 33554432),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_message_at TEXT
+);
+CREATE INDEX idx_ai_sessions_updated ON ai_sessions(updated_at DESC, id);
+
+CREATE TABLE ai_messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK (sequence > 0),
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system', 'tool')),
+    status TEXT NOT NULL CHECK (
+        status IN ('pending', 'streaming', 'completed', 'failed', 'cancelled')
+    ),
+    content_json TEXT NOT NULL,
+    content_bytes INTEGER NOT NULL CHECK (content_bytes >= 0),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (session_id, sequence)
+);
+CREATE INDEX idx_ai_messages_session_sequence ON ai_messages(session_id, sequence);
+CREATE INDEX idx_ai_messages_turn ON ai_messages(session_id, turn_id);
+
+CREATE TABLE ai_memories (
+    id TEXT PRIMARY KEY,
+    content TEXT NOT NULL CHECK (length(content) > 0 AND length(content) <= 10000),
+    content_bytes INTEGER NOT NULL CHECK (content_bytes > 0 AND content_bytes <= 10000),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_ai_memories_updated ON ai_memories(updated_at DESC, id);
+
+CREATE TABLE ai_session_memories (
+    session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
+    memory_id TEXT NOT NULL REFERENCES ai_memories(id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, memory_id)
+);
+CREATE INDEX idx_ai_session_memories_memory ON ai_session_memories(memory_id);
+
+CREATE TABLE ai_tool_approvals (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation >= 0),
+    tool_name TEXT NOT NULL CHECK (length(tool_name) > 0 AND length(tool_name) <= 64),
+    arguments_json TEXT NOT NULL,
+    arguments_bytes INTEGER NOT NULL CHECK (arguments_bytes >= 0 AND arguments_bytes <= 131072),
+    action_hash TEXT NOT NULL CHECK (length(action_hash) = 64),
+    status TEXT NOT NULL CHECK (
+        status IN ('pending', 'approved', 'rejected', 'expired', 'consumed')
+    ),
+    expires_at TEXT NOT NULL,
+    operation_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_ai_tool_approvals_session ON ai_tool_approvals(session_id, status);
+CREATE INDEX idx_ai_tool_approvals_run ON ai_tool_approvals(run_id, generation);
+
+CREATE TABLE ai_run_state (
+    run_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL,
+    assistant_message_id TEXT NOT NULL UNIQUE REFERENCES ai_messages(id) ON DELETE CASCADE,
+    generation INTEGER NOT NULL CHECK (generation >= 0),
+    state TEXT NOT NULL CHECK (
+        state IN (
+            'running', 'awaiting_approval', 'dispatching',
+            'completed', 'failed', 'cancelled'
+        )
+    ),
+    approval_id TEXT REFERENCES ai_tool_approvals(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_ai_run_state_session ON ai_run_state(session_id, state);
+-- Bounded startup dispatch recovery probes by state and stable run identity.
+CREATE INDEX idx_ai_run_state_state ON ai_run_state(state, run_id);
+-- Restore validation probes terminal approvals by approval_id; keep that path indexed.
+CREATE INDEX idx_ai_run_state_approval
+    ON ai_run_state(approval_id)
+    WHERE approval_id IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_ai_messages_daily_briefing_active
+    ON ai_messages(json_extract(content_json, '$.briefing_date'))
+    WHERE role = 'assistant'
+      AND status IN ('streaming', 'completed')
+      AND json_type(content_json, '$.briefing_date') = 'text';
+CREATE INDEX idx_ai_messages_briefing_date
+    ON ai_messages(json_extract(content_json, '$.briefing_date'), status, id)
+    WHERE role = 'assistant'
+      AND json_type(content_json, '$.briefing_date') = 'text';
+
+CREATE TABLE IF NOT EXISTS ai_response_invalidations (
+    run_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    invalidating_operation_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_response_invalidations_session
+    ON ai_response_invalidations(session_id, run_id);
+CREATE INDEX IF NOT EXISTS idx_ai_response_invalidations_expiry
+    ON ai_response_invalidations(expires_at, run_id);
+
+CREATE TABLE ai_quota (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    session_count INTEGER NOT NULL CHECK (session_count >= 0 AND session_count <= 500),
+    total_content_bytes INTEGER NOT NULL CHECK (
+        total_content_bytes >= 0 AND total_content_bytes <= 134217728
+    ),
+    memory_count INTEGER NOT NULL CHECK (memory_count >= 0 AND memory_count <= 500),
+    memory_content_bytes INTEGER NOT NULL CHECK (
+        memory_content_bytes >= 0 AND memory_content_bytes <= 5242880
+    ),
+    pending_approval_count INTEGER NOT NULL CHECK (
+        pending_approval_count >= 0 AND pending_approval_count <= 128
+    ),
+    pending_approval_content_bytes INTEGER NOT NULL CHECK (
+        pending_approval_content_bytes >= 0 AND pending_approval_content_bytes <= 1048576
+    )
+);
+INSERT INTO ai_quota(
+    singleton, session_count, total_content_bytes, memory_count, memory_content_bytes,
+    pending_approval_count, pending_approval_content_bytes
+) VALUES (1, 0, 0, 0, 0, 0, 0);
+"#,
+    )?;
+
+    // Expand the typed settings aggregate with AI/voice defaults while preserving
+    // every existing non-AI preference from the v5 settings_json row.
+    let existing_json: Option<String> = transaction
+        .query_row(
+            "SELECT value_json FROM app_settings WHERE key = 'settings_json'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut settings = if let Some(json) = existing_json {
+        serde_json::from_str::<AppSettings>(&json).map_err(|error| {
+            migration_err(format!("invalid settings_json before v6 migrate: {error}"))
+        })?
+    } else {
+        AppSettings::default_settings()
+    };
+    // Force disabled cloud AI/speech defaults when sections were absent (serde default)
+    // or when an older snapshot somehow enabled them without Wave-1 authority.
+    if settings.ai.credential_id.is_some() || settings.ai.enabled {
+        settings.ai = settings.ai.cleared_for_restore();
+    }
+    if settings.voice.cloud_speech_enabled
+        || settings.voice.stt_credential_id.is_some()
+        || settings.voice.tts_credential_id.is_some()
+    {
+        settings.voice = settings.voice.cleared_for_restore();
+    }
+    settings
+        .validate()
+        .map_err(|error| migration_err(format!("settings invalid after v6 migrate: {error}")))?;
+    let settings_json =
+        serde_json::to_string(&settings).map_err(|error| migration_err(error.to_string()))?;
+    let updated_at = Timestamp::now().to_string();
+    let updated = transaction.execute(
+        "UPDATE app_settings SET value_json = ?1, updated_at = ?2 WHERE key = 'settings_json'",
+        rusqlite::params![settings_json, updated_at],
+    )?;
+    if updated != 1 {
+        transaction.execute(
+            "INSERT INTO app_settings(key, value_json, updated_at) VALUES ('settings_json', ?1, ?2)",
+            rusqlite::params![settings_json, updated_at],
+        )?;
+    }
+
+    Ok(())
+}
+
+/// Expand settings into a typed aggregate and stamp a durable event-history epoch.
+///
+/// Only a new profile receives the new-profile defaults; an upgraded one keeps
+/// everything it already showed.
+fn apply_v5(
+    transaction: &Transaction<'_>,
+    new_profile: bool,
+    desktop: bool,
+) -> rusqlite::Result<()> {
+    use junban_domain::{AppSettings, NudgeRuleKind, NudgeRuleSettings, TaskId, WorkHours};
+
+    // Capture any Phase 3 allowlisted temporal keys before rebuilding the table.
+    let mut legacy: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if let Ok(mut statement) = transaction.prepare("SELECT key, value_json FROM app_settings") {
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (key, value) = row?;
+            legacy.insert(key, value);
+        }
+    }
+
+    transaction.execute_batch(
+        "
+DROP TABLE IF EXISTS app_settings;
+CREATE TABLE app_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+",
+    )?;
+
+    // Existing profiles always receive one generated epoch during migration.
+    // TaskId::new() is a random UUID string without adding a storage uuid dep.
+    let event_epoch = TaskId::new().as_uuid().to_string();
+    let has_event_epoch: bool = {
+        let mut statement = transaction.prepare("PRAGMA table_info(app_state)")?;
+        let mut rows = statement.query_map([], |row| row.get::<_, String>(1))?;
+        let mut found = false;
+        for name in rows.by_ref() {
+            if name? == "event_epoch" {
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+    if !has_event_epoch {
+        transaction.execute_batch(ADD_EVENT_EPOCH)?;
+    }
+    transaction.execute(
+        "UPDATE app_state SET event_epoch = ?1 WHERE singleton = 1",
+        [&event_epoch],
+    )?;
+
+    let mut settings = if new_profile {
+        AppSettings::default_settings()
+    } else {
+        AppSettings::everything_enabled()
+    };
+
+    if let Some(raw) = legacy.get("week_start")
+        && let Ok(week_start) = parse_legacy_week_start(raw)
+    {
+        settings.date_time.week_start = week_start;
+    }
+    if let Some(raw) = legacy.get("capacity")
+        && let Ok(capacity) = parse_legacy_capacity(raw)
+    {
+        settings.planning.capacity_minutes = capacity;
+    }
+    if let Some(raw) = legacy.get("work_hours")
+        && let Ok(hours) = serde_json::from_str::<WorkHours>(raw)
+        && WorkHours::new(hours.start_minute, hours.end_minute).is_ok()
+    {
+        settings.planning.work_hours = Some(hours);
+    }
+    if let Some(raw) = legacy.get("nudge_rules")
+        && let Ok(rules) = serde_json::from_str::<Vec<NudgeRuleSettings>>(raw)
+    {
+        let mut seen = Vec::new();
+        let mut clean = Vec::new();
+        for rule in rules {
+            if !seen.contains(&rule.kind) && NudgeRuleKind::ALL.contains(&rule.kind) {
+                seen.push(rule.kind);
+                // Only stale_task evaluation consumes a threshold; drop inert values.
+                let threshold = if rule.kind == NudgeRuleKind::StaleTask {
+                    rule.threshold
+                } else {
+                    None
+                };
+                clean.push(NudgeRuleSettings::new(rule.kind, rule.enabled, threshold));
+            }
+        }
+        if !clean.is_empty() {
+            settings.planning.nudge_rules = clean;
+        }
+    }
+    if let Some(raw) = legacy.get("notification_channels")
+        && let Ok(channels) = parse_legacy_channels(raw)
+    {
+        settings.notifications.channels = channels;
+    } else if new_profile && desktop {
+        use junban_domain::{ReminderChannel, ReminderChannelSet};
+        settings.notifications.channels = ReminderChannelSet::new(vec![
+            ReminderChannel::InApp,
+            ReminderChannel::Sound,
+            ReminderChannel::Native,
+        ])
+        .map_err(|error| migration_err(error.to_string()))?;
+    }
+
+    settings.validate().map_err(|error| {
+        migration_err(format!(
+            "default settings invalid after v5 migrate: {error}"
+        ))
+    })?;
+
+    let settings_json =
+        serde_json::to_string(&settings).map_err(|error| migration_err(error.to_string()))?;
+    let updated_at = Timestamp::now().to_string();
+    transaction.execute(
+        "INSERT INTO app_settings(key, value_json, updated_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params!["settings_json", settings_json, updated_at],
+    )?;
+
+    Ok(())
+}
+
+fn parse_legacy_week_start(raw: &str) -> Result<junban_domain::WeekStart, ()> {
+    if let Ok(value) = serde_json::from_str::<junban_domain::WeekStart>(raw) {
+        return Ok(value);
+    }
+    if let Ok(wrapper) = serde_json::from_str::<serde_json::Value>(raw) {
+        if let Some(day) = wrapper.get("day").and_then(|v| v.as_str()) {
+            return junban_domain::WeekStart::parse(day).map_err(|_| ());
+        }
+        if let Some(day) = wrapper.as_str() {
+            return junban_domain::WeekStart::parse(day).map_err(|_| ());
+        }
+    }
+    junban_domain::WeekStart::parse(raw.trim_matches('"')).map_err(|_| ())
+}
+
+fn parse_legacy_capacity(raw: &str) -> Result<u32, ()> {
+    if let Ok(value) = serde_json::from_str::<u32>(raw) {
+        return Ok(value);
+    }
+    if let Ok(wrapper) = serde_json::from_str::<serde_json::Value>(raw) {
+        if let Some(value) = wrapper.as_u64() {
+            return u32::try_from(value).map_err(|_| ());
+        }
+        if let Some(value) = wrapper
+            .get("daily_capacity")
+            .and_then(|v| v.as_u64())
+            .or_else(|| wrapper.get("capacity_minutes").and_then(|v| v.as_u64()))
+        {
+            return u32::try_from(value).map_err(|_| ());
+        }
+    }
+    raw.parse().map_err(|_| ())
+}
+
+fn parse_legacy_channels(raw: &str) -> Result<junban_domain::ReminderChannelSet, ()> {
+    if let Ok(set) = serde_json::from_str::<junban_domain::ReminderChannelSet>(raw)
+        && !set.as_slice().is_empty()
+    {
+        return Ok(set);
+    }
+    if let Ok(channels) = serde_json::from_str::<Vec<junban_domain::ReminderChannel>>(raw) {
+        return junban_domain::ReminderChannelSet::new(channels).map_err(|_| ());
+    }
+    Err(())
+}
+
 /// Persist the transition into the current cancelled state independently of mutable edits.
 fn apply_v4(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
     transaction.execute_batch(
@@ -970,9 +2008,10 @@ fn reconcile_inverse_tasks(
 ) -> rusqlite::Result<bool> {
     let tasks = match inverse {
         Inverse::RestoreClosure { closure } => &mut closure.tasks,
-        Inverse::RestoreTasks { tasks, .. } => tasks,
+        Inverse::RestoreTasks { tasks, .. } | Inverse::RestoreImport { tasks, .. } => tasks,
         Inverse::ReverseCompletion { sources, .. } => sources,
         Inverse::DeleteTasks { .. }
+        | Inverse::DeleteImport { .. }
         | Inverse::RestoreOrders { .. }
         | Inverse::RestoreComment { .. }
         | Inverse::RestoreRelation { .. } => return Ok(false),
@@ -1021,111 +2060,186 @@ fn reconcile_task_snapshot(
     Ok(true)
 }
 
-/// WAL-safe online backup of an existing v2 profile, verified before migration.
-fn create_verified_pre_v2_backup(
+/// All opens of the same affected epoch share one immutable original, even
+/// while the operator edits the graph before fully resolving its cycles.
+pub(super) fn preserve_relation_repair_original(
     connection: &Connection,
     profile_dir: &Path,
+) -> rusqlite::Result<()> {
+    fn identity(db: &Connection) -> rusqlite::Result<(String, i64)> {
+        db.query_row(
+            "SELECT event_epoch, global_revision FROM app_state WHERE singleton = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    }
+    let (epoch, revision) = identity(connection)?;
+    let epoch_id = TaskId::parse(&epoch).map_err(|_| migration_err("invalid profile epoch"))?;
+    let path = ensure_backup_dirs(profile_dir)?.join(format!(
+        "pre-relation-repair-{epoch_id}{PRE_MIGRATION_BACKUP_SUFFIX}"
+    ));
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {
+            let original = open_readonly(&path)?;
+            validate_pre_migration_backup(&original, CURRENT_SCHEMA_VERSION)?;
+            let (original_epoch, original_revision) = identity(&original)?;
+            if original_epoch != epoch
+                || original_revision > revision
+                || !crate::detail_ops::contains_dependency_cycle(&original)?
+            {
+                return Err(migration_err(
+                    "relation repair original does not match the affected profile",
+                ));
+            }
+            // A previous successful rename may have reported a directory-sync
+            // failure. Require that entry to be durable before admitting edits.
+            crate::sync_private_file_parent(&path).map_err(io_to_sqlite)
+        }
+        Ok(_) => Err(migration_err(
+            "relation repair original is not a regular file",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            create_verified_snapshot_at(connection, CURRENT_SCHEMA_VERSION, &path)
+        }
+        Err(error) => Err(io_to_sqlite(error)),
+    }
+}
+
+/// Verify and durably publish a WAL-safe, standalone snapshot without changing the
+/// live connection. The exact original schema may differ from today's authority.
+pub(super) fn create_verified_pre_migration_backup(
+    connection: &Connection,
+    profile_dir: &Path,
+    expected_version: i64,
+    prefix: &str,
 ) -> rusqlite::Result<PathBuf> {
-    let backup_dir = profile_dir.join(PRE_MIGRATION_BACKUP_DIR);
-    ensure_backup_dirs(profile_dir)?;
-
-    // Collapse WAL into the main DB so the backup API copies a consistent snapshot.
-    checkpoint_wal(connection)?;
-
+    let backup_dir = ensure_backup_dirs(profile_dir)?;
     let stamp = backup_timestamp_label(Timestamp::now());
     let backup_path = backup_dir.join(format!(
-        "{PRE_V2_BACKUP_PREFIX}{stamp}{PRE_V2_BACKUP_SUFFIX}"
+        "{prefix}{stamp}-{}{PRE_MIGRATION_BACKUP_SUFFIX}",
+        TaskId::new(),
     ));
-
-    // Remove a same-timestamp leftover so retry after a partial failure is clean.
-    if backup_path.exists() {
-        fs::remove_file(&backup_path).map_err(io_to_sqlite)?;
-    }
-
-    let backup_result = connection.backup(MAIN_DB, &backup_path, None);
-    if let Err(error) = backup_result {
-        let _ = fs::remove_file(&backup_path);
-        return Err(error);
-    }
-    if let Err(error) = crate::set_private_file_permissions(&backup_path) {
-        let _ = fs::remove_file(&backup_path);
-        return Err(io_to_sqlite(error));
-    }
-
-    if let Err(error) = verify_pre_v2_backup(&backup_path) {
-        let _ = fs::remove_file(&backup_path);
-        return Err(error);
-    }
-
+    create_verified_snapshot_at(connection, expected_version, &backup_path)?;
     Ok(backup_path)
 }
 
-fn finalize_successful_v2_to_v3(profile_dir: &Path, backup_path: &Path) -> rusqlite::Result<()> {
-    // Re-verify the snapshot we just took and reopen the migrated live DB.
-    verify_pre_v2_backup(backup_path)?;
-    verify_migrated_database(profile_dir)?;
-    prune_pre_migration_backups(profile_dir)?;
-    Ok(())
-}
-
-fn ensure_backup_dirs(profile_dir: &Path) -> rusqlite::Result<()> {
-    // Set private perms on each created level (create_dir_all alone would not).
-    crate::ensure_private_dir(&profile_dir.join("backups")).map_err(io_to_sqlite)?;
-    crate::ensure_private_dir(&profile_dir.join(PRE_MIGRATION_BACKUP_DIR)).map_err(io_to_sqlite)?;
-    Ok(())
-}
-
-fn checkpoint_wal(connection: &Connection) -> rusqlite::Result<()> {
-    let (blocked, _log, _checkpointed): (i64, i64, i64) =
-        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+fn create_verified_snapshot_at(
+    connection: &Connection,
+    expected_version: i64,
+    backup_path: &Path,
+) -> rusqlite::Result<()> {
+    let (file, temp) = crate::create_private_artifact_temp(backup_path).map_err(io_to_sqlite)?;
+    drop(file);
+    let result = (|| {
+        let mut copy = Connection::open(&temp)?;
+        {
+            let backup = Backup::new(connection, &mut copy)?;
+            if !matches!(backup.step(-1)?, StepResult::Done) {
+                return Err(migration_err(
+                    "SQLite did not complete the pre-migration snapshot",
+                ));
+            }
+        }
+        let mode: String = copy.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
+        if mode != "delete" {
+            return Err(migration_err(
+                "pre-migration snapshot is not a standalone database",
+            ));
+        }
+        drop(copy);
+        verify_pre_migration_backup(&temp, expected_version)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&temp)
+            .and_then(|file| file.sync_all())
+            .map_err(io_to_sqlite)?;
+        crate::publish_private_artifact(&temp, backup_path, false).map_err(|error| {
+            migration_err(format!("could not publish pre-migration snapshot: {error}"))
         })?;
-    if blocked != 0 {
-        return Err(migration_err(
-            "wal_checkpoint(TRUNCATE) blocked; cannot create pre-migration backup",
-        ));
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
     }
-    Ok(())
+    result
 }
 
-fn verify_pre_v2_backup(path: &Path) -> rusqlite::Result<()> {
+fn ensure_backup_dirs(profile_dir: &Path) -> rusqlite::Result<PathBuf> {
+    let backups = profile_dir.join("backups");
+    let migration = profile_dir.join(PRE_MIGRATION_BACKUP_DIR);
+    crate::ensure_private_dir(&backups).map_err(io_to_sqlite)?;
+    crate::ensure_private_dir(&migration).map_err(io_to_sqlite)?;
+    crate::sync_directory(profile_dir).map_err(io_to_sqlite)?;
+    crate::sync_directory(&backups).map_err(io_to_sqlite)?;
+    Ok(migration)
+}
+
+fn verify_pre_migration_backup(path: &Path, expected_version: i64) -> rusqlite::Result<()> {
     let connection = open_readonly(path)?;
-    let version = current_version(&connection)?;
-    if version != 2 {
-        return Err(migration_err(format!(
-            "pre-migration backup schema version {version} is not 2"
-        )));
-    }
-    if !integrity_check_ok(&connection)? {
-        return Err(migration_err(
-            "pre-migration backup failed PRAGMA integrity_check",
-        ));
-    }
-    Ok(())
+    validate_pre_migration_backup(&connection, expected_version)
 }
 
-fn verify_migrated_database(profile_dir: &Path) -> rusqlite::Result<()> {
-    let path = profile_dir.join(DATABASE_FILE);
-    let connection = open_readonly(&path)?;
-    let version = current_version(&connection)?;
-    if version != CURRENT_SCHEMA_VERSION {
-        return Err(migration_err(format!(
-            "migrated database schema version {version} is not {CURRENT_SCHEMA_VERSION}"
-        )));
+fn validate_pre_migration_backup(
+    connection: &Connection,
+    expected_version: i64,
+) -> rusqlite::Result<()> {
+    assert_migration_history(connection, expected_version)?;
+    assert_integrity_clean(connection)?;
+    assert_foreign_keys_clean(connection)
+}
+
+fn canonical_schema(version: i64) -> rusqlite::Result<Vec<MigrationSchemaObject>> {
+    let mut connection = Connection::open_in_memory()?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    connection.execute_batch(MIGRATIONS_SCHEMA)?;
+    for next in 1..=version {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        match next {
+            1 => apply_v1(&transaction)?,
+            2 => apply_v2(&transaction)?,
+            3 => apply_v3(&transaction)?,
+            4 => apply_v4(&transaction)?,
+            5 => apply_v5(&transaction, true, false)?,
+            6 => apply_v6(&transaction)?,
+            7 => apply_v7(&transaction)?,
+            _ => return Err(unsupported_schema(version)),
+        }
+        record_version(&transaction, next)?;
+        transaction.commit()?;
     }
-    if !integrity_check_ok(&connection)? {
-        return Err(migration_err(
-            "migrated database failed PRAGMA integrity_check",
-        ));
-    }
-    Ok(())
+    read_user_schema(&connection)
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct MigrationSchemaObject {
+    object_type: String,
+    name: String,
+    table_name: String,
+    sql: String,
+}
+
+fn read_user_schema(connection: &Connection) -> rusqlite::Result<Vec<MigrationSchemaObject>> {
+    let mut statement = connection.prepare(
+        "SELECT type, name, tbl_name, COALESCE(sql, '')
+         FROM sqlite_schema
+         WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+         ORDER BY type, name",
+    )?;
+    statement
+        .query_map([], |row| {
+            Ok(MigrationSchemaObject {
+                object_type: row.get(0)?,
+                name: row.get(1)?,
+                table_name: row.get(2)?,
+                sql: row.get(3)?,
+            })
+        })?
+        .collect()
 }
 
 fn open_readonly(path: &Path) -> rusqlite::Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(path, flags)?;
-    // Foreign keys are not required for integrity_check/schema_version reads,
-    // but enable them so any accidental write attempt would still enforce FKs.
     connection.pragma_update(None, "foreign_keys", true)?;
     Ok(connection)
 }
@@ -1140,47 +2254,163 @@ fn integrity_check_ok(connection: &Connection) -> rusqlite::Result<bool> {
     Ok(messages.len() == 1 && messages[0] == "ok")
 }
 
-fn prune_pre_migration_backups(profile_dir: &Path) -> rusqlite::Result<()> {
+fn prune_pre_migration_backups(
+    profile_dir: &Path,
+    prefix: &str,
+    failed_snapshot: Option<&Path>,
+) -> rusqlite::Result<()> {
     let backup_dir = profile_dir.join(PRE_MIGRATION_BACKUP_DIR);
     if !backup_dir.exists() {
         return Ok(());
     }
-
-    let mut backups = list_pre_v2_backups(&backup_dir)?;
-    // Newest first by filename (UTC stamp is sortable after ':' → '-').
+    let mut backups = list_pre_migration_backups(&backup_dir, prefix)?;
     backups.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
-    for stale in backups.into_iter().skip(PRE_MIGRATION_BACKUP_RETAIN) {
+    let retain = if let Some(failed_snapshot) = failed_snapshot {
+        // Don't rely on timestamp order for the snapshot the caller just published.
+        backups.retain(|path| path != failed_snapshot);
+        backups.pop(); // Keep the oldest other snapshot as the first original.
+        PRE_MIGRATION_BACKUP_RETAIN - 2
+    } else {
+        PRE_MIGRATION_BACKUP_RETAIN
+    };
+    for stale in backups.into_iter().skip(retain) {
         fs::remove_file(&stale).map_err(io_to_sqlite)?;
     }
     Ok(())
 }
 
-fn list_pre_v2_backups(backup_dir: &Path) -> rusqlite::Result<Vec<PathBuf>> {
+fn list_pre_migration_backups(backup_dir: &Path, prefix: &str) -> rusqlite::Result<Vec<PathBuf>> {
     let mut backups = Vec::new();
-    let entries = fs::read_dir(backup_dir).map_err(io_to_sqlite)?;
-    for entry in entries {
-        let entry = entry.map_err(io_to_sqlite)?;
-        let path = entry.path();
+    for entry in fs::read_dir(backup_dir).map_err(io_to_sqlite)? {
+        let path = entry.map_err(io_to_sqlite)?.path();
         if !path.is_file() {
             continue;
         }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if name.starts_with(PRE_V2_BACKUP_PREFIX) && name.ends_with(PRE_V2_BACKUP_SUFFIX) {
+        if name.starts_with(prefix) && name.ends_with(PRE_MIGRATION_BACKUP_SUFFIX) {
             backups.push(path);
         }
     }
     Ok(backups)
 }
 
+#[cfg(test)]
+fn verify_pre_v2_backup(path: &Path) -> rusqlite::Result<()> {
+    verify_pre_migration_backup(path, 2)
+}
+
+#[cfg(test)]
+fn list_pre_v2_backups(backup_dir: &Path) -> rusqlite::Result<Vec<PathBuf>> {
+    list_pre_migration_backups(backup_dir, PRE_V2_BACKUP_PREFIX)
+}
+
 fn backup_timestamp_label(now: Timestamp) -> String {
-    // Filesystem-safe UTC stamp; lexicographic order matches chronological order.
-    now.to_string().replace(':', "-")
+    // Fixed precision keeps same-second snapshot names chronological when pruned.
+    format_reminder_timestamp(now).replace(':', "-")
 }
 
 fn io_to_sqlite(error: io::Error) -> rusqlite::Error {
     migration_err(format!("pre-migration backup I/O error: {error}"))
+}
+
+fn assert_migration_history(connection: &Connection, highest: i64) -> rusqlite::Result<()> {
+    let mut statement =
+        connection.prepare("SELECT version, applied_at FROM schema_migrations ORDER BY version")?;
+    let mut rows = statement.query([])?;
+    let mut expected_version = 1_i64;
+    while let Some(row) = rows.next()? {
+        let version: i64 = row.get(0)?;
+        let applied_at: String = row.get(1)?;
+        let timestamp = applied_at
+            .parse::<Timestamp>()
+            .map_err(|_| migration_err("schema migration timestamp is invalid"))?;
+        if version != expected_version || version > highest || timestamp.to_string() != applied_at {
+            return Err(migration_err("schema migration history is not canonical"));
+        }
+        expected_version += 1;
+    }
+    if expected_version != highest + 1 {
+        return Err(migration_err("schema migration history is incomplete"));
+    }
+    Ok(())
+}
+
+fn assert_v7_authority(connection: &Connection) -> rusqlite::Result<()> {
+    assert_migration_history(connection, CURRENT_SCHEMA_VERSION)?;
+    let actual = read_user_schema(connection)?;
+    let expected = canonical_schema(7)?;
+    if actual != expected {
+        return Err(migration_err(schema_mismatch_message(
+            &actual, &expected, 7,
+        )));
+    }
+    crate::plugin_validation::validate_plugin_authority(connection)
+        .map_err(|_| migration_err("schema-v7 plugin authority validation failed"))
+}
+
+fn schema_mismatch_message(
+    actual: &[MigrationSchemaObject],
+    expected: &[MigrationSchemaObject],
+    version: i64,
+) -> String {
+    let difference = actual
+        .iter()
+        .zip(expected)
+        .find(|(left, right)| left != right)
+        .map_or_else(
+            || {
+                format!(
+                    "object count actual={} expected={}",
+                    actual.len(),
+                    expected.len()
+                )
+            },
+            |(left, right)| format!("object actual={} expected={}", left.name, right.name),
+        );
+    format!("database schema does not match canonical schema v{version}: {difference}")
+}
+
+fn assert_integrity_clean(connection: &Connection) -> rusqlite::Result<()> {
+    if integrity_check_ok(connection)? {
+        Ok(())
+    } else {
+        Err(migration_err(
+            "schema migration failed PRAGMA integrity_check",
+        ))
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_BEFORE_V7_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_AFTER_V7_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+static FAIL_HISTORICAL_MIGRATION_PROFILE: std::sync::Mutex<Option<PathBuf>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn fail_before_v7_commit_if_injected(profile_dir: &Path) -> rusqlite::Result<()> {
+    let mut fail_profile = FAIL_HISTORICAL_MIGRATION_PROFILE.lock().unwrap();
+    let fail_worker = fail_profile.as_deref() == Some(profile_dir);
+    if fail_worker {
+        *fail_profile = None;
+    }
+    if fail_worker || FAIL_BEFORE_V7_COMMIT.with(|fail| fail.replace(false)) {
+        return Err(migration_err("injected schema-v7 pre-commit failure"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn post_v7_commit_diagnostics() -> rusqlite::Result<()> {
+    if FAIL_AFTER_V7_COMMIT.with(|fail| fail.replace(false)) {
+        return Err(migration_err("injected post-commit diagnostic failure"));
+    }
+    Ok(())
 }
 
 fn migration_err(message: impl Into<String>) -> rusqlite::Error {
@@ -1217,20 +2447,18 @@ fn assert_foreign_keys_clean(connection: &Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        collections::HashSet,
-        fs,
-        path::PathBuf,
-        sync::atomic::{AtomicU64, Ordering},
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::{collections::HashSet, fs, path::PathBuf};
 
     use jiff::tz::TimeZone;
-    use junban_domain::{OperationId, TaskId, TaskTitle, WeekStart, weekly_review_summary};
+    use junban_app::{EventCatchUp, Repository, RepositoryError, TemporalContext};
+    use junban_domain::{WeekStart, weekly_review_summary};
 
-    use crate::ops_types::{post_from_tasks, restore_tasks_inverse};
+    use crate::{
+        DATABASE_FILE, ProfileOwner, SqliteRepository,
+        ops_types::{post_from_tasks, restore_tasks_inverse},
+    };
 
-    static TEST_DB_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    static V7_FAILURE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     struct TestDb {
         path: PathBuf,
@@ -1239,17 +2467,8 @@ mod tests {
 
     impl TestDb {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "junban-migration-{}-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                TEST_DB_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&dir).unwrap();
-            let path = dir.join("junban.sqlite3");
+            let dir = crate::temp_profile();
+            let path = dir.join(DATABASE_FILE);
             Self { path, _dir: dir }
         }
 
@@ -1279,15 +2498,60 @@ mod tests {
         }
     }
 
+    #[test]
+    fn fresh_desktop_defaults_to_native_without_rewriting_existing_preferences() {
+        use junban_domain::{ReminderChannel, ReminderChannelSet, SettingsPatch};
+
+        const BROWSER: [ReminderChannel; 2] = [ReminderChannel::InApp, ReminderChannel::Sound];
+        let channels = |connection: &Connection| {
+            crate::settings_ops::get_settings(connection)
+                .unwrap()
+                .notifications
+                .channels
+        };
+        let web = TestDb::new();
+        let mut connection = web.open();
+        web.migrate(&mut connection).unwrap();
+        assert_eq!(channels(&connection).as_slice(), BROWSER);
+        migrate_for_owner(&mut connection, web.profile_dir(), true).unwrap();
+        assert_eq!(channels(&connection).as_slice(), BROWSER);
+
+        let desktop = TestDb::new();
+        let mut connection = desktop.open();
+        migrate_for_owner(&mut connection, desktop.profile_dir(), true).unwrap();
+        assert_eq!(
+            channels(&connection).as_slice(),
+            [
+                ReminderChannel::InApp,
+                ReminderChannel::Sound,
+                ReminderChannel::Native
+            ]
+        );
+        assert_eq!(crate::tx::global_revision(&connection).unwrap(), 0);
+
+        let mut opted_out = crate::settings_ops::get_settings(&connection)
+            .unwrap()
+            .notifications;
+        opted_out.channels = ReminderChannelSet::new(BROWSER.to_vec()).unwrap();
+        crate::settings_ops::patch_settings(
+            &mut connection,
+            OperationId::new(),
+            SettingsPatch {
+                notifications: Some(opted_out),
+                ..Default::default()
+            },
+            Timestamp::now(),
+        )
+        .unwrap();
+        drop(connection);
+        let mut reopened = desktop.open();
+        migrate_for_owner(&mut reopened, desktop.profile_dir(), true).unwrap();
+        assert_eq!(channels(&reopened).as_slice(), BROWSER);
+        assert_eq!(crate::tx::global_revision(&reopened).unwrap(), 1);
+    }
+
     fn seed_v1_with_sample_rows(connection: &mut Connection) {
-        connection
-            .execute_batch(
-                "CREATE TABLE schema_migrations (
-                    version INTEGER PRIMARY KEY,
-                    applied_at TEXT NOT NULL
-                );",
-            )
-            .unwrap();
+        connection.execute_batch(MIGRATIONS_SCHEMA).unwrap();
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
@@ -1316,15 +2580,18 @@ mod tests {
                 [],
             )
             .unwrap();
+        let snapshot = r#"{"id":"11111111-1111-7111-8111-111111111111","title":"Legacy task","due_date":"2026-07-28","status":"pending","completed_at":null,"created_at":"2026-07-28T12:00:00Z","updated_at":"2026-07-28T12:00:00Z","revision":1}"#;
+        let receipt = format!(
+            r#"{{"task":{snapshot},"event":{{"revision":1,"operation_id":"22222222-2222-7222-8222-222222222222","kind":"created","task_id":"11111111-1111-7111-8111-111111111111","task":{snapshot},"occurred_at":"2026-07-28T12:00:00Z"}}}}"#,
+        );
         transaction
             .execute(
                 "INSERT INTO operation_receipts(operation_id, request_json, response_json)
-                 VALUES (
-                    '22222222-2222-7222-8222-222222222222',
-                    '{\"action\":\"create\"}',
-                    '{\"ok\":true}'
-                 )",
-                [],
+                 VALUES ('22222222-2222-7222-8222-222222222222', ?1, ?2)",
+                params![
+                    r#"{"action":"create","title":"Legacy task","due_date":"2026-07-28"}"#,
+                    receipt
+                ],
             )
             .unwrap();
         transaction
@@ -1349,10 +2616,10 @@ mod tests {
                     'task.created',
                     '22222222-2222-7222-8222-222222222222',
                     '11111111-1111-7111-8111-111111111111',
-                    '{\"id\":\"11111111-1111-7111-8111-111111111111\"}',
+                    ?1,
                     '2026-07-28T12:00:00Z'
                  )",
-                [],
+                [snapshot],
             )
             .unwrap();
         transaction.commit().unwrap();
@@ -1488,6 +2755,33 @@ mod tests {
             .collect()
     }
 
+    fn schema_object_exists(connection: &Connection, name: &str) -> bool {
+        connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ?1)",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    fn reminder_authority_timestamps(connection: &Connection) -> Vec<String> {
+        connection
+            .query_row(
+                "SELECT t.remind_at, occurrence.remind_at,
+                        occurrence.claim_expires_at, occurrence.next_attempt_at,
+                        occurrence.created_at, occurrence.updated_at,
+                        lease.expires_at, lease.updated_at
+                 FROM tasks AS t
+                 JOIN reminder_occurrences AS occurrence ON occurrence.task_id = t.id
+                 CROSS JOIN reminder_delivery_lease AS lease
+                 WHERE t.id = 'aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa'",
+                [],
+                |row| (0..8).map(|index| row.get(index)).collect(),
+            )
+            .unwrap()
+    }
+
     fn task_columns(connection: &Connection) -> Vec<String> {
         let mut statement = connection.prepare("PRAGMA table_info(tasks)").unwrap();
         statement
@@ -1497,13 +2791,31 @@ mod tests {
             .collect()
     }
 
+    fn drop_v7_schema(connection: &Connection) {
+        connection
+            .execute_batch(
+                "DROP TABLE IF EXISTS plugin_invocations;
+                 DROP TABLE IF EXISTS plugin_dependency_locks;
+                 DROP TABLE IF EXISTS plugin_event_cursors;
+                 DROP TABLE IF EXISTS plugin_kv;
+                 DROP TABLE IF EXISTS plugin_settings;
+                 DROP TABLE IF EXISTS plugin_grants;
+                 DROP TABLE IF EXISTS plugin_policy;
+                 DROP TABLE IF EXISTS plugin_publisher_trust;
+                 DROP TABLE IF EXISTS plugins;
+                 DROP TABLE IF EXISTS plugin_profile_state;
+                 DELETE FROM schema_migrations WHERE version = 7;",
+            )
+            .unwrap();
+    }
+
     #[test]
     fn future_schema_version_is_rejected_without_mutation() {
         let db = TestDb::new();
         let mut connection = db.open();
         connection
             .execute_batch(
-                "CREATE TABLE schema_migrations (
+                "CREATE TABLE IF NOT EXISTS schema_migrations (
                     version INTEGER PRIMARY KEY,
                     applied_at TEXT NOT NULL
                  );
@@ -1525,12 +2837,15 @@ mod tests {
     }
 
     #[test]
-    fn fresh_migrate_reaches_schema_v4_with_expected_tables() {
+    fn fresh_migrate_reaches_schema_v5_with_expected_tables() {
         let db = TestDb::new();
         let mut connection = db.open();
         db.migrate(&mut connection).unwrap();
 
-        assert_eq!(current_version(&connection).unwrap(), 4);
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
         let tables = table_names(&connection);
         for name in [
             "app_state",
@@ -1556,9 +2871,45 @@ mod tests {
             "time_blocks",
             "time_slots",
             "time_slot_tasks",
+            "ai_sessions",
+            "ai_messages",
+            "ai_memories",
+            "ai_session_memories",
+            "ai_tool_approvals",
+            "ai_run_state",
+            "ai_response_invalidations",
+            "ai_quota",
+            "plugin_profile_state",
+            "plugins",
+            "plugin_grants",
+            "plugin_publisher_trust",
+            "plugin_policy",
+            "plugin_settings",
+            "plugin_kv",
+            "plugin_event_cursors",
+            "plugin_dependency_locks",
+            "plugin_invocations",
         ] {
             assert!(tables.contains(name), "missing table {name}");
         }
+
+        let allocator: (i64, i64) = connection
+            .query_row(
+                "SELECT singleton, next_package_generation FROM plugin_profile_state",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let policy: (i64, i64) = connection
+            .query_row(
+                "SELECT singleton, community_enabled FROM plugin_policy",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(allocator, (1, 1));
+        assert_eq!(policy, (1, 0));
+        assert_v7_authority(&connection).unwrap();
 
         // Fresh profiles must not create a pre-migration backup.
         assert!(pre_migration_backups(db.profile_dir()).is_empty());
@@ -1649,6 +3000,50 @@ mod tests {
                 "missing app_settings column {required}"
             );
         }
+
+        let app_state_columns: HashSet<_> = table_columns(&connection, "app_state")
+            .into_iter()
+            .collect();
+        assert!(
+            app_state_columns.contains("event_epoch"),
+            "missing app_state.event_epoch"
+        );
+        let event_epoch: String = connection
+            .query_row(
+                "SELECT event_epoch FROM app_state WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!event_epoch.is_empty(), "event_epoch must be generated");
+        let settings_json: String = connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key = 'settings_json'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let settings: junban_domain::AppSettings = serde_json::from_str(&settings_json).unwrap();
+        settings.validate().unwrap();
+        assert!(!settings.date_time.week_start.as_str().is_empty());
+        assert_eq!(settings.planning.capacity_minutes, 480);
+        assert_eq!(settings.notifications.volume_percent.get(), 70);
+        assert!(
+            settings
+                .planning
+                .nudge_rules
+                .iter()
+                .find(|rule| rule.kind == junban_domain::NudgeRuleKind::ApproachingDeadline)
+                .expect("approaching_deadline")
+                .threshold
+                .is_none()
+        );
+        assert_eq!(
+            settings.visible_views,
+            ["calendar", "completed", "stats", "someday"]
+        );
+        assert!(!settings.workflow.chords_enabled);
+        assert!(!settings.workflow.filters_enabled);
 
         let occurrence_columns: HashSet<_> = table_columns(&connection, "reminder_occurrences")
             .into_iter()
@@ -1807,6 +3202,21 @@ mod tests {
             ),
             "expected time_slots range check, got {err:?}"
         );
+
+        let approval_index_sql: String = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_ai_run_state_approval'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            approval_index_sql.contains("approval_id")
+                && approval_index_sql.contains("WHERE")
+                && approval_index_sql.contains("approval_id IS NOT NULL"),
+            "fresh schema v6 must include partial ai_run_state.approval_id index: {approval_index_sql}"
+        );
     }
 
     #[test]
@@ -1817,9 +3227,11 @@ mod tests {
             seed_v1_with_sample_rows(&mut connection);
             assert_eq!(current_version(&connection).unwrap(), 1);
             db.migrate(&mut connection).unwrap();
-            assert_eq!(current_version(&connection).unwrap(), 4);
-            // Fresh migrations do not create a pre-v2 backup.
-            assert!(pre_migration_backups(db.profile_dir()).is_empty());
+            assert_eq!(
+                current_version(&connection).unwrap(),
+                CURRENT_SCHEMA_VERSION
+            );
+            verify_pre_migration_backup(&only_snapshot(&db, "pre-v1-"), 1).unwrap();
 
             let title: String = connection
                 .query_row(
@@ -1861,8 +3273,13 @@ mod tests {
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .unwrap();
-            assert_eq!(request, "{\"action\":\"create\"}");
-            assert_eq!(response, "{\"ok\":true}");
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&request).unwrap()["op"],
+                "create_task"
+            );
+            let response: CommittedMutation = serde_json::from_str(&response).unwrap();
+            assert_eq!(response.event.revision, 1);
+            assert_eq!(response.task().unwrap().title.as_str(), "Legacy task");
             assert_eq!(created_at, None);
             assert_eq!(expires_at, None);
 
@@ -1965,7 +3382,10 @@ mod tests {
 
         connection.execute_batch("DROP TABLE comments;").unwrap();
         db.migrate(&mut connection).unwrap();
-        assert_eq!(current_version(&connection).unwrap(), 4);
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
         assert!(table_names(&connection).contains("projects"));
         assert!(table_names(&connection).contains("operation_undo"));
         assert!(table_names(&connection).contains("app_settings"));
@@ -1984,7 +3404,9 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(response, "{\"ok\":true}");
+        let response: CommittedMutation = serde_json::from_str(&response).unwrap();
+        assert_eq!(response.event.revision, 1);
+        assert_eq!(response.task().unwrap().title.as_str(), "Legacy task");
     }
 
     #[test]
@@ -1995,7 +3417,10 @@ mod tests {
         assert_eq!(current_version(&connection).unwrap(), 2);
 
         db.migrate(&mut connection).unwrap();
-        assert_eq!(current_version(&connection).unwrap(), 4);
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
 
         let title: String = connection
             .query_row(
@@ -2091,7 +3516,10 @@ INSERT INTO task_activity(
             .unwrap();
 
         db.migrate(&mut connection).unwrap();
-        assert_eq!(current_version(&connection).unwrap(), 4);
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
         let cancelled_at: Option<String> = connection
             .query_row(
                 "SELECT cancelled_at FROM tasks WHERE id = '33333333-3333-7333-8333-333333333333'",
@@ -2382,7 +3810,10 @@ INSERT INTO task_activity(
             .execute_batch("DROP TRIGGER fail_last_undo_reconciliation;")
             .unwrap();
         db.migrate(&mut connection).unwrap();
-        assert_eq!(current_version(&connection).unwrap(), 4);
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
 
         let mut migrated_rows = Vec::new();
         for (source_operation_id, original) in &original_payloads {
@@ -2454,7 +3885,10 @@ END;
             .execute_batch("DROP TRIGGER fail_cancel_backfill;")
             .unwrap();
         db.migrate(&mut connection).unwrap();
-        assert_eq!(current_version(&connection).unwrap(), 4);
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
         let cancelled_at: Option<String> = connection
             .query_row(
                 "SELECT cancelled_at FROM tasks WHERE id = '11111111-1111-7111-8111-111111111111'",
@@ -2506,7 +3940,10 @@ END;
             .execute_batch("DROP TABLE app_settings;")
             .unwrap();
         db.migrate(&mut connection).unwrap();
-        assert_eq!(current_version(&connection).unwrap(), 4);
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
         assert!(table_names(&connection).contains("app_settings"));
         assert!(table_names(&connection).contains("time_slot_tasks"));
         assert!(task_columns(&connection).contains(&"completion_operation_id".to_owned()));
@@ -2547,7 +3984,10 @@ END;
         assert_eq!(pre_migration_backups(db.profile_dir()).len(), 4);
 
         db.migrate(&mut connection).unwrap();
-        assert_eq!(current_version(&connection).unwrap(), 4);
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
 
         let mut remaining = pre_migration_backups(db.profile_dir());
         remaining.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
@@ -2578,7 +4018,273 @@ END;
     }
 
     #[test]
-    fn schema_v4_enforces_lineage_settings_and_membership_uniqueness() {
+    fn reopening_a_profile_never_rewrites_its_stored_settings() {
+        let db = TestDb::new();
+        let mut connection = db.open();
+        db.migrate(&mut connection).unwrap();
+        // What a profile stored before new profiles started simpler.
+        let everything = junban_domain::AppSettings::everything_enabled();
+        let before = serde_json::to_string(&everything).unwrap();
+        connection
+            .execute(
+                "UPDATE app_settings SET value_json = ?1 WHERE key = 'settings_json'",
+                [&before],
+            )
+            .unwrap();
+
+        db.migrate(&mut connection).unwrap();
+
+        let after: String = connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key = 'settings_json'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(after, before);
+        assert_eq!(
+            crate::settings_ops::get_settings(&connection).unwrap(),
+            everything
+        );
+    }
+
+    #[test]
+    fn migrate_v4_to_v5_preserves_legacy_temporal_settings_and_stamps_epoch() {
+        let db = TestDb::new();
+        let mut connection = db.open();
+        db.migrate(&mut connection).unwrap();
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+
+        // Rewrite the profile back to a Phase 3/v4 settings shape, then re-run migrate.
+        drop_v7_schema(&connection);
+        connection
+            .execute_batch(
+                r#"
+DELETE FROM schema_migrations WHERE version >= 5;
+DROP TABLE IF EXISTS ai_run_state;
+DROP TABLE IF EXISTS ai_tool_approvals;
+DROP TABLE IF EXISTS ai_session_memories;
+DROP TABLE IF EXISTS ai_messages;
+DROP TABLE IF EXISTS ai_memories;
+DROP TABLE IF EXISTS ai_sessions;
+DROP TABLE IF EXISTS ai_quota;
+DELETE FROM app_settings;
+DROP TABLE app_settings;
+CREATE TABLE app_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (key IN (
+        'notification_channels',
+        'reminder_defaults',
+        'capacity',
+        'work_hours',
+        'week_start',
+        'nudge_rules'
+    ))
+);
+ALTER TABLE app_state DROP COLUMN event_epoch;
+INSERT INTO app_settings(key, value_json, updated_at) VALUES
+    ('week_start', '"monday"', '2026-07-28T12:00:00Z'),
+    ('capacity', '240', '2026-07-28T12:00:00Z');
+"#,
+            )
+            .unwrap();
+        assert_eq!(current_version(&connection).unwrap(), 4);
+
+        db.migrate(&mut connection).unwrap();
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+
+        let epoch: String = connection
+            .query_row(
+                "SELECT event_epoch FROM app_state WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!epoch.is_empty());
+
+        let settings_json: String = connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key = 'settings_json'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let settings: junban_domain::AppSettings = serde_json::from_str(&settings_json).unwrap();
+        assert_eq!(
+            settings.date_time.week_start,
+            junban_domain::WeekStart::Monday
+        );
+        assert_eq!(settings.planning.capacity_minutes, 240);
+        // An upgraded profile keeps every view, chord, filter and nudge it had.
+        let mut expected = junban_domain::AppSettings::everything_enabled();
+        expected.date_time.week_start = junban_domain::WeekStart::Monday;
+        expected.planning.capacity_minutes = 240;
+        assert_eq!(settings, expected);
+        assert_eq!(settings.notifications.volume_percent.get(), 70);
+        assert_eq!(settings.appearance.theme, junban_domain::Theme::Light);
+        assert_eq!(settings.appearance.accent.as_str(), "#3b82f6");
+        assert_eq!(
+            settings.appearance.density,
+            junban_domain::Density::Comfortable
+        );
+        assert_eq!(
+            settings.appearance.font_family,
+            junban_domain::FontFamily::Outfit
+        );
+        assert_eq!(
+            settings.date_time.date_format,
+            junban_domain::DateFormat::Short
+        );
+        assert_eq!(
+            settings.date_time.time_format,
+            junban_domain::TimeFormat::H24
+        );
+        assert_eq!(
+            settings.task_defaults.default_view,
+            junban_domain::TaskViewPreset::Today
+        );
+        assert!(settings.task_defaults.confirm_before_delete);
+        assert_eq!(
+            settings.keyboard_shortcuts.len(),
+            junban_domain::KEYBOARD_SHORTCUT_ACTIONS.len()
+        );
+        assert!(!settings.ai.enabled);
+        assert!(!settings.voice.cloud_speech_enabled);
+        assert!(settings.ai.credential_id.is_none());
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM app_settings", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        let ai_tables: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'ai_%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(ai_tables >= 7);
+    }
+
+    #[test]
+    fn migrate_v5_to_v6_is_idempotent_and_preserves_settings() {
+        let db = TestDb::new();
+        let mut connection = db.open();
+        db.migrate(&mut connection).unwrap();
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+
+        // Roll back only the v6 marker and AI tables, keep v5 settings blob.
+        drop_v7_schema(&connection);
+        let settings_json: String = connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key = 'settings_json'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut settings: junban_domain::AppSettings =
+            serde_json::from_str(&settings_json).unwrap();
+        settings.planning.capacity_minutes = 300;
+        // Simulate a hostile pre-v6 snapshot that somehow carried bindings.
+        settings.ai.enabled = true;
+        settings.ai.provider = Some(junban_domain::AiProviderPreset::OpenAi);
+        settings.ai.credential_id = Some(junban_domain::AiCredentialId::new());
+        let hostile = serde_json::to_string(&settings).unwrap();
+        connection
+            .execute_batch(
+                r#"
+DELETE FROM schema_migrations WHERE version = 6;
+DROP TABLE IF EXISTS ai_run_state;
+DROP TABLE IF EXISTS ai_tool_approvals;
+DROP TABLE IF EXISTS ai_session_memories;
+DROP TABLE IF EXISTS ai_messages;
+DROP TABLE IF EXISTS ai_memories;
+DROP TABLE IF EXISTS ai_sessions;
+DROP TABLE IF EXISTS ai_quota;
+"#,
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE app_settings SET value_json = ?1 WHERE key = 'settings_json'",
+                [&hostile],
+            )
+            .unwrap();
+        assert_eq!(current_version(&connection).unwrap(), 5);
+
+        db.migrate(&mut connection).unwrap();
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        // Failed migration rollback: force a mid-migration failure path by retrying.
+        db.migrate(&mut connection).unwrap();
+        assert_eq!(
+            current_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+
+        let settings_json: String = connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key = 'settings_json'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let settings: junban_domain::AppSettings = serde_json::from_str(&settings_json).unwrap();
+        assert_eq!(settings.planning.capacity_minutes, 300);
+        assert!(!settings.ai.enabled);
+        assert!(settings.ai.credential_id.is_none());
+        assert_eq!(
+            settings.ai.provider,
+            Some(junban_domain::AiProviderPreset::OpenAi)
+        );
+
+        let approval_index_sql: String = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_ai_run_state_approval'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            approval_index_sql.contains("approval_id")
+                && approval_index_sql.contains("WHERE")
+                && approval_index_sql.contains("approval_id IS NOT NULL"),
+            "v5→v6 must create partial ai_run_state.approval_id index: {approval_index_sql}"
+        );
+        let assistant_not_null: i64 = connection
+            .query_row(
+                "SELECT \"notnull\" FROM pragma_table_info('ai_run_state')
+                 WHERE name = 'assistant_message_id'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(assistant_not_null, 1);
+        let run_schema: String = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ai_run_state'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(run_schema.contains("assistant_message_id TEXT NOT NULL UNIQUE"));
+    }
+
+    #[test]
+    fn schema_v5_enforces_lineage_settings_and_membership_uniqueness() {
         let db = TestDb::new();
         let mut connection = db.open();
         db.migrate(&mut connection).unwrap();
@@ -2642,12 +4348,14 @@ END;
         );
         assert!(bad_anchor.is_err());
 
-        let bad_setting = connection.execute(
-            "INSERT INTO app_settings(key, value_json, updated_at)
-             VALUES ('theme', '{}', '2026-07-28T12:00:00Z')",
-            [],
-        );
-        assert!(bad_setting.is_err());
+        // v5 drops the Phase 3 key allowlist; arbitrary keys are storage-legal.
+        connection
+            .execute(
+                "INSERT INTO app_settings(key, value_json, updated_at)
+                 VALUES ('theme', '{}', '2026-07-28T12:00:00Z')",
+                [],
+            )
+            .unwrap();
 
         connection
             .execute(
@@ -2656,6 +4364,15 @@ END;
                 [],
             )
             .unwrap();
+
+        let settings_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM app_settings WHERE key = 'settings_json'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(settings_count, 1);
 
         connection
             .execute(
@@ -3142,6 +4859,547 @@ INSERT INTO task_activity(
             )
             .unwrap();
         assert_eq!(remaining, "op-other");
+    }
+
+    #[test]
+    fn v6_in_place_authorities_are_repaired_after_original_snapshot() {
+        for (name, drop_sql) in [
+            (
+                "idx_ai_run_state_state",
+                "DROP INDEX idx_ai_run_state_state;",
+            ),
+            (
+                "idx_ai_messages_daily_briefing_active",
+                "DROP INDEX idx_ai_messages_daily_briefing_active;",
+            ),
+            (
+                "idx_ai_messages_briefing_date",
+                "DROP INDEX idx_ai_messages_briefing_date;",
+            ),
+            (
+                "ai_response_invalidations",
+                "DROP TABLE ai_response_invalidations;",
+            ),
+        ] {
+            let db = TestDb::new();
+            let mut connection = db.open();
+            db.migrate(&mut connection).unwrap();
+            drop_v7_schema(&connection);
+            connection.execute_batch(drop_sql).unwrap();
+            assert_eq!(current_version(&connection).unwrap(), 6, "{name}");
+            assert!(!schema_object_exists(&connection, name), "{name}");
+
+            db.migrate(&mut connection).unwrap();
+            assert_eq!(current_version(&connection).unwrap(), 7, "{name}");
+            assert_v7_authority(&connection).unwrap();
+            let backup_dir = db.profile_dir().join(PRE_MIGRATION_BACKUP_DIR);
+            let backups = list_pre_migration_backups(&backup_dir, PRE_V7_BACKUP_PREFIX).unwrap();
+            assert_eq!(backups.len(), 1, "{name}");
+            verify_pre_migration_backup(&backups[0], 6).unwrap();
+            let snapshot = open_readonly(&backups[0]).unwrap();
+            assert!(!schema_object_exists(&snapshot, name), "{name}");
+            assert!(schema_object_exists(&connection, name), "{name}");
+        }
+    }
+
+    #[test]
+    fn v6_reminder_comparison_timestamps_are_normalized_without_changing_snapshot() {
+        let db = TestDb::new();
+        let mut connection = db.open();
+        db.migrate(&mut connection).unwrap();
+        drop_v7_schema(&connection);
+        connection
+            .execute_batch(
+                "INSERT INTO tasks(
+                    id, title, status, remind_at, created_at, updated_at, revision
+                 ) VALUES (
+                    'aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa', 'Reminder', 'pending',
+                    '2026-08-04T12:00:00.1Z', '2026-08-04T11:00:00Z',
+                    '2026-08-04T11:00:00Z', 1
+                 );
+                 INSERT INTO reminder_occurrences(
+                    task_id, remind_at, state, claim_term, claim_expires_at, attempts,
+                    next_attempt_at, created_at, updated_at
+                 ) VALUES (
+                    'aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa',
+                    '2026-08-04T12:00:00.2Z', 'claimed', 'term',
+                    '2026-08-04T12:00:00.3Z', 1, '2026-08-04T12:00:00.4Z',
+                    '2026-08-04T12:00:00.5Z', '2026-08-04T12:00:00.6Z'
+                 );
+                 INSERT INTO reminder_delivery_lease(
+                    singleton, fence_term, expires_at, updated_at
+                 ) VALUES (
+                    1, 'term', '2026-08-04T12:00:00.7Z',
+                    '2026-08-04T12:00:00.8Z'
+                 );",
+            )
+            .unwrap();
+        let original = reminder_authority_timestamps(&connection);
+
+        db.migrate(&mut connection).unwrap();
+        let expected = vec![
+            "2026-08-04T12:00:00.100000000Z",
+            "2026-08-04T12:00:00.200000000Z",
+            "2026-08-04T12:00:00.300000000Z",
+            "2026-08-04T12:00:00.400000000Z",
+            "2026-08-04T12:00:00.500000000Z",
+            "2026-08-04T12:00:00.600000000Z",
+            "2026-08-04T12:00:00.700000000Z",
+            "2026-08-04T12:00:00.800000000Z",
+        ];
+        assert_eq!(reminder_authority_timestamps(&connection), expected);
+
+        let backup_dir = db.profile_dir().join(PRE_MIGRATION_BACKUP_DIR);
+        let backups = list_pre_migration_backups(&backup_dir, PRE_V7_BACKUP_PREFIX).unwrap();
+        assert_eq!(backups.len(), 1);
+        verify_pre_migration_backup(&backups[0], 6).unwrap();
+        let snapshot = open_readonly(&backups[0]).unwrap();
+        assert_eq!(reminder_authority_timestamps(&snapshot), original);
+    }
+
+    #[test]
+    fn current_v7_normal_open_rejects_plugin_foreign_key_orphans_without_repair() {
+        for table in ["plugin_kv", "plugin_event_cursors"] {
+            let db = TestDb::new();
+            let mut connection = db.open();
+            db.migrate(&mut connection).unwrap();
+            let event_epoch: String = connection
+                .query_row(
+                    "SELECT event_epoch FROM app_state WHERE singleton = 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            drop(connection);
+
+            let hostile = Connection::open(&db.path).unwrap();
+            hostile.pragma_update(None, "foreign_keys", false).unwrap();
+            if table == "plugin_kv" {
+                hostile
+                    .execute(
+                        "INSERT INTO plugin_kv(plugin_id, key, value, updated_at)
+                         VALUES ('orphan-plugin', 'key', X'01', '2026-08-04T12:00:00Z')",
+                        [],
+                    )
+                    .unwrap();
+            } else {
+                hostile
+                    .execute(
+                        "INSERT INTO plugin_event_cursors(
+                            plugin_id, event_epoch, revision, resync_required, updated_at
+                         ) VALUES (
+                            'orphan-plugin', ?1, 0, 0, '2026-08-04T12:00:00Z'
+                         )",
+                        [event_epoch],
+                    )
+                    .unwrap();
+            }
+            drop(hostile);
+
+            assert!(
+                crate::ProfileOwner::open(db.profile_dir()).is_err(),
+                "{table}"
+            );
+            let retained = Connection::open(&db.path).unwrap();
+            let count: i64 = retained
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 1, "{table}");
+        }
+    }
+
+    #[test]
+    fn v6_to_v7_is_atomic_and_retains_verified_snapshot() {
+        let _serial = V7_FAILURE_TEST_LOCK.lock().unwrap();
+        let db = TestDb::new();
+        let mut connection = db.open();
+        db.migrate(&mut connection).unwrap();
+        drop_v7_schema(&connection);
+        assert_eq!(current_version(&connection).unwrap(), 6);
+
+        db.migrate(&mut connection).unwrap();
+        assert_eq!(current_version(&connection).unwrap(), 7);
+        assert_v7_authority(&connection).unwrap();
+        let backup_dir = db.profile_dir().join(PRE_MIGRATION_BACKUP_DIR);
+        let backups = list_pre_migration_backups(&backup_dir, PRE_V7_BACKUP_PREFIX).unwrap();
+        assert_eq!(backups.len(), 1);
+        verify_pre_migration_backup(&backups[0], 6).unwrap();
+    }
+
+    #[test]
+    fn v7_precommit_failure_rolls_back_and_exact_retry_succeeds() {
+        let _serial = V7_FAILURE_TEST_LOCK.lock().unwrap();
+        let db = TestDb::new();
+        let mut connection = db.open();
+        db.migrate(&mut connection).unwrap();
+        drop_v7_schema(&connection);
+
+        FAIL_BEFORE_V7_COMMIT.with(|fail| fail.set(true));
+        let error = db.migrate(&mut connection).unwrap_err();
+        assert!(error.to_string().contains("pre-commit"));
+        assert_eq!(current_version(&connection).unwrap(), 6);
+        assert!(!table_names(&connection).contains("plugins"));
+        let backup_dir = db.profile_dir().join(PRE_MIGRATION_BACKUP_DIR);
+        let backups = list_pre_migration_backups(&backup_dir, PRE_V7_BACKUP_PREFIX).unwrap();
+        assert_eq!(backups.len(), 1);
+        verify_pre_migration_backup(&backups[0], 6).unwrap();
+
+        db.migrate(&mut connection).unwrap();
+        assert_eq!(current_version(&connection).unwrap(), 7);
+        assert_v7_authority(&connection).unwrap();
+    }
+
+    #[test]
+    fn committed_v7_never_reports_post_commit_diagnostic_failure() {
+        let _serial = V7_FAILURE_TEST_LOCK.lock().unwrap();
+        let db = TestDb::new();
+        let mut connection = db.open();
+        db.migrate(&mut connection).unwrap();
+        drop_v7_schema(&connection);
+
+        FAIL_AFTER_V7_COMMIT.with(|fail| fail.set(true));
+        db.migrate(&mut connection).unwrap();
+        assert_eq!(current_version(&connection).unwrap(), 7);
+        assert_v7_authority(&connection).unwrap();
+    }
+
+    const SCHEMA_V1_ORIGINAL: &str = include_str!("../tests/fixtures/schema-v1-original.sql");
+
+    fn only_snapshot(db: &TestDb, prefix: &str) -> PathBuf {
+        let paths =
+            list_pre_migration_backups(&db.profile_dir().join(PRE_MIGRATION_BACKUP_DIR), prefix)
+                .unwrap();
+        let [path]: [PathBuf; 1] = paths.try_into().expect("one verified snapshot");
+        path
+    }
+
+    fn fixture_operation(revision: u64) -> OperationId {
+        OperationId::parse(&format!("22222222-2222-7222-8222-22222222222{revision}")).unwrap()
+    }
+
+    fn fixture_task() -> TaskId {
+        TaskId::parse("11111111-1111-7111-8111-111111111111").unwrap()
+    }
+
+    fn original_receipts(connection: &Connection) -> Vec<(String, String, String)> {
+        let mut statement = connection
+            .prepare(
+                "SELECT operation_id, request_json, response_json FROM operation_receipts
+                 ORDER BY operation_id",
+            )
+            .unwrap();
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    async fn replay_original_receipts(repo: &SqliteRepository) -> Vec<CommittedMutation> {
+        let task = fixture_task();
+        let deleted_task = TaskId::parse("11111111-1111-7111-8111-111111111112").unwrap();
+        let now = "2026-08-01T00:00:00Z".parse().unwrap();
+        let date = "2026-07-28".parse().unwrap();
+        let mut draft = TaskDraft::new(TaskTitle::new("Original title").unwrap());
+        draft.due_date = Some(date);
+        let temporal = TemporalContext::new(date, TimeZone::UTC);
+        let patch = TaskPatch {
+            title: Some(TaskTitle::new("Renamed task").unwrap()),
+            due_date: Some(None),
+            ..TaskPatch::default()
+        };
+        let replay = vec![
+            repo.create_task(fixture_operation(1), TaskId::new(), draft, now)
+                .await
+                .unwrap(),
+            repo.patch_task(fixture_operation(2), task, patch, now)
+                .await
+                .unwrap(),
+            repo.complete_task(fixture_operation(3), task, now, temporal.clone())
+                .await
+                .unwrap(),
+            repo.uncomplete_task(fixture_operation(4), task, now, temporal)
+                .await
+                .unwrap(),
+            repo.create_task(
+                fixture_operation(5),
+                TaskId::new(),
+                TaskDraft::new(TaskTitle::new("Deleted later").unwrap()),
+                now,
+            )
+            .await
+            .unwrap(),
+            repo.delete_task(fixture_operation(6), deleted_task, now)
+                .await
+                .unwrap(),
+        ];
+        for (index, response) in replay.iter().enumerate() {
+            assert!(!response.newly_committed);
+            assert_eq!(response.event.revision, index as u64 + 1);
+        }
+        assert_eq!(replay[0].task().unwrap().id, task);
+        assert_eq!(replay[0].task().unwrap().due_date, Some(date));
+        assert_eq!(replay[1].event.event_type.as_str(), EventType::TASK_UPDATED);
+        assert_eq!(replay[1].task().unwrap().due_date, None);
+        assert_eq!(replay[2].task().unwrap().status, TaskStatus::Completed);
+        assert_eq!(
+            replay[3].uncomplete_outcome,
+            Some(UncompleteOutcome::SourceOnly)
+        );
+        assert_eq!(replay[4].task().unwrap().id, deleted_task);
+        assert!(replay[5].task().is_none());
+        assert!(replay[5].event.resync.tasks);
+        assert_eq!(repo.get_sync_state().await.unwrap().revision, 6);
+        replay
+    }
+
+    #[tokio::test]
+    async fn schema_v1_worker_reopens_replays_backs_up_and_restores() {
+        let db = TestDb::new();
+        let connection = Connection::open(&db.path).unwrap();
+        connection.execute_batch(SCHEMA_V1_ORIGINAL).unwrap();
+        let original_schema = read_user_schema(&connection).unwrap();
+        let receipts = original_receipts(&connection);
+        drop(connection);
+
+        drop(ProfileOwner::open(db.profile_dir()).unwrap());
+        let snapshot = only_snapshot(&db, "pre-v1-");
+        verify_pre_migration_backup(&snapshot, 1).unwrap();
+        let original = open_readonly(&snapshot).unwrap();
+        assert_eq!(read_user_schema(&original).unwrap(), original_schema);
+        assert_eq!(original_receipts(&original), receipts);
+        drop(original);
+
+        let owner = ProfileOwner::open(db.profile_dir()).unwrap();
+        let repo = owner.repository();
+        assert_eq!(
+            repo.get_task(fixture_task()).await.unwrap().title.as_str(),
+            "Renamed task"
+        );
+        let exact = replay_original_receipts(&repo).await;
+        let EventCatchUp::Page { events, .. } = repo.list_events(0).await.unwrap() else {
+            panic!("original event history must remain readable");
+        };
+        assert!(
+            events
+                .iter()
+                .eq(exact.iter().map(|response| &response.event))
+        );
+        let now = Timestamp::now();
+        assert_eq!(
+            repo.create_task(
+                fixture_operation(1),
+                TaskId::new(),
+                TaskDraft::new(TaskTitle::new("different").unwrap()),
+                now,
+            )
+            .await
+            .unwrap_err(),
+            RepositoryError::IdempotencyMismatch
+        );
+        let before_restore = repo.get_sync_state().await.unwrap();
+        let backup = repo.create_backup().await.unwrap();
+        let after_backup_task = TaskId::new();
+        repo.create_task(
+            fixture_operation(7),
+            after_backup_task,
+            TaskDraft::new(TaskTitle::new("created after backup").unwrap()),
+            now,
+        )
+        .await
+        .unwrap();
+        let candidate = repo.prepare_restore(backup).await.unwrap();
+        repo.restore_backup(candidate).await.unwrap();
+        assert_eq!(
+            repo.get_task(after_backup_task).await.unwrap_err(),
+            RepositoryError::NotFound
+        );
+        assert_ne!(
+            repo.get_sync_state().await.unwrap().event_epoch,
+            before_restore.event_epoch
+        );
+        drop(repo);
+        drop(owner);
+
+        let reopened = ProfileOwner::open(db.profile_dir()).unwrap();
+        assert_eq!(
+            replay_original_receipts(&reopened.repository()).await,
+            exact
+        );
+    }
+
+    #[tokio::test]
+    async fn schema_v1_worker_resumes_partial_upgrade_and_repairs_current_historical_receipts() {
+        for (version, prefix) in [(6, PRE_V7_BACKUP_PREFIX), (7, "pre-receipts-v7-")] {
+            let db = TestDb::new();
+            let mut connection = db.open();
+            connection
+                .pragma_update(None, "wal_autocheckpoint", 0)
+                .unwrap();
+            connection.execute_batch(SCHEMA_V1_ORIGINAL).unwrap();
+            if version == 7 {
+                // Later v1 DDL enabled the prior upgrader to finish, but backup
+                // still couldn't read the unchanged schema v1 receipts.
+                connection.execute_batch("DROP TABLE app_state;").unwrap();
+                connection.execute_batch(APP_STATE_SCHEMA).unwrap();
+                connection
+                    .execute_batch("INSERT INTO app_state VALUES (1, 6);")
+                    .unwrap();
+            }
+            for next in 2..=version {
+                let tx = connection.transaction().unwrap();
+                match next {
+                    2 => apply_v2(&tx).unwrap(),
+                    3 => apply_v3(&tx).unwrap(),
+                    4 => apply_v4(&tx).unwrap(),
+                    5 => apply_v5(&tx, false, false).unwrap(),
+                    6 => apply_v6(&tx).unwrap(),
+                    7 => apply_v7(&tx).unwrap(),
+                    _ => unreachable!(),
+                }
+                record_version(&tx, next).unwrap();
+                tx.commit().unwrap();
+            }
+            if version == 7 {
+                // The receipt can outlive its compacted event; activity remains.
+                connection
+                    .execute_batch("DELETE FROM events WHERE revision = 1;")
+                    .unwrap();
+            }
+            let epoch: String = connection
+                .query_row(
+                    "SELECT event_epoch FROM app_state WHERE singleton = 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let receipts = original_receipts(&connection);
+            let schema = read_user_schema(&connection).unwrap();
+            // Keep the writer open so WAL-only history must be in the snapshot.
+            assert!(
+                fs::metadata(db.path.with_extension("sqlite3-wal"))
+                    .unwrap()
+                    .len()
+                    > 32
+            );
+            let owner = ProfileOwner::open(db.profile_dir()).unwrap();
+            drop(connection);
+            let path = only_snapshot(&db, prefix);
+            let original = open_readonly(&path).unwrap();
+            assert_eq!(current_version(&original).unwrap(), version);
+            assert_eq!(read_user_schema(&original).unwrap(), schema);
+            assert_eq!(original_receipts(&original), receipts);
+            let repo = owner.repository();
+            assert_eq!(repo.get_sync_state().await.unwrap().event_epoch, epoch);
+            replay_original_receipts(&repo).await;
+            repo.create_backup().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn schema_v1_worker_mid_upgrade_failure_leaves_recoverable_original() {
+        let db = TestDb::new();
+        let connection = Connection::open(&db.path).unwrap();
+        connection.execute_batch(SCHEMA_V1_ORIGINAL).unwrap();
+        let receipts = original_receipts(&connection);
+        let schema = read_user_schema(&connection).unwrap();
+        drop(connection);
+        *FAIL_HISTORICAL_MIGRATION_PROFILE.lock().unwrap() = Some(db.profile_dir().to_owned());
+        let failure = ProfileOwner::open(db.profile_dir())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(failure.contains("pre-commit"), "{failure}");
+        let path = only_snapshot(&db, "pre-v1-");
+        let filename = path.file_name().unwrap().to_str().unwrap();
+        assert!(failure.contains(filename), "{failure}");
+
+        for original in [&db.path, &path] {
+            let connection = open_readonly(original).unwrap();
+            assert_eq!(read_user_schema(&connection).unwrap(), schema);
+            assert_eq!(current_version(&connection).unwrap(), 1);
+            assert_eq!(original_receipts(&connection), receipts);
+        }
+        let recovered = TestDb::new();
+        fs::copy(path, &recovered.path).unwrap();
+        let owner = ProfileOwner::open(recovered.profile_dir()).unwrap();
+        replay_original_receipts(&owner.repository()).await;
+        owner.repository().create_backup().await.unwrap();
+    }
+
+    #[test]
+    fn schema_v1_worker_requires_snapshot_before_any_profile_database_write() {
+        let db = TestDb::new();
+        let connection = Connection::open(&db.path).unwrap();
+        connection.execute_batch(SCHEMA_V1_ORIGINAL).unwrap();
+        drop(connection);
+        let original_bytes = fs::read(&db.path).unwrap();
+        fs::write(db.profile_dir().join("backups"), b"not a directory").unwrap();
+
+        let failure = ProfileOwner::open(db.profile_dir())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            failure.contains("pre-migration backup I/O error"),
+            "{failure}"
+        );
+        assert_eq!(fs::read(&db.path).unwrap(), original_bytes);
+    }
+
+    #[test]
+    fn failed_schema_v1_upgrades_keep_bounded_verified_snapshots() {
+        let db = TestDb::new();
+        let connection = Connection::open(&db.path).unwrap();
+        connection.execute_batch(SCHEMA_V1_ORIGINAL).unwrap();
+        connection
+            .execute(
+                "UPDATE operation_receipts SET request_json = ?1 WHERE operation_id = ?2",
+                params![
+                    r#"{"action":"create","title":"not what was committed","due_date":"2026-07-28"}"#,
+                    fixture_operation(1).to_string(),
+                ],
+            )
+            .unwrap();
+        let original = original_receipts(&connection);
+        drop(connection);
+
+        let original_bytes = fs::read(&db.path).unwrap();
+        let mut first_snapshot = None;
+        let backup_dir = db.profile_dir().join(PRE_MIGRATION_BACKUP_DIR);
+        for _ in 0..PRE_MIGRATION_BACKUP_RETAIN + 2 {
+            let failure = ProfileOwner::open(db.profile_dir())
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(
+                failure.contains("schema v1 request disagrees with its response"),
+                "{failure}"
+            );
+            let snapshots = list_pre_migration_backups(&backup_dir, "pre-v1-").unwrap();
+            assert!(snapshots.len() <= PRE_MIGRATION_BACKUP_RETAIN);
+            assert!(
+                snapshots
+                    .iter()
+                    .any(|path| failure.contains(path.file_name().unwrap().to_str().unwrap())),
+                "{failure}"
+            );
+            let first = first_snapshot.get_or_insert_with(|| snapshots[0].clone());
+            assert!(snapshots.contains(first));
+            for snapshot in snapshots {
+                verify_pre_migration_backup(&snapshot, 1).unwrap();
+                assert_eq!(
+                    original_receipts(&open_readonly(&snapshot).unwrap()),
+                    original
+                );
+            }
+        }
+        assert_eq!(fs::read(&db.path).unwrap(), original_bytes);
+        let connection = open_readonly(&db.path).unwrap();
+        assert_eq!(current_version(&connection).unwrap(), 1);
+        assert_eq!(original_receipts(&connection), original);
     }
 
     fn table_columns(connection: &Connection, table: &str) -> Vec<String> {

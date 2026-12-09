@@ -9,25 +9,84 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import type { CatalogResponse, CommittedEventDto, MutationResponse } from "../api/client";
-import { hasStoredToken } from "../api/client";
+import type {
+  AppSettingsResponse,
+  CatalogResponse,
+  CommittedEventDto,
+  MutationResponse,
+  PatchSettingsRequest,
+} from "../api/client";
+import {
+  getCredentialGeneration,
+  getSettings,
+  hasStoredToken,
+  NetworkError,
+  patchSettings,
+  undoOperation,
+} from "../api/client";
 import { useCatalog } from "../hooks/useCatalog";
-import { useMutations, type MutationPhase } from "../hooks/useMutations";
+import {
+  useMutations,
+  formatMutationError,
+  UNCONFIRMED_SAVE,
+  type ExecuteMutation,
+  type MutationOperation,
+  type MutationOutcome,
+  type MutationScope,
+} from "../hooks/useMutations";
+import type { LiveUpdatesState } from "../components/LiveUpdatesBanner";
 import { useToasts, type ShowToastOptions, type ToastEntry } from "../components/Toast";
 import { useSseSubscription } from "../hooks/useSseSubscription";
+import { RefreshCoalescer } from "../hooks/liveQuery";
+import { setConfirmedDateTimePreferences } from "../lib/dateTimePreferences";
+import { applyAppearance } from "../themes/manager";
+import { FormDraftProvider } from "./FormDrafts";
+
+export { useFormDraft } from "./FormDrafts";
 
 // Session undo/redo stacks: 50 entries max (per context map rule).
-// Server undo-of-undo is redo; the browser only stores operation IDs + labels.
+// Server undo-of-undo is redo. Order history by owner revision, not reply arrival.
 const MAX_HISTORY_STACK = 50;
+const GETTING_STARTED_DISMISSED = "junban.getting-started.v1.dismissed";
+
+function gettingStartedDismissed(): boolean {
+  try {
+    return localStorage.getItem(GETTING_STARTED_DISMISSED) === "1";
+  } catch {
+    return false;
+  }
+}
 
 interface HistoryEntry {
   operationId: string;
   label: string;
+  revision: number;
+}
+
+type TaskEventHandler = (event: CommittedEventDto, provisional?: boolean) => void | Promise<void>;
+type TaskResyncHandler = (resetEpoch?: boolean) => void | Promise<void>;
+
+type MutationNotice = { message: string; href?: string; hrefLabel?: string };
+type MutationOptions = {
+  successToast?: string | ((receipt: MutationResponse) => MutationNotice);
+  undoLabel?: string;
+  replay?: boolean;
+  scope?: MutationScope;
+  onConfirmed?: (receipt: MutationResponse) => void;
+  onExpired?: (operationId: string) => void;
+  onOutcomeUnknown?: (operationId: string) => void | Promise<void>;
+};
+
+function addHistory(entries: HistoryEntry[], entry: HistoryEntry): HistoryEntry[] {
+  const at = entries.findIndex((other) => other.revision < entry.revision);
+  const index = at < 0 ? entries.length : at;
+  return [...entries.slice(0, index), entry, ...entries.slice(index)].slice(0, MAX_HISTORY_STACK);
 }
 
 export interface WorkspaceContextValue {
@@ -37,9 +96,14 @@ export interface WorkspaceContextValue {
   catalogError: string | null;
   refreshCatalog: () => void;
 
-  // Mutations
-  mutationPhase: MutationPhase;
-  mutationError: string | null;
+  showGettingStarted: boolean;
+  dismissGettingStarted: () => void;
+
+  // A late stream confirmation remains available for a returning form within its retry window.
+  mutationOperations: Readonly<Record<string, MutationOperation>>;
+  getMutationScope: () => MutationScope | null;
+  retryMutation: (operationId: string) => Promise<MutationOutcome>;
+  forgetMutation: (operationId: string) => void;
 
   // Undo / redo
   undoStack: HistoryEntry[];
@@ -56,25 +120,39 @@ export interface WorkspaceContextValue {
     kind: "success" | "error" | "info",
     message: string,
     options?: string | null | ShowToastOptions,
-  ) => void;
+  ) => string;
   dismissToast: (id: string) => void;
 
   // SSE
-  sseError: string | null;
+  liveUpdates: LiveUpdatesState;
+  retrySync: () => void;
+  /**
+   * After authoritative restore cutover (`restart_required: true`), suppress
+   * realtime terminal errors and disconnect the subscription until reload.
+   * The server is fail-closed; retry banners would contradict DataTab status.
+   */
+  enterRestartRequired: (reason: string, restored?: boolean) => void;
+  restartReason: string | null;
+  restartRequired: boolean;
 
   // Task event fan-out registration
-  registerTaskEventHandler: (handler: (event: CommittedEventDto) => void) => () => void;
-  registerTaskResyncHandler: (handler: () => void) => () => void;
+  registerTaskEventHandler: (handler: TaskEventHandler) => () => void;
+  registerTaskResyncHandler: (handler: TaskResyncHandler) => () => void;
+  refreshTaskViews: () => Promise<void>;
 
-  // Run a mutation with full tracking
+  submitMutation: (execute: ExecuteMutation, options?: MutationOptions) => Promise<MutationOutcome>;
   runMutation: (
-    execute: (operationId: string) => Promise<MutationResponse>,
-    options?: {
-      successToast?: string;
-      undoLabel?: string;
-      onOutcomeUnknown?: (operationId: string) => void | Promise<void>;
-    },
+    execute: ExecuteMutation,
+    options?: MutationOptions,
   ) => Promise<MutationResponse | null>;
+
+  // Settings (Phase 4)
+  settings: AppSettingsResponse | null;
+  settingsLoading: boolean;
+  settingsError: string | null;
+  refreshSettings: () => Promise<void>;
+  /** Persists a settings patch. Throws ApiError on validation/server failure. */
+  saveSettings: (patch: PatchSettingsRequest) => Promise<MutationResponse>;
 
   // Revision tracking
   revision: number;
@@ -82,9 +160,22 @@ export interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
+const RESTORED_NOTICE = "Your data was restored; unsaved changes were cleared.";
+
+function changesProjectProgress(event: CommittedEventDto): boolean {
+  return (
+    (event.event_type.startsWith("task.") && event.event_type !== "task.reordered") ||
+    event.event_type === "template.applied" ||
+    event.event_type === "import.applied" ||
+    (event.event_type === "operation.undone" &&
+      (event.resync.tasks || Boolean(event.affected.task_ids?.length)))
+  );
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const {
     catalog,
+    initialRevision: initialCatalogRevision,
     loading: catalogLoading,
     error: catalogError,
     refresh: refreshCatalog,
@@ -92,213 +183,462 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     requestResync: requestCatalogResync,
   } = useCatalog();
 
-  const { phase: mutationPhase, error: mutationError, run: runRaw, undo: undoRaw } = useMutations();
+  const pristineWorkspace = initialCatalogRevision === 0;
+  const [dismissedGettingStarted, setDismissedGettingStarted] = useState(gettingStartedDismissed);
+  const dismissGettingStarted = useCallback(() => {
+    setDismissedGettingStarted(true);
+    try {
+      localStorage.setItem(GETTING_STARTED_DISMISSED, "1");
+    } catch {
+      // Dismissal is still effective in this visit.
+    }
+  }, []);
   const { toasts, show: showToast, dismiss: dismissToast } = useToasts();
+  const [draftGeneration, setDraftGeneration] = useState(0);
+  const currentGeneration = useRef(0);
+  const resetDrafts = useCallback(() => {
+    setDraftGeneration(++currentGeneration.current);
+  }, []);
 
-  const [sseError, setSseError] = useState<string | null>(null);
+  const [liveUpdates, setLiveUpdates] = useState<LiveUpdatesState>("connected");
+  const reconnecting = useRef(false);
+  const [syncAttempt, setSyncAttempt] = useState(0);
+  const streamEpoch = useRef<string | null>(null);
+  const streamOpened = useRef(false);
+  const settingsEpoch = useRef(0);
+  const settingsRefresh = useRef(new RefreshCoalescer());
+  // Ref is the race-safe gate: terminal SSE callbacks can fire before React re-renders.
+  const restartRequiredRef = useRef(false);
+  const [restartReason, setRestartReason] = useState<string | null>(null);
+  const restartRequired = restartReason !== null;
+  const getMutationAuthority = useCallback(
+    () => ({
+      accepting:
+        draftGeneration === currentGeneration.current &&
+        hasStoredToken() &&
+        !restartRequiredRef.current,
+      credential: getCredentialGeneration(),
+      epoch: streamEpoch.current,
+      streamOpened: streamOpened.current,
+    }),
+    [draftGeneration],
+  );
+  const {
+    operations: mutationOperations,
+    run: runRaw,
+    retry: retryRaw,
+    forget: forgetMutation,
+    invalidateReplay,
+    acceptCommit,
+    getScope: getMutationScope,
+  } = useMutations(getMutationAuthority);
   const [revision, setRevision] = useState(0);
   const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
   const [redoStack, setRedoStack] = useState<HistoryEntry[]>([]);
+  const [settings, setSettings] = useState<AppSettingsResponse | null>(null);
+  const [settingsLoading, setSettingsLoading] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   // Refs keep toast/keyboard handlers on the latest stacks without stale closures.
   const undoStackRef = useRef(undoStack);
   const redoStackRef = useRef(redoStack);
   undoStackRef.current = undoStack;
   redoStackRef.current = redoStack;
+  const historyInFlight = useRef(new Set<string>());
+  const unknownHistory = useRef(new Set<string>());
+  const latestEdit = useRef(0);
+  const invalidateRedo = useCallback((revision: number) => {
+    latestEdit.current = Math.max(latestEdit.current, revision);
+    setRedoStack((prev) =>
+      prev.some((entry) => entry.revision < revision)
+        ? prev.filter((entry) => entry.revision >= revision)
+        : prev,
+    );
+  }, []);
 
   // Task event handler registry — views register/unregister as they mount.
-  const taskEventHandlersRef = useRef(new Set<(event: CommittedEventDto) => void>());
-  const taskResyncHandlersRef = useRef(new Set<() => void>());
+  const taskEventHandlersRef = useRef(new Set<TaskEventHandler>());
+  const taskResyncHandlersRef = useRef(new Set<TaskResyncHandler>());
 
-  const registerTaskEventHandler = useCallback((handler: (event: CommittedEventDto) => void) => {
+  const applySettingsPayload = useCallback((next: AppSettingsResponse) => {
+    setSettings(next);
+    // Immutable visual fixtures own their explicit theme/appearance presentation.
+    // Normal runtime still applies only the server-confirmed payload.
+    if (!__JUNBAN_QA__ || !new URLSearchParams(window.location.search).has("visual-fixture")) {
+      applyAppearance(next.appearance);
+    }
+    setConfirmedDateTimePreferences({
+      dateFormat: next.date_time.date_format,
+      timeFormat: next.date_time.time_format,
+    });
+  }, []);
+
+  const refreshSettingsStrict = useCallback(
+    async (resetEpoch = false) => {
+      if (!hasStoredToken()) return;
+      if (resetEpoch) {
+        settingsEpoch.current += 1;
+        settingsRefresh.current = new RefreshCoalescer();
+      }
+      const epoch = settingsEpoch.current;
+      await settingsRefresh.current.run(async () => {
+        setSettingsLoading(true);
+        setSettingsError(null);
+        try {
+          const next = await getSettings();
+          if (epoch === settingsEpoch.current) applySettingsPayload(next);
+        } catch (error) {
+          if (epoch !== settingsEpoch.current) return;
+          setSettingsError(error instanceof Error ? error.message : "Could not load settings");
+          throw error;
+        } finally {
+          if (epoch === settingsEpoch.current) setSettingsLoading(false);
+        }
+      });
+    },
+    [applySettingsPayload],
+  );
+
+  const refreshSettings = useCallback(async () => {
+    try {
+      await refreshSettingsStrict();
+    } catch {
+      // Ordinary refreshes expose errors in state; event-reset handling uses strict refresh.
+    }
+  }, [refreshSettingsStrict]);
+
+  useEffect(() => {
+    void refreshSettings();
+  }, [refreshSettings]);
+
+  const registerTaskEventHandler = useCallback((handler: TaskEventHandler) => {
     taskEventHandlersRef.current.add(handler);
     return () => {
       taskEventHandlersRef.current.delete(handler);
     };
   }, []);
 
-  const registerTaskResyncHandler = useCallback((handler: () => void) => {
+  const registerTaskResyncHandler = useCallback((handler: TaskResyncHandler) => {
     taskResyncHandlersRef.current.add(handler);
     return () => {
       taskResyncHandlersRef.current.delete(handler);
     };
   }, []);
 
-  const onTaskEvent = useCallback((event: CommittedEventDto) => {
-    setRevision((prev) => Math.max(prev, event.revision));
-    for (const handler of taskEventHandlersRef.current) {
-      handler(event);
-    }
+  const onTaskEvent = useCallback(async (event: CommittedEventDto) => {
+    await Promise.all([...taskEventHandlersRef.current].map((handler) => handler(event)));
   }, []);
 
-  const onCatalogEvent = useCallback(
+  const onTaskResync = useCallback(async (resetEpoch = false) => {
+    await Promise.all([...taskResyncHandlersRef.current].map((handler) => handler(resetEpoch)));
+  }, []);
+
+  const onSettingsEvent = useCallback(
     (event: CommittedEventDto) => {
-      setRevision((prev) => Math.max(prev, event.revision));
-      applyCatalogEventFn(event);
+      if (event.event_type === "settings.updated" || event.resync.settings) {
+        return refreshSettingsStrict();
+      }
     },
-    [applyCatalogEventFn],
+    [refreshSettingsStrict],
   );
 
-  const onTaskResync = useCallback(() => {
-    for (const handler of taskResyncHandlersRef.current) {
-      handler();
-    }
-  }, []);
-
-  const onCatalogResync = useCallback(() => {
-    requestCatalogResync();
-  }, [requestCatalogResync]);
-
   const onReconnect = useCallback(() => {
-    // On reconnect, SSE client sends Last-Event-ID for catch-up.
-    // If catch-up fails, the server sends sync.resync_required which triggers onTaskResync/onCatalogResync.
-    // Also force a catalog refresh as a safety net.
-    requestCatalogResync();
-  }, [requestCatalogResync]);
-
-  const onTerminalError = useCallback((message: string) => {
-    setSseError(message);
+    if (!restartRequiredRef.current && !reconnecting.current) setLiveUpdates("paused");
   }, []);
 
-  // SSE is enabled once we have a token and catalog has loaded at least once.
-  const sseEnabled = hasStoredToken();
+  const onConnected = useCallback(() => {
+    streamOpened.current = true;
+    reconnecting.current = false;
+    if (!restartRequiredRef.current) setLiveUpdates("connected");
+  }, []);
+
+  const observeEpoch = useCallback(
+    (epoch: string) => {
+      if (restartRequiredRef.current) return;
+      if (streamEpoch.current && streamEpoch.current !== epoch) {
+        streamOpened.current = false;
+        latestEdit.current = 0;
+        invalidateReplay();
+        unknownHistory.current.clear();
+        setUndoStack([]);
+        setRedoStack([]);
+        resetDrafts();
+        showToast("info", RESTORED_NOTICE);
+      }
+      streamEpoch.current = epoch;
+    },
+    [invalidateReplay, resetDrafts, showToast],
+  );
+
+  const onCheckpoint = useCallback(
+    (epoch: string, nextRevision: number) => {
+      observeEpoch(epoch);
+      setRevision(nextRevision);
+    },
+    [observeEpoch],
+  );
+
+  const retrySync = useCallback(() => {
+    if (restartRequiredRef.current || reconnecting.current) return;
+    reconnecting.current = true;
+    setLiveUpdates("reconnecting");
+    setSyncAttempt((attempt) => attempt + 1);
+  }, []);
+
+  const onTerminalError = useCallback(() => {
+    reconnecting.current = false;
+    if (!restartRequiredRef.current && hasStoredToken()) setLiveUpdates("paused");
+  }, []);
+
+  const enterRestartRequired = useCallback(
+    (reason: string, restored = false) => {
+      if (restartRequiredRef.current) return;
+      restartRequiredRef.current = true;
+      setUndoStack([]);
+      setRedoStack([]);
+      invalidateReplay();
+      resetDrafts();
+      setRestartReason(restored ? `${reason} ${RESTORED_NOTICE}` : reason);
+      setLiveUpdates("connected");
+    },
+    [invalidateReplay, resetDrafts],
+  );
+
+  // SSE is enabled once we have a token; disabled after restore restart-required cutover.
+  const sseEnabled = hasStoredToken() && !restartRequired;
+  const hasProjects = Boolean(catalog?.projects.length);
+  const onCatalogEvent = useCallback(
+    (event: CommittedEventDto) =>
+      hasProjects && changesProjectProgress(event)
+        ? requestCatalogResync()
+        : applyCatalogEventFn(event),
+    [hasProjects, requestCatalogResync, applyCatalogEventFn],
+  );
 
   useSseSubscription(
-    { onTaskEvent, onCatalogEvent, onTaskResync, onCatalogResync, onReconnect, onTerminalError },
-    revision,
+    {
+      onTaskEvent,
+      onCommit: acceptCommit,
+      onEpoch: observeEpoch,
+      onCatalogEvent,
+      onSettingsEvent,
+      onTaskResync,
+      onCatalogResync: requestCatalogResync,
+      onSettingsResync: refreshSettingsStrict,
+      onReconnect,
+      onConnected,
+      onCheckpoint,
+      onTerminalError,
+    },
+    syncAttempt,
     sseEnabled,
   );
 
-  /** Fan a committed event through task handlers, then catalog — same path as SSE. */
+  /** Receipts may refresh visible resources, but only the stream advances its checkpoint. */
   const applyOwnCommittedEvent = useCallback(
     (event: CommittedEventDto) => {
-      setRevision((prev) => Math.max(prev, event.revision));
       for (const handler of taskEventHandlersRef.current) {
-        handler(event);
+        void Promise.resolve(handler(event, true)).catch(() => undefined);
       }
-      if (event.resync.catalog) {
-        requestCatalogResync();
-      } else {
-        applyCatalogEventFn(event);
+      if (
+        event.resync.catalog ||
+        (hasProjects && changesProjectProgress(event)) ||
+        event.affected.project_ids?.length ||
+        event.affected.section_ids?.length ||
+        event.affected.tag_ids?.length ||
+        event.affected.template_ids?.length ||
+        event.affected.saved_filter_ids?.length
+      ) {
+        void requestCatalogResync().catch(() => undefined);
+      }
+      if (event.event_type === "settings.updated" || event.resync.settings) {
+        void refreshSettings();
       }
     },
-    [applyCatalogEventFn, requestCatalogResync],
+    [hasProjects, requestCatalogResync, refreshSettings],
   );
 
   /** One coalesced task + catalog resync after ambiguous network failure. */
   const resyncAfterOutcomeUnknown = useCallback(() => {
-    for (const handler of taskResyncHandlersRef.current) {
-      handler();
-    }
-    requestCatalogResync();
-  }, [requestCatalogResync]);
+    void onTaskResync().catch(() => undefined);
+    void requestCatalogResync().catch(() => undefined);
+  }, [onTaskResync, requestCatalogResync]);
+
+  const saveSettings = useCallback(
+    async (patch: PatchSettingsRequest): Promise<MutationResponse> => {
+      const outcome = await runRaw((operationId) => patchSettings(patch, operationId), {
+        onConfirmed: ({ event }, fromStream) => {
+          invalidateRedo(event.revision);
+          if (!fromStream) applyOwnCommittedEvent(event);
+        },
+        onOutcomeUnknown: () => {
+          resyncAfterOutcomeUnknown();
+          void refreshSettings();
+        },
+      });
+      if (outcome.status === "rejected") throw outcome.error;
+      if (outcome.status === "outcome-unknown") throw new NetworkError(UNCONFIRMED_SAVE, false);
+      // Appearance is applied from confirmed settings, never from the user's draft.
+      await refreshSettings();
+      return outcome.receipt;
+    },
+    [applyOwnCommittedEvent, invalidateRedo, refreshSettings, resyncAfterOutcomeUnknown, runRaw],
+  );
+
+  const submitMutation = useCallback(
+    (execute: ExecuteMutation, options?: MutationOptions): Promise<MutationOutcome> =>
+      runRaw(execute, {
+        replay: options?.replay,
+        scope: options?.scope,
+        onExpired: options?.onExpired,
+        onOutcomeUnknown: (operationId) => {
+          resyncAfterOutcomeUnknown();
+          void options?.onOutcomeUnknown?.(operationId);
+        },
+        onConfirmed: (receipt, fromStream) => {
+          const { event } = receipt;
+          invalidateRedo(event.revision);
+          const label = options?.undoLabel;
+          if (label) {
+            setUndoStack((prev) =>
+              addHistory(prev, {
+                operationId: event.operation_id,
+                revision: event.revision,
+                label,
+              }),
+            );
+          }
+          if (event.event_type === "task.created" && pristineWorkspace) dismissGettingStarted();
+
+          const notice =
+            typeof options?.successToast === "function"
+              ? options.successToast(receipt)
+              : options?.successToast
+                ? { message: options.successToast }
+                : null;
+          if (notice) {
+            showToast("success", notice.message, {
+              href: notice.href,
+              hrefLabel: notice.hrefLabel,
+              undoOperationId: label ? event.operation_id : undefined,
+            });
+          }
+          if (!fromStream) applyOwnCommittedEvent(event);
+          options?.onConfirmed?.(receipt);
+        },
+      }),
+    [
+      applyOwnCommittedEvent,
+      dismissGettingStarted,
+      invalidateRedo,
+      pristineWorkspace,
+      resyncAfterOutcomeUnknown,
+      runRaw,
+      showToast,
+    ],
+  );
+
+  const retryMutation = useCallback(
+    (operationId: string) => retryRaw(operationId, resyncAfterOutcomeUnknown),
+    [retryRaw, resyncAfterOutcomeUnknown],
+  );
 
   const runMutation = useCallback(
     async (
-      execute: (operationId: string) => Promise<MutationResponse>,
-      options?: {
-        successToast?: string;
-        undoLabel?: string;
-        onOutcomeUnknown?: (operationId: string) => void | Promise<void>;
-      },
+      execute: ExecuteMutation,
+      options?: MutationOptions,
     ): Promise<MutationResponse | null> => {
-      const result = await runRaw(execute, {
-        onOutcomeUnknown: async (operationId) => {
-          // Default: force authoritative task + catalog convergence. Keep the
-          // mutation phase as outcome-unknown (no invented optimistic state).
-          resyncAfterOutcomeUnknown();
-          await options?.onOutcomeUnknown?.(operationId);
-        },
-      });
-
-      if (result) {
-        // A new user mutation invalidates redo; undo of undo remains the only redo path.
-        setRedoStack([]);
-
-        // Track undo if label provided.
-        if (options?.undoLabel) {
-          setUndoStack((prev) => {
-            const entry: HistoryEntry = {
-              operationId: result.event.operation_id,
-              label: options.undoLabel!,
-            };
-            return [entry, ...prev].slice(0, MAX_HISTORY_STACK);
-          });
-        }
-
-        // Show success toast if requested.
-        if (options?.successToast) {
-          showToast(
-            "success",
-            options.successToast,
-            options?.undoLabel ? result.event.operation_id : undefined,
-          );
-        }
-
-        // Own mutation responses converge through the same handlers as SSE.
-        // Monotonic revision checks make a later SSE replay of the same event harmless.
-        applyOwnCommittedEvent(result.event);
+      const outcome = await submitMutation(execute, options);
+      if (outcome.status === "confirmed") return outcome.receipt;
+      if (!getMutationAuthority().accepting) return null;
+      if (options?.undoLabel && !options.onOutcomeUnknown) {
+        showToast(
+          "error",
+          `${options.undoLabel}: ${
+            outcome.status === "rejected" ? formatMutationError(outcome.error) : UNCONFIRMED_SAVE
+          }`,
+        );
       }
-
-      return result;
+      return null;
     },
-    [runRaw, showToast, applyOwnCommittedEvent, resyncAfterOutcomeUnknown],
+    [getMutationAuthority, showToast, submitMutation],
+  );
+
+  const changeHistory = useCallback(
+    async (direction: "undo" | "redo", targetId?: string) => {
+      const undoing = direction === "undo";
+      const stack = undoing ? undoStackRef.current : redoStackRef.current;
+      const entry = targetId ? stack.find((item) => item.operationId === targetId) : stack[0];
+      if (!entry || historyInFlight.current.has(entry.operationId)) return;
+      const { operationId: sourceId, label } = entry;
+      const verb = undoing ? "Undo" : "Redo";
+      if (unknownHistory.current.has(sourceId)) {
+        showToast("error", `${verb} ${label}: ${UNCONFIRMED_SAVE}`);
+        return;
+      }
+      historyInFlight.current.add(sourceId);
+      let outcome: MutationOutcome;
+      try {
+        outcome = await runRaw(
+          (operationId, epoch) => undoOperation(sourceId, operationId, epoch),
+          {
+            scope: getMutationScope() ?? undefined,
+            onOutcomeUnknown: resyncAfterOutcomeUnknown,
+            onConfirmed: ({ event }, fromStream) => {
+              unknownHistory.current.delete(sourceId);
+              const from = undoing ? setUndoStack : setRedoStack;
+              const to = undoing ? setRedoStack : setUndoStack;
+              from((prev) => prev.filter((item) => item.operationId !== sourceId));
+              if (!undoing || event.revision > latestEdit.current) {
+                to((prev) =>
+                  addHistory(prev, {
+                    operationId: event.operation_id,
+                    revision: event.revision,
+                    label,
+                  }),
+                );
+              }
+              showToast("info", `${undoing ? "Undone" : "Redone"}: ${label}`);
+              if (!fromStream) applyOwnCommittedEvent(event);
+            },
+          },
+        );
+      } finally {
+        historyInFlight.current.delete(sourceId);
+      }
+      if (outcome.status !== "confirmed" && getMutationAuthority().accepting) {
+        if (outcome.status === "outcome-unknown") {
+          for (const id of unknownHistory.current) {
+            if (
+              !undoStackRef.current.some((item) => item.operationId === id) &&
+              !redoStackRef.current.some((item) => item.operationId === id)
+            )
+              unknownHistory.current.delete(id);
+          }
+          unknownHistory.current.add(sourceId);
+        }
+        showToast(
+          "error",
+          `${verb} ${label}: ${
+            outcome.status === "rejected" ? formatMutationError(outcome.error) : UNCONFIRMED_SAVE
+          }`,
+        );
+      }
+    },
+    [
+      applyOwnCommittedEvent,
+      getMutationAuthority,
+      getMutationScope,
+      resyncAfterOutcomeUnknown,
+      runRaw,
+      showToast,
+    ],
   );
 
   const undo = useCallback(
-    async (sourceOperationId?: string): Promise<void> => {
-      const stack = undoStackRef.current;
-      const entry = sourceOperationId
-        ? stack.find((item) => item.operationId === sourceOperationId)
-        : stack[0];
-      // Toast may name an id; keyboard/palette undo the latest. Prefer the stack
-      // entry label when present; still attempt a named id that left the stack.
-      const targetId = sourceOperationId ?? entry?.operationId;
-      if (!targetId) return;
-      const label = entry?.label ?? "Action";
-
-      const result = await undoRaw(targetId, {
-        onOutcomeUnknown: async () => {
-          resyncAfterOutcomeUnknown();
-        },
-      });
-      if (result) {
-        // Remove the exact source entry (not merely the top) so older toasts work.
-        setUndoStack((prev) => prev.filter((item) => item.operationId !== targetId));
-        // Compensating receipt is redo authority (server undo-of-undo).
-        setRedoStack((prev) =>
-          [{ operationId: result.event.operation_id, label }, ...prev].slice(0, MAX_HISTORY_STACK),
-        );
-        showToast("info", `Undone: ${label}`);
-        applyOwnCommittedEvent(result.event);
-      }
-      // Outcome-unknown / error: leave both stacks untouched.
-    },
-    [undoRaw, showToast, applyOwnCommittedEvent, resyncAfterOutcomeUnknown],
+    (sourceOperationId?: string) => changeHistory("undo", sourceOperationId),
+    [changeHistory],
   );
-
-  const redo = useCallback(async (): Promise<void> => {
-    const entry = redoStackRef.current[0];
-    if (!entry) return;
-
-    const result = await undoRaw(entry.operationId, {
-      onOutcomeUnknown: async () => {
-        resyncAfterOutcomeUnknown();
-      },
-    });
-    if (result) {
-      setRedoStack((prev) => prev.slice(1));
-      // Redo's compensating receipt returns the action to undo authority.
-      setUndoStack((prev) =>
-        [{ operationId: result.event.operation_id, label: entry.label }, ...prev].slice(
-          0,
-          MAX_HISTORY_STACK,
-        ),
-      );
-      showToast("info", `Redone: ${entry.label}`);
-      applyOwnCommittedEvent(result.event);
-    }
-    // Outcome-unknown / error: leave both stacks untouched.
-  }, [undoRaw, showToast, applyOwnCommittedEvent, resyncAfterOutcomeUnknown]);
+  const redo = useCallback(() => changeHistory("redo"), [changeHistory]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
@@ -306,8 +646,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       catalogLoading,
       catalogError,
       refreshCatalog,
-      mutationPhase,
-      mutationError,
+      showGettingStarted: pristineWorkspace && !dismissedGettingStarted,
+      dismissGettingStarted,
+      mutationOperations,
+      getMutationScope,
+      retryMutation,
+      forgetMutation,
       undoStack,
       redoStack,
       canUndo: undoStack.length > 0,
@@ -317,10 +661,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       toasts,
       showToast,
       dismissToast,
-      sseError,
+      liveUpdates,
+      retrySync,
+      enterRestartRequired,
+      restartRequired,
+      restartReason,
       registerTaskEventHandler,
       registerTaskResyncHandler,
+      refreshTaskViews: onTaskResync,
       runMutation,
+      submitMutation,
+      settings,
+      settingsLoading,
+      settingsError,
+      refreshSettings,
+      saveSettings,
       revision,
     }),
     [
@@ -328,8 +683,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       catalogLoading,
       catalogError,
       refreshCatalog,
-      mutationPhase,
-      mutationError,
+      pristineWorkspace,
+      dismissedGettingStarted,
+      dismissGettingStarted,
+      mutationOperations,
+      getMutationScope,
+      retryMutation,
+      forgetMutation,
       undoStack,
       redoStack,
       undo,
@@ -337,15 +697,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       toasts,
       showToast,
       dismissToast,
-      sseError,
+      liveUpdates,
+      retrySync,
+      enterRestartRequired,
+      restartRequired,
+      restartReason,
       registerTaskEventHandler,
       registerTaskResyncHandler,
+      onTaskResync,
       runMutation,
+      submitMutation,
+      settings,
+      settingsLoading,
+      settingsError,
+      refreshSettings,
+      saveSettings,
       revision,
     ],
   );
 
-  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+  return (
+    <WorkspaceContext.Provider value={value}>
+      <FormDraftProvider key={draftGeneration}>{children}</FormDraftProvider>
+    </WorkspaceContext.Provider>
+  );
 }
 
 export function useWorkspace(): WorkspaceContextValue {

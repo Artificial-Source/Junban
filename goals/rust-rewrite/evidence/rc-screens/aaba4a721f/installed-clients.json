@@ -1,0 +1,47 @@
+{
+  "source": "aaba4a721f2429fc21a2635af606c7be25768962",
+  "binary_sha256": {
+    "installedDesktop": "9b861c47403cc849f63f50bbaf905d1284f840a3ac5b19c3bb2ad00c9177475f",
+    "installedPluginHost": "78f0087cab2d7046c11cfaf4f569ba775539fa0ee0fd10d483bc820cee9992fe",
+    "installedCli": "4bc8ea602df466b1f90f01a2a27d4c8805f3ea08a7eed0b7c258faeff0298364",
+    "installedMcp": "f275dd9a8fa133a1fbce01056e37ed0f075f2244a5dc76b08c4d72a17199c8f7"
+  },
+  "catalog": {
+    "before_plugin": {
+      "cli_tools_sha256": "4b2e36da218d463a32b00426304cb86d930da5c3f41257e41567fcda828ef51c",
+      "mcp_tools": 75,
+      "mcp_tools_sha256": "dc0e72dd6ca602b57caa2ce6f4003b1c3922da0ae5d2ba6ff86859bb668e52fd"
+    },
+    "after_plugin": {
+      "cli_tools_sha256": "4b2e36da218d463a32b00426304cb86d930da5c3f41257e41567fcda828ef51c",
+      "mcp_tools": 75,
+      "mcp_tools_sha256": "dc0e72dd6ca602b57caa2ce6f4003b1c3922da0ae5d2ba6ff86859bb668e52fd"
+    },
+    "matching_cli_and_scoped_mcp_read_names": 26
+  },
+  "timer": {
+    "plugin": "pomodoro",
+    "package_sha256": "829723f49e2ec911f93d40dfcc2664ee08f495f9e710d227434f07456e0d103b",
+    "metric": "25:00"
+  },
+  "local_discovery": {
+    "prompts_exercised": [
+      "plan-my-day",
+      "triage-inbox",
+      "weekly-review"
+    ],
+    "resources_seen": 6,
+    "matched_task_resource": true,
+    "eof_exit": 0
+  },
+  "credential": {
+    "sdk": "2.3.0",
+    "stdout_frames": 5,
+    "denial": "authentication_required",
+    "revision": 8
+  },
+  "owner_quit": {
+    "released_lock_and_listener": true,
+    "exit": 0
+  }
+}

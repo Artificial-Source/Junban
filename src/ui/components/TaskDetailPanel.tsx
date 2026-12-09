@@ -1,16 +1,5 @@
-/**
- * Task detail modal — wide desktop shell with Phase 2/3 editable fields.
- *
- * Shell: full-viewport on mobile, max-w-4xl two-column desktop panel,
- * Escape close, focus trap, and focus restoration. No per-field auto-save.
- *
- * Left: title, description, subtasks, relations, comments/activity.
- * Right: due/deadline, priority, labels, reminder, recurrence, duration, delete.
- * Phase 2 fields live in one draft and commit via a single PATCH on Save.
- * Comments / activity / relations stay as separate resource actions.
- * Phase 3 adds recurrence (draft Save) and reminder controls (dedicated API).
- */
-import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
+/** Task fields share one draft and Save; reminders, relationships and comments commit separately. */
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from "react";
 import {
   X,
   Trash2,
@@ -32,9 +21,15 @@ import {
   History,
   Pencil,
   Check,
+  Bot,
 } from "lucide-react";
 import type { TaskDto, TagDto, CommentDto, TaskActivityDto, RelationDto } from "../api/client";
 import {
+  ApiError,
+  NetworkError,
+  rescheduleReminder as rescheduleReminderApi,
+  dismissReminder as dismissReminderApi,
+  patchTask as patchTaskApi,
   getTask,
   listTasks,
   listTaskReminders,
@@ -44,30 +39,41 @@ import {
   generateOperationId,
   taskFromCommittedEvent,
   type ReminderOccurrenceDto,
+  type PatchTaskRequest,
+  type MutationResponse,
 } from "../api/client";
 import { calendarDayKey, formatRelativeDate, todayKey } from "../lib/dates";
 import { wouldCreateParentCycle } from "../lib/taskHierarchy";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useComments, useRelations, useTaskActivity } from "../hooks/useTaskDetail";
+import { parseRoute } from "../hooks/useRouting";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { requestNotificationPermissionNonBlocking } from "../hooks/useReminderDelivery";
+import { useFormDraft } from "../context/FormDrafts";
+import { requestNotificationPermission } from "../hooks/useReminderDelivery";
 import { formatRecurrenceLabel } from "../lib/recurrence";
-import { TaskMutationFeedback } from "./TaskMutationFeedback";
+import {
+  formatMutationError,
+  UNCONFIRMED_SAVE,
+  useSaveRecovery,
+  type MutationOutcome,
+} from "../hooks/useMutations";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { RecurrencePicker } from "./RecurrencePicker";
-import { buildTaskPatch, draftFromTask, type TaskDraft } from "./taskDraft";
+import { RecurrencePreview } from "./RecurrencePreview";
+import { formatReminderTime, ReminderSnooze } from "./ReminderSnooze";
+import {
+  buildTaskPatch,
+  draftFromTask,
+  localDateTimeInputFromInstant,
+  mergeTaskDraft,
+  sameTaskDraft,
+  type TaskDraft,
+} from "./taskDraft";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 const MarkdownPreview = lazy(() =>
   import("./MarkdownPreview").then((m) => ({ default: m.MarkdownPreview })),
 );
-
-function localDateTimeInputFromInstant(value: string | null | undefined): string {
-  if (!value) return "";
-  const instant = new Date(value);
-  if (Number.isNaN(instant.getTime())) return "";
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${instant.getFullYear()}-${pad(instant.getMonth() + 1)}-${pad(instant.getDate())}T${pad(instant.getHours())}:${pad(instant.getMinutes())}`;
-}
 
 function utcInstantFromLocalDateTimeInput(value: string, currentInstant?: string | null): string {
   if (currentInstant && localDateTimeInputFromInstant(currentInstant) === value) {
@@ -78,28 +84,159 @@ function utcInstantFromLocalDateTimeInput(value: string, currentInstant?: string
 
 interface TaskDetailPanelProps {
   task: TaskDto;
+  authorityEpoch?: number;
+  initialFocus?: "subtask";
   onClose: () => void;
   /** Optional — full-page route can omit navigation chrome. */
   onOpenFullPage?: (taskId: string) => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
   /** Captured before the async detail load isolates the application shell. */
   returnFocusTo?: HTMLElement | null;
+  returnFocusFallback?: HTMLElement | null;
+  page?: boolean;
   /** Enter Focus Mode for this task (`?focus=1`). */
   onEnterFocusMode?: (taskId: string) => void;
-  /** Preserve the pinned legacy presentation only for the explicit Phase 3 visual fixture. */
+  /** The caller owns navigation to chat for this task. */
+  onAskAi?: (taskId: string) => void;
+  /** Use the pinned screenshot layout only in the QA build. */
   phase3VisualFixture?: boolean;
+}
+
+const readyToSave = {
+  busy: false,
+  expired: false,
+  operationId: null as string | null,
+  notice: null as string | null,
+  value: null,
+  submitted: null,
+};
+const expiredSave = "Couldn’t confirm the save. Check your list before saving again.";
+const STATUS_LABELS: Record<TaskDto["status"], string> = {
+  pending: "To do",
+  completed: "Completed",
+  cancelled: "Cancelled",
+};
+
+function useDetailSave<T>(key: string, onSaved: (receipt: MutationResponse) => void) {
+  type State = Omit<typeof readyToSave, "value" | "submitted"> & {
+    value: T | null;
+    submitted: T | null;
+  };
+  const [state, setState, discard] = useFormDraft<State>(
+    key,
+    readyToSave,
+    (s) => s.busy || (!!s.operationId && !s.expired),
+  );
+  const { mutationOperations, forgetMutation } = useWorkspace();
+  const retryId = state.expired ? null : state.operationId;
+  const setValue = useCallback(
+    (value: T | null) => {
+      setState((s) => {
+        if (s.value === value) return s;
+        if (!s.busy && (!s.operationId || s.expired)) {
+          return value === null ? readyToSave : { ...readyToSave, value };
+        }
+        return { ...s, value };
+      });
+    },
+    [setState],
+  );
+  const onExpired = (id: string) =>
+    setState((s) =>
+      s.operationId === id && !s.expired
+        ? { ...s, busy: false, expired: true, notice: expiredSave }
+        : s,
+    );
+  const onConfirmed = (receipt: MutationResponse) => {
+    const id = receipt.event.operation_id;
+    let matched = false;
+    setState((s) => {
+      if (s.operationId !== id) return s;
+      matched = true;
+      return s.value === null || s.value === s.submitted
+        ? readyToSave
+        : { ...readyToSave, value: s.value };
+    });
+    if (matched) {
+      forgetMutation(id);
+      onSaved(receipt);
+    }
+  };
+  useSaveRecovery(
+    retryId ? mutationOperations[retryId] : undefined,
+    !!retryId && !state.busy,
+    onConfirmed,
+    () => {
+      if (retryId) onExpired(retryId);
+    },
+  );
+  return {
+    ...state,
+    operationId: retryId,
+    setValue,
+    discardIfIdle: () => {
+      if (!state.busy && !state.operationId) discard();
+    },
+    onConfirmed,
+    onExpired,
+    dispatched: (id: string) =>
+      setState((s) => (s.operationId === id ? s : { ...s, operationId: id, submitted: s.value })),
+    start: () =>
+      setState((s) => ({ ...s, operationId: retryId, expired: false, busy: true, notice: null })),
+    rebase: () => setState((s) => ({ ...s, operationId: null, submitted: null })),
+    finish: () => setState((s) => (s.busy ? { ...s, busy: false } : s)),
+    settle(result: MutationOutcome) {
+      if (result.status === "confirmed") {
+        onConfirmed(result.receipt);
+      } else if (result.status === "rejected") {
+        setState((s) => ({
+          ...readyToSave,
+          value: s.value,
+          notice: formatMutationError(result.error),
+        }));
+      } else {
+        setState((s) =>
+          s.operationId === result.operationId && !s.expired
+            ? { ...s, busy: false, notice: UNCONFIRMED_SAVE }
+            : s,
+        );
+      }
+    },
+  };
 }
 
 export function TaskDetailPanel({
   task,
+  authorityEpoch = 0,
+  initialFocus,
   onClose,
   onOpenFullPage,
+  onPrevious,
+  onNext,
   returnFocusTo,
+  returnFocusFallback,
+  page = false,
   onEnterFocusMode,
-  phase3VisualFixture = false,
+  onAskAi,
+  phase3VisualFixture: qaPhase3 = false,
 }: TaskDetailPanelProps) {
-  const { catalog, mutationPhase, mutationError, revision } = useWorkspace();
+  const phase3VisualFixture = __JUNBAN_QA__ && qaPhase3;
   const {
-    patchTask,
+    catalog,
+    revision,
+    settings,
+    submitMutation,
+    retryMutation,
+    getMutationScope,
+    refreshTaskViews,
+    showToast,
+  } = useWorkspace();
+  const confirmBeforeDelete = settings?.task_defaults.confirm_before_delete ?? true;
+  const focusModeEnabled = settings?.features.focus_mode_enabled ?? false;
+  const workflow = settings?.workflow;
+  const discussionId = workflow?.comments_enabled ? task.id : null;
+  const {
     deleteTask,
     completeTask,
     uncompleteTask,
@@ -109,28 +246,44 @@ export function TaskDetailPanel({
     moveTask,
     addRelation,
     removeRelation,
-    rescheduleReminder,
-    dismissReminder,
   } = useTaskMutations();
-  const { comments, loading: commentsLoading, reload: reloadComments } = useComments(task.id);
+  const { comments, loading: commentsLoading, reload: reloadComments } = useComments(discussionId);
   const { blocks, blockedBy, reload: reloadRelations } = useRelations(task.id);
-  const { activity, reload: reloadActivity } = useTaskActivity(task.id);
+  const { activity, reload: reloadActivity } = useTaskActivity(discussionId);
 
   const reloadCommentsAndActivity = useCallback(() => {
     void reloadComments();
     void reloadActivity();
   }, [reloadComments, reloadActivity]);
 
-  // Committed source of truth for the open task. Draft is independent until Save/Reload.
-  const [committed, setCommitted] = useState<TaskDto>(task);
-  const [draft, setDraft] = useState<TaskDraft>(() => draftFromTask(task));
-  const [stale, setStale] = useState(false);
+  const [committed, setCommitted] = useState(task);
+  const adoptReceipt = (receipt: MutationResponse) => {
+    const snapshot = taskFromCommittedEvent(receipt.event);
+    if (snapshot)
+      setCommitted((current) =>
+        current.id === snapshot.id && current.revision <= snapshot.revision ? snapshot : current,
+      );
+  };
   const [editingDescription, setEditingDescription] = useState(false);
-  const [pending, setPending] = useState(false);
+  const editSave = useDetailSave<{ base: TaskDraft; draft: TaskDraft }>(
+    `task:${task.id}:edit`,
+    (receipt) => {
+      setEditingDescription(false);
+      adoptReceipt(receipt);
+    },
+  );
+  const { value: changes, setValue: setChanges } = editSave;
+  const latestDraft = draftFromTask(committed);
+  const base = changes?.base ?? latestDraft;
+  const localDraft = changes?.draft ?? latestDraft;
+  const { draft, base: editBase, conflicts } = mergeTaskDraft(base, localDraft, latestDraft);
+  const [pendingAction, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const savingEdit = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [activeTab, setActiveTab] = useState<"comments" | "activity">("comments");
   const [newComment, setNewComment] = useState("");
+  const [commentEdits, setCommentEdits] = useState<Record<string, string>>({});
   const [parent, setParent] = useState<TaskDto | null>(null);
   const [subtasks, setSubtasks] = useState<TaskDto[]>([]);
   const [parentSearch, setParentSearch] = useState("");
@@ -138,7 +291,7 @@ export function TaskDetailPanel({
   const [parentSearching, setParentSearching] = useState(false);
   const [showParentSearch, setShowParentSearch] = useState(false);
   const [subtaskTitle, setSubtaskTitle] = useState("");
-  const [fixtureAddingSubtask, setFixtureAddingSubtask] = useState(false);
+  const [fixtureAddingSubtask, setFixtureAddingSubtask] = useState(initialFocus === "subtask");
   const [relSearch, setRelSearch] = useState("");
   const [relResults, setRelResults] = useState<TaskDto[]>([]);
   const [relSearching, setRelSearching] = useState(false);
@@ -147,99 +300,100 @@ export function TaskDetailPanel({
   const [relationTitles, setRelationTitles] = useState<Map<string, string>>(new Map());
   const [resourceError, setResourceError] = useState<string | null>(null);
   const [showRecurrencePicker, setShowRecurrencePicker] = useState(false);
-  const [reminderInput, setReminderInput] = useState(() =>
-    localDateTimeInputFromInstant(task.remind_at),
-  );
+  const reminderSave = useDetailSave<string>(`task:${task.id}:reminder`, adoptReceipt);
+  const committedReminder = localDateTimeInputFromInstant(committed.remind_at);
+  const reminderInput = reminderSave.value ?? committedReminder;
   const [reminderOccurrences, setReminderOccurrences] = useState<ReminderOccurrenceDto[]>([]);
   const [reminderError, setReminderError] = useState<string | null>(null);
+  const reminderSaving = useRef(false);
+  const reminderTrigger = useRef<HTMLButtonElement>(null);
+  const recurrenceTrigger = useRef<HTMLButtonElement>(null);
   const [subtasksExpanded, setSubtasksExpanded] = useState(true);
   const [editingReminder, setEditingReminder] = useState(false);
 
   const titleRef = useRef<HTMLInputElement>(null);
+  const subtaskRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
-  const acceptNextCommittedRef = useRef(false);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const committedRef = useRef(committed);
-  committedRef.current = committed;
+  const edit = { committed, base: editBase, draft };
+  const editRef = useRef(edit);
+  const lastAuthorityEpoch = useRef(authorityEpoch);
+  useLayoutEffect(() => {
+    editRef.current = edit;
+  });
+  const publishEdit = useCallback(
+    (next: typeof edit) => {
+      editRef.current = next;
+      setCommitted(next.committed);
+      setChanges(
+        sameTaskDraft(next.base, next.draft) ? null : { base: next.base, draft: next.draft },
+      );
+    },
+    [setChanges],
+  );
+  const adoptSnapshot = useCallback(
+    (next: TaskDto, allowLowerRevision = false) => {
+      const current = editRef.current;
+      if (next.id !== current.committed.id) return;
+      if (next === current.committed) return;
+      if (!allowLowerRevision && next.revision < current.committed.revision) return;
+      const latest = draftFromTask(next);
+      const merged = mergeTaskDraft(current.base, current.draft, latest);
+      publishEdit({ committed: next, base: merged.base, draft: merged.draft });
+    },
+    [publishEdit],
+  );
 
-  // Full reset only when the opened task identity changes.
+  const unconfirmedEdit = editSave.operationId;
+  const pending = pendingAction || editSave.busy;
+  const unconfirmedReminder = reminderSave.operationId;
+  const savingReminder = reminderSave.busy;
+  const closeDetails = () => {
+    editSave.discardIfIdle();
+    reminderSave.discardIfIdle();
+    onClose();
+  };
+  const checkList = () => {
+    void refreshTaskViews().catch(() =>
+      setError("Couldn’t refresh the list. Check it before saving again."),
+    );
+    onClose();
+  };
+
+  // Only the shell's fenced prop may replace a snapshot with a lower revision.
   useEffect(() => {
-    setCommitted(task);
-    setDraft(draftFromTask(task));
-    setStale(false);
-    setError(null);
-    setEditingDescription(false);
-    setConfirmDelete(false);
-    setNewComment("");
-    setParentSearch("");
-    setParentResults([]);
-    setShowParentSearch(false);
-    setSubtaskTitle("");
-    setFixtureAddingSubtask(false);
-    setRelSearch("");
-    setRelResults([]);
-    setShowRelSearch(false);
-    setRelationTitles(new Map());
-    setResourceError(null);
-    setSubtasksExpanded(true);
-    setEditingReminder(false);
-    acceptNextCommittedRef.current = false;
-  }, [task.id]); // eslint-disable-line react-hooks/exhaustive-deps -- identity-only reset
+    const restored = lastAuthorityEpoch.current !== authorityEpoch;
+    lastAuthorityEpoch.current = authorityEpoch;
+    adoptSnapshot(task, restored);
+  }, [adoptSnapshot, authorityEpoch, task]);
 
-  // When the parent pushes a newer committed snapshot for the same task:
-  // - after our own successful Save, accept it and reset the draft
-  // - if the draft is dirty, keep it and show a stale notice (no silent merge)
-  // - if clean, adopt the remote fields
-  useEffect(() => {
-    if (task.id !== committedRef.current.id) return;
-    if (
-      task.revision === committedRef.current.revision &&
-      task.updated_at === committedRef.current.updated_at
-    ) {
-      return;
-    }
-
-    if (acceptNextCommittedRef.current) {
-      acceptNextCommittedRef.current = false;
-      setCommitted(task);
-      setDraft(draftFromTask(task));
-      setStale(false);
-      return;
-    }
-
-    const dirty = buildTaskPatch(committedRef.current, draftRef.current) !== null;
-    setCommitted(task);
-    if (dirty) {
-      setStale(true);
-    } else {
-      setDraft(draftFromTask(task));
-      setStale(false);
-    }
-  }, [task]);
-
-  // Keep keyboard focus within the modal and return it to the control that opened it.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (page) return;
     openerRef.current =
       returnFocusTo ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    titleRef.current?.focus();
+  }, []); // Capture the original opener before moving focus.
+
+  useLayoutEffect(() => {
+    (initialFocus === "subtask" ? subtaskRef : titleRef).current?.focus();
+  }, [task.id, initialFocus]);
+
+  useEffect(() => {
+    if (page) return;
     return () => {
       const opener = openerRef.current;
       // The shell releases `inert` in the same commit; restore afterward so
       // browsers do not reject focus while the opener is still isolated.
       queueMicrotask(() => {
-        if (opener?.isConnected) opener.focus();
+        const fallback = returnFocusFallback;
+        const target = opener?.isConnected && !opener.closest("[inert]") ? opener : fallback;
+        if (target?.isConnected && !target.closest("[inert]")) {
+          target.focus({ preventScroll: true });
+        }
       });
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- opener is captured exactly once at mount
+  }, []); // Restore only when the panel unmounts.
 
-  useEffect(() => {
-    titleRef.current?.focus();
-  }, [task.id]);
-
-  // Focused hierarchy context — parent via getTask, children via parent_id query.
   useEffect(() => {
     let cancelled = false;
 
@@ -269,7 +423,6 @@ export function TaskDetailPanel({
     };
   }, [task.id, task.parent_id, revision]);
 
-  // Resolve relation endpoint titles with focused getTask calls (bounded set).
   useEffect(() => {
     let cancelled = false;
     const ids = new Set<string>();
@@ -374,10 +527,10 @@ export function TaskDetailPanel({
   }, [showRelSearch, relSearch, committed.id, blocks, blockedBy]);
 
   const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (confirmDelete) return;
+    if (page || confirmDelete || event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      onClose();
+      closeDetails();
       return;
     }
     if (event.key !== "Tab" || !dialogRef.current) return;
@@ -403,51 +556,112 @@ export function TaskDetailPanel({
     }
   };
 
-  const updateDraft = useCallback(<K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) => {
-    setDraft((prev) => ({ ...prev, [key]: value }));
-  }, []);
+  const updateDraft = useCallback(
+    <K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) => {
+      const current = editRef.current;
+      publishEdit({ ...current, draft: { ...current.draft, [key]: value } });
+    },
+    [publishEdit],
+  );
 
-  const handleReloadCommitted = () => {
-    setDraft(draftFromTask(committed));
-    setStale(false);
+  const updateDeadline = (input: string) => {
+    const original = editRef.current.base.deadline;
+    updateDraft(
+      "deadline",
+      input === localDateTimeInputFromInstant(original)
+        ? original
+        : input
+          ? new Date(input).toISOString()
+          : "",
+    );
+  };
+
+  const resolveConflicts = (keepMine: boolean) => {
+    const resolved = { ...draft };
+    const accept = <K extends keyof TaskDraft>(key: K) => {
+      resolved[key] = latestDraft[key];
+    };
+    if (!keepMine) for (const key of conflicts) accept(key);
+    publishEdit({ committed, base: latestDraft, draft: resolved });
     setError(null);
-    setEditingDescription(false);
   };
 
   const handleSave = async () => {
-    if (pending) return;
-    const trimmedTitle = draft.title.trim();
-    if (!trimmedTitle) {
+    if (pending || savingEdit.current || (!unconfirmedEdit && conflicts.length)) return;
+    if (!unconfirmedEdit && !draft.title.trim()) {
       setError("Title must not be empty.");
       return;
     }
-    const patch = buildTaskPatch(committed, { ...draft, title: trimmedTitle });
-    if (!patch) {
-      setError(null);
-      return;
-    }
-    setPending(true);
+    const patch = buildTaskPatch(committed, draft);
+    if (!patch && !unconfirmedEdit) return;
+    const scope = getMutationScope();
+    const submit = (body: PatchTaskRequest, revision: number) => {
+      const guarded = { ...body, expected_revision: revision };
+      return submitMutation(
+        async (operationId, epoch) => {
+          editSave.dispatched(operationId);
+          const receipt = await patchTaskApi(committed.id, guarded, operationId, epoch);
+          if (taskFromCommittedEvent(receipt.event)?.id !== committed.id) {
+            throw new NetworkError(UNCONFIRMED_SAVE, false);
+          }
+          return receipt;
+        },
+        {
+          replay: true,
+          onConfirmed: editSave.onConfirmed,
+          onExpired: editSave.onExpired,
+          scope: scope ?? undefined,
+          undoLabel: "Edit task",
+          successToast: "Task updated",
+        },
+      );
+    };
+
+    savingEdit.current = true;
+    editSave.start();
     setError(null);
     try {
-      const result = await patchTask(committed.id, patch);
-      if (!result) {
-        setError("Could not save changes.");
-      } else {
-        setEditingDescription(false);
-        // Accept the next authoritative snapshot for this panel (from response or fan-out).
-        acceptNextCommittedRef.current = true;
-        const snapshot = taskFromCommittedEvent(result.event);
-        if (snapshot) {
-          acceptNextCommittedRef.current = false;
-          setCommitted(snapshot);
-          setDraft(draftFromTask(snapshot));
-          setStale(false);
+      let result: MutationOutcome;
+      if (unconfirmedEdit) {
+        result = await retryMutation(unconfirmedEdit);
+      } else if (patch) {
+        result = await submit(patch, committed.revision);
+        if (
+          result.status === "rejected" &&
+          scope &&
+          result.error instanceof ApiError &&
+          result.error.status === 409 &&
+          result.error.code === "conflict"
+        ) {
+          editSave.rebase();
+          const latest = await getTask(committed.id);
+          if (
+            latest.revision !== committed.revision &&
+            editRef.current.committed.id === committed.id
+          ) {
+            adoptSnapshot(latest);
+            const current = editRef.current;
+            const merged = mergeTaskDraft(
+              current.base,
+              current.draft,
+              draftFromTask(current.committed),
+            );
+            if (merged.conflicts.length > 0) return;
+            const next = buildTaskPatch(current.committed, merged.draft);
+            if (!next) return;
+            result = await submit(next, current.committed.revision);
+          }
         }
+      } else {
+        return;
       }
+      if (editRef.current.committed.id !== committed.id) return;
+      editSave.settle(result);
     } catch {
       setError("Could not save changes.");
     } finally {
-      setPending(false);
+      savingEdit.current = false;
+      editSave.finish();
     }
   };
 
@@ -601,10 +815,6 @@ export function TaskDetailPanel({
   const titleOf = (id: string) => relationTitles.get(id) ?? id;
 
   useEffect(() => {
-    setReminderInput(localDateTimeInputFromInstant(committed.remind_at));
-  }, [committed.id, committed.remind_at]);
-
-  useEffect(() => {
     let cancelled = false;
     void listTaskReminders(committed.id)
       .then((response) => {
@@ -618,70 +828,65 @@ export function TaskDetailPanel({
     };
   }, [committed.id, committed.remind_at, revision]);
 
-  const handleSaveReminder = async () => {
-    const trimmed = reminderInput.trim();
-    if (!trimmed) return;
+  const saveReminder = async (instant: string | null, snoozing = false) => {
+    if (reminderSaving.current) return;
+    reminderSaving.current = true;
+    reminderSave.start();
     setReminderError(null);
-    setPending(true);
+    const taskId = committed.id;
     try {
-      requestNotificationPermissionNonBlocking();
-      const iso = utcInstantFromLocalDateTimeInput(trimmed, committed.remind_at);
-      const result = await rescheduleReminder(committed.id, iso);
-      if (result === null) {
-        setReminderError("The reminder could not be scheduled.");
-        return;
-      }
-      const next = taskFromCommittedEvent(result.event) ?? (await getTask(committed.id));
-      if (next) setCommitted(next);
+      const body = instant ? { remind_at: instant } : null;
+      const result = unconfirmedReminder
+        ? await retryMutation(unconfirmedReminder)
+        : await submitMutation(
+            async (operationId, epoch) => {
+              reminderSave.dispatched(operationId);
+              const receipt = body
+                ? await rescheduleReminderApi(taskId, body, operationId, epoch)
+                : await dismissReminderApi(taskId, operationId, epoch);
+              if (taskFromCommittedEvent(receipt.event)?.id !== taskId) {
+                throw new NetworkError(UNCONFIRMED_SAVE, false);
+              }
+              return receipt;
+            },
+            {
+              replay: true,
+              onConfirmed: reminderSave.onConfirmed,
+              onExpired: reminderSave.onExpired,
+              undoLabel: snoozing ? "Snooze reminder" : instant ? "Set reminder" : "Clear reminder",
+              successToast: (receipt) => {
+                const scheduled = taskFromCommittedEvent(receipt.event)?.remind_at;
+                return {
+                  message:
+                    snoozing && scheduled
+                      ? `Reminder moved to ${formatReminderTime(new Date(scheduled))}. The due date hasn’t changed.`
+                      : scheduled
+                        ? "Reminder scheduled"
+                        : "Reminder cleared",
+                };
+              },
+            },
+          );
+      if (editRef.current.committed.id !== taskId) return;
+      reminderSave.settle(result);
+    } catch {
+      setReminderError("The reminder could not be saved.");
+    } finally {
+      reminderSaving.current = false;
+      reminderSave.finish();
+    }
+  };
+
+  const handleSaveReminder = () => {
+    if (!reminderInput.trim() || reminderSaving.current || unconfirmedReminder) return;
+    try {
+      const iso = utcInstantFromLocalDateTimeInput(reminderInput.trim(), committed.remind_at);
+      void requestNotificationPermission();
+      void saveReminder(iso);
     } catch (caught) {
       setReminderError(
         caught instanceof Error ? caught.message : "The reminder could not be scheduled.",
       );
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const handleClearReminder = async () => {
-    setReminderError(null);
-    setPending(true);
-    try {
-      const result = await dismissReminder(committed.id);
-      if (result === null) {
-        setReminderError("The reminder could not be cleared.");
-        return;
-      }
-      setReminderInput("");
-      const next = taskFromCommittedEvent(result.event) ?? (await getTask(committed.id));
-      if (next) setCommitted(next);
-    } catch (caught) {
-      setReminderError(
-        caught instanceof Error ? caught.message : "The reminder could not be cleared.",
-      );
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const handleSnoozeReminder = async (minutes: number) => {
-    setReminderError(null);
-    setPending(true);
-    try {
-      const base = committed.remind_at ? new Date(committed.remind_at) : new Date();
-      base.setMinutes(base.getMinutes() + minutes);
-      const result = await rescheduleReminder(committed.id, base.toISOString(), "Snooze reminder");
-      if (result === null) {
-        setReminderError("The reminder could not be snoozed.");
-        return;
-      }
-      const next = taskFromCommittedEvent(result.event) ?? (await getTask(committed.id));
-      if (next) setCommitted(next);
-    } catch (caught) {
-      setReminderError(
-        caught instanceof Error ? caught.message : "The reminder could not be snoozed.",
-      );
-    } finally {
-      setPending(false);
     }
   };
 
@@ -690,9 +895,34 @@ export function TaskDetailPanel({
   const isCompleted = committed.status === "completed";
   const isCancelled = committed.status === "cancelled";
   const draftDirty = buildTaskPatch(committed, draft) !== null;
+  function setCommentEdit(id: string, value?: string) {
+    setCommentEdits((current) => {
+      const next = { ...current };
+      if (value === undefined) delete next[id];
+      else next[id] = value;
+      return next;
+    });
+  }
+  const hiddenDrafts = Object.entries(commentEdits).filter(
+    ([id]) => !discussionId || !comments.some((comment) => comment.id === id),
+  );
+  if (!discussionId && newComment.trim()) hiddenDrafts.push(["new", newComment]);
+  const navBlocked = Boolean(
+    draftDirty ||
+    pending ||
+    savingReminder ||
+    unconfirmedEdit ||
+    unconfirmedReminder ||
+    reminderInput !== committedReminder ||
+    conflicts.length ||
+    newComment.trim() ||
+    Object.keys(commentEdits).length ||
+    subtaskTitle.trim(),
+  );
 
   const project = catalog?.projects.find((p) => p.id === committed.project_id) ?? null;
-  const section = catalog?.sections.find((s) => s.id === committed.section_id) ?? null;
+  const section =
+    workflow?.sections_enabled && catalog?.sections.find((s) => s.id === committed.section_id);
   const taskTags = draft.tag_ids
     .map((tagId) => (catalog?.tags ?? []).find((tag) => tag.id === tagId))
     .filter((tag): tag is NonNullable<typeof tag> => Boolean(tag));
@@ -725,20 +955,32 @@ export function TaskDetailPanel({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 animate-fade-in"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Task: ${committed.title}`}
-        onClick={onClose}
-        onKeyDown={handleDialogKeyDown}
+        className={
+          page
+            ? "w-full"
+            : "fixed inset-0 z-50 flex items-center justify-center bg-black/50 animate-fade-in"
+        }
+        role={page ? undefined : "dialog"}
+        aria-modal={page ? undefined : true}
+        aria-label={page ? undefined : `Task: ${committed.title}`}
+        onClick={page ? undefined : closeDetails}
+        onKeyDown={page ? undefined : handleDialogKeyDown}
       >
         <div
           ref={dialogRef}
           data-testid="task-detail-surface"
-          className="fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full min-w-0 flex-col overflow-hidden border border-border bg-surface shadow-xl animate-slide-up-fade md:relative md:inset-auto md:mx-4 md:h-[85dvh] md:max-h-[85dvh] md:max-w-4xl md:rounded-lg md:animate-scale-fade-in"
+          className={
+            page
+              ? "flex min-h-0 w-full flex-col overflow-hidden rounded-lg border border-border bg-surface"
+              : "fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full min-w-0 flex-col overflow-hidden border border-border bg-surface shadow-xl animate-slide-up-fade md:relative md:inset-auto md:mx-4 md:h-[85dvh] md:max-h-[85dvh] md:max-w-4xl md:rounded-lg md:animate-scale-fade-in"
+          }
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Header — full width */}
+          {page && (
+            <h1 id={VIEW_HEADING_ID} className="sr-only">
+              {committed.title}
+            </h1>
+          )}
           <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-2 min-[240px]:px-3 min-[240px]:py-3 md:px-6">
             <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-on-surface-muted">
               <Inbox size={12} className="shrink-0" />
@@ -746,32 +988,45 @@ export function TaskDetailPanel({
               {section && <span className="text-on-surface-muted">/ {section.name}</span>}
             </span>
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
-              {onEnterFocusMode && committed.status === "pending" && (
+              {focusModeEnabled && onEnterFocusMode && committed.status === "pending" && (
                 <button
                   type="button"
                   onClick={() => onEnterFocusMode(committed.id)}
                   aria-label="Enter Focus Mode"
-                  className="sr-only"
+                  title="Enter Focus Mode"
+                  className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface"
                 >
-                  <Focus size={14} aria-hidden="true" />
-                  Focus
+                  <Focus size={16} aria-hidden="true" />
+                </button>
+              )}
+              {onAskAi && (
+                <button
+                  type="button"
+                  onClick={() => onAskAi(committed.id)}
+                  aria-label="Ask AI"
+                  title="Ask AI"
+                  className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface"
+                >
+                  <Bot size={16} aria-hidden="true" />
                 </button>
               )}
               <button
                 type="button"
-                disabled
+                disabled={!onPrevious || navBlocked}
+                onClick={onPrevious}
                 aria-label="Previous task"
-                title="Previous task navigation is unavailable"
-                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted"
+                title={navBlocked ? "Finish editing before switching tasks" : "Previous task"}
+                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted enabled:hover:bg-surface-tertiary disabled:opacity-50"
               >
                 <ChevronUp size={16} aria-hidden="true" />
               </button>
               <button
                 type="button"
-                disabled
+                disabled={!onNext || navBlocked}
+                onClick={onNext}
                 aria-label="Next task"
-                title="Next task navigation is unavailable"
-                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted"
+                title={navBlocked ? "Finish editing before switching tasks" : "Next task"}
+                className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted enabled:hover:bg-surface-tertiary disabled:opacity-50"
               >
                 <ChevronDown size={16} aria-hidden="true" />
               </button>
@@ -782,7 +1037,7 @@ export function TaskDetailPanel({
                     onOpenFullPage(committed.id);
                     onClose();
                   }}
-                  aria-label="Open task actions"
+                  aria-label="Open as full page"
                   className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface max-[239px]:hidden"
                   title="Open as full page"
                 >
@@ -791,7 +1046,7 @@ export function TaskDetailPanel({
               )}
               <button
                 type="button"
-                onClick={onClose}
+                onClick={closeDetails}
                 aria-label="Close task details"
                 className="ml-0.5 min-h-7 min-w-7 rounded-md p-2 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface min-[240px]:p-2.5 md:p-1.5"
               >
@@ -800,14 +1055,11 @@ export function TaskDetailPanel({
             </div>
           </div>
 
-          {/* Body — two columns on desktop */}
           <div
             data-testid="task-detail-scroll-region"
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden md:flex-row md:overflow-hidden"
           >
-            {/* Left column */}
             <div className="flex min-h-0 flex-none flex-col space-y-4 overflow-visible p-3 md:flex-1 md:overflow-auto md:p-6">
-              {/* Title */}
               <div className={`flex items-start ${phase3VisualFixture ? "mb-3" : ""}`}>
                 <input
                   ref={titleRef}
@@ -839,15 +1091,43 @@ export function TaskDetailPanel({
                   />
                 ) : (
                   <div
-                    onClick={() => setEditingDescription(true)}
+                    onClick={(event) => {
+                      const link =
+                        event.target instanceof Element && event.target.closest("a[href]");
+                      if (!(link instanceof HTMLAnchorElement)) {
+                        setEditingDescription(true);
+                        return;
+                      }
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey ||
+                        link.origin !== window.location.origin ||
+                        link.search
+                      )
+                        return;
+                      const route = parseRoute(
+                        link.pathname === "/" ? link.hash.slice(1) : link.pathname,
+                      );
+                      if (route?.name !== "task") return;
+                      if (navBlocked) {
+                        event.preventDefault();
+                        showToast("info", "Finish or discard your edits before switching tasks.");
+                      } else if (onOpenFullPage) {
+                        // A desktop fragment alone would leave this overlay over the new page.
+                        event.preventDefault();
+                        onOpenFullPage(route.taskId);
+                      }
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
+                      if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                         e.preventDefault();
                         setEditingDescription(true);
                       }
                     }}
-                    role="button"
-                    tabIndex={0}
+                    role={draft.description ? "group" : "button"}
+                    tabIndex={draft.description ? undefined : 0}
                     aria-label="Description"
                     className="prose-sm min-h-[88px] cursor-text rounded-xl border border-transparent px-0 py-2 text-sm text-on-surface"
                   >
@@ -867,7 +1147,7 @@ export function TaskDetailPanel({
                   <button
                     type="button"
                     onClick={() => setEditingDescription(true)}
-                    className="absolute top-0 right-0 rounded-md p-1 text-on-surface-muted opacity-0 transition-opacity hover:bg-surface-tertiary hover:text-on-surface group-hover/desc:opacity-100"
+                    className="absolute top-0 right-0 rounded-md p-1 text-on-surface-muted opacity-0 transition-opacity hover:bg-surface-tertiary hover:text-on-surface focus-visible:opacity-100 group-hover/desc:opacity-100"
                     title="Edit description"
                     aria-label="Edit description"
                   >
@@ -904,7 +1184,7 @@ export function TaskDetailPanel({
                       setSubtasksExpanded(true);
                       if (phase3VisualFixture) setFixtureAddingSubtask(true);
                       requestAnimationFrame(() => {
-                        document.getElementById("new-subtask-title")?.focus();
+                        subtaskRef.current?.focus();
                       });
                     }}
                     className="rounded p-1 text-on-surface-muted transition-colors hover:bg-accent-action/10 hover:text-accent-foreground-hover"
@@ -955,6 +1235,9 @@ export function TaskDetailPanel({
                             }`}
                           >
                             {sub.title}
+                            {sub.status === "completed" && (
+                              <span className="sr-only">, completed</span>
+                            )}
                           </button>
                         ) : (
                           <span
@@ -965,6 +1248,9 @@ export function TaskDetailPanel({
                             }
                           >
                             {sub.title}
+                            {sub.status === "completed" && (
+                              <span className="sr-only">, completed</span>
+                            )}
                           </span>
                         )}
                       </div>
@@ -975,7 +1261,7 @@ export function TaskDetailPanel({
                         onClick={() => {
                           setFixtureAddingSubtask(true);
                           requestAnimationFrame(() => {
-                            document.getElementById("new-subtask-title")?.focus();
+                            subtaskRef.current?.focus();
                           });
                         }}
                         className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-sm text-on-surface-muted hover:text-accent-foreground-hover"
@@ -992,6 +1278,7 @@ export function TaskDetailPanel({
                         </label>
                         <input
                           id="new-subtask-title"
+                          ref={subtaskRef}
                           type="text"
                           value={subtaskTitle}
                           onChange={(e) => setSubtaskTitle(e.target.value)}
@@ -1329,155 +1616,188 @@ export function TaskDetailPanel({
               )}
 
               {/* Comments & Activity */}
-              <div className="border-t border-border pt-4">
-                <div
-                  className="mb-3 flex min-w-0 flex-wrap gap-x-4 gap-y-1 border-b border-border"
-                  role="tablist"
-                >
+              {hiddenDrafts.map(([id, text]) => (
+                <div key={id} className="space-y-2 rounded-lg border border-border p-3 text-sm">
+                  <p className="text-on-surface-muted">Unsent comment draft</p>
+                  <p className="whitespace-pre-wrap wrap-anywhere">{text}</p>
                   <button
                     type="button"
-                    onClick={() => setActiveTab("comments")}
-                    aria-selected={activeTab === "comments"}
-                    role="tab"
-                    className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
-                      activeTab === "comments"
-                        ? "border-b-2 border-accent-action text-on-surface"
-                        : "text-on-surface-muted hover:text-on-surface"
-                    }`}
+                    className="rounded border border-border px-2 py-1 hover:bg-surface-secondary"
+                    disabled={pending}
+                    onClick={() => (id === "new" ? setNewComment("") : setCommentEdit(id))}
                   >
-                    <MessageSquare size={14} aria-hidden="true" />
-                    Comments
-                    {comments.length > 0 && (
-                      <span className="ml-0.5 text-xs text-on-surface-muted">
-                        ({comments.length})
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("activity");
-                      void reloadActivity();
-                    }}
-                    aria-selected={activeTab === "activity"}
-                    role="tab"
-                    className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
-                      activeTab === "activity"
-                        ? "border-b-2 border-accent-action text-on-surface"
-                        : "text-on-surface-muted hover:text-on-surface"
-                    }`}
-                  >
-                    <History size={14} aria-hidden="true" />
-                    Activity
+                    Discard comment draft
                   </button>
                 </div>
-
-                {activeTab === "comments" ? (
-                  <div>
-                    {commentsLoading === "loading" ? (
-                      <p className="text-sm text-on-surface-muted" role="status">
-                        Loading comments…
-                      </p>
-                    ) : comments.length === 0 ? (
-                      <p className="text-sm text-on-surface-muted">No comments yet.</p>
-                    ) : (
-                      <div className="mb-3 space-y-2">
-                        {comments.map((comment) => (
-                          <CommentRow
-                            key={comment.id}
-                            comment={comment}
-                            onReload={reloadCommentsAndActivity}
-                          />
-                        ))}
-                      </div>
-                    )}
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={newComment}
-                        onChange={(e) => setNewComment(e.target.value)}
-                        placeholder="Add a comment…"
-                        disabled={pending}
-                        className="flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void handleAddComment();
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleAddComment()}
-                        disabled={pending || !newComment.trim()}
-                        aria-label="Add comment"
-                        className="rounded-md bg-accent-action px-3 py-2 text-sm text-on-accent-action disabled:opacity-50"
-                      >
-                        <Plus size={16} />
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div>
-                    {activity.length === 0 ? (
-                      <p className="text-sm text-on-surface-muted">No activity yet.</p>
-                    ) : (
-                      <div className="space-y-1">
-                        {activity.map((entry) => (
-                          <ActivityRow key={`${entry.revision}-${entry.sequence}`} entry={entry} />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {stale && (
-                <div
-                  role="status"
-                  className="flex items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-on-warning"
-                >
-                  <span>This task changed elsewhere. Your unsaved edits are preserved.</span>
-                  <button
-                    type="button"
-                    onClick={handleReloadCommitted}
-                    className="shrink-0 rounded-md border border-warning/40 px-2 py-1 font-medium hover:bg-warning/15"
+              ))}
+              {workflow?.comments_enabled && (
+                <div className="border-t border-border pt-4">
+                  <div
+                    className="mb-3 flex min-w-0 flex-wrap gap-x-4 gap-y-1 border-b border-border"
+                    role="group"
+                    aria-label="Comments and activity"
                   >
-                    Reload
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("comments")}
+                      aria-pressed={activeTab === "comments"}
+                      className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
+                        activeTab === "comments"
+                          ? "border-b-2 border-accent-action text-on-surface"
+                          : "text-on-surface-muted hover:text-on-surface"
+                      }`}
+                    >
+                      <MessageSquare size={14} aria-hidden="true" />
+                      Comments
+                      {comments.length > 0 && (
+                        <span className="ml-0.5 text-xs text-on-surface-muted">
+                          ({comments.length})
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("activity");
+                        void reloadActivity();
+                      }}
+                      aria-pressed={activeTab === "activity"}
+                      className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
+                        activeTab === "activity"
+                          ? "border-b-2 border-accent-action text-on-surface"
+                          : "text-on-surface-muted hover:text-on-surface"
+                      }`}
+                    >
+                      <History size={14} aria-hidden="true" />
+                      Activity
+                    </button>
+                  </div>
+
+                  {activeTab === "comments" ? (
+                    <div>
+                      {commentsLoading === "loading" ? (
+                        <p className="text-sm text-on-surface-muted" role="status">
+                          Loading comments…
+                        </p>
+                      ) : comments.length === 0 ? (
+                        <p className="text-sm text-on-surface-muted">No comments yet.</p>
+                      ) : (
+                        <div className="mb-3 space-y-2">
+                          {comments.map((comment) => (
+                            <CommentRow
+                              key={comment.id}
+                              comment={comment}
+                              edit={commentEdits[comment.id]}
+                              setEdit={(value) => setCommentEdit(comment.id, value)}
+                              onReload={reloadCommentsAndActivity}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={newComment}
+                          onChange={(e) => setNewComment(e.target.value)}
+                          placeholder="Add a comment…"
+                          disabled={pending}
+                          className="flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void handleAddComment();
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleAddComment()}
+                          disabled={pending || !newComment.trim()}
+                          aria-label="Add comment"
+                          className="rounded-md bg-accent-action px-3 py-2 text-sm text-on-accent-action disabled:opacity-50"
+                        >
+                          <Plus size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      {activity.length === 0 ? (
+                        <p className="text-sm text-on-surface-muted">No activity yet.</p>
+                      ) : (
+                        <div className="space-y-1">
+                          {activity.map((entry) => (
+                            <ActivityRow
+                              key={`${entry.revision}-${entry.sequence}`}
+                              entry={entry}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
-              <TaskMutationFeedback
-                state={
-                  mutationPhase === "outcome-unknown"
-                    ? "outcome-unknown"
-                    : mutationPhase === "error"
-                      ? "error"
-                      : error
-                        ? "error"
-                        : "idle"
-                }
-                message={mutationError ?? error}
-              />
-              {error && (
+              {conflicts.length > 0 && (
+                <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+                  <p role="status">
+                    This task changed elsewhere. Review your edits to{" "}
+                    {conflicts.map((key) => key.replaceAll("_", " ")).join(", ")}.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="rounded-md border border-warning/40 px-2 py-1"
+                      onClick={() => resolveConflicts(false)}
+                    >
+                      Use latest values
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-md border border-warning/40 px-2 py-1"
+                      onClick={() => resolveConflicts(true)}
+                    >
+                      Keep my edits
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(error || editSave.notice) && (
                 <p role="alert" className="text-xs text-error">
-                  {error}
+                  {error ?? editSave.notice}
                 </p>
               )}
 
-              {/* Keep the legacy clean reading surface; reveal the explicit commit only when edited. */}
               <div
                 className={
-                  draftDirty
+                  draftDirty || unconfirmedEdit
                     ? "sticky bottom-0 mt-auto border-t border-border/60 bg-surface/95 pt-3 pb-1 backdrop-blur-sm"
-                    : "sr-only"
+                    : "hidden"
                 }
               >
+                {draftDirty && !unconfirmedEdit && !editSave.busy && (
+                  <p className="mb-1 text-xs text-on-surface-muted">Unsaved changes</p>
+                )}
+                {unconfirmedEdit && (
+                  <button
+                    type="button"
+                    onClick={checkList}
+                    className="mb-2 text-xs text-accent-foreground underline"
+                  >
+                    Check the list
+                  </button>
+                )}
                 <button
                   type="button"
+                  aria-busy={editSave.busy || undefined}
                   onClick={() => void handleSave()}
-                  disabled={pending}
+                  disabled={pending || (!unconfirmedEdit && conflicts.length > 0)}
                   className="w-full rounded-lg bg-accent-action px-4 py-2.5 text-sm font-medium text-on-accent-action transition-colors hover:bg-accent-action-hover disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Save changes
+                  {editSave.busy
+                    ? "Saving…"
+                    : unconfirmedEdit
+                      ? "Retry same change"
+                      : "Save changes"}
                 </button>
               </div>
             </div>
@@ -1510,7 +1830,7 @@ export function TaskDetailPanel({
                             onClick={() => updateDraft("due_date", "")}
                             disabled={pending}
                             aria-label="Clear due date"
-                            className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                            className="flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                             title="Clear date"
                           >
                             <X size={12} />
@@ -1528,44 +1848,46 @@ export function TaskDetailPanel({
                       )}
                     </div>
 
-                    <div className="relative">
-                      <label
-                        htmlFor="task-deadline"
-                        className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
-                      >
-                        <AlertTriangle size={12} aria-hidden="true" /> Deadline
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          id="task-deadline"
-                          type="datetime-local"
-                          value={draft.deadline}
-                          onChange={(e) => updateDraft("deadline", e.target.value)}
-                          disabled={pending}
-                          aria-label="Deadline"
-                          className={
-                            draft.deadline
-                              ? "w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
-                              : "absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                          }
-                        />
-                        {draft.deadline && (
-                          <button
-                            type="button"
-                            onClick={() => updateDraft("deadline", "")}
+                    {workflow?.deadlines_enabled && (
+                      <div className="relative">
+                        <label
+                          htmlFor="task-deadline"
+                          className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
+                        >
+                          <AlertTriangle size={12} aria-hidden="true" /> Deadline
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="task-deadline"
+                            type="datetime-local"
+                            value={localDateTimeInputFromInstant(draft.deadline)}
+                            onChange={(e) => updateDeadline(e.target.value)}
                             disabled={pending}
-                            aria-label="Clear deadline"
-                            className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
-                            title="Clear deadline"
-                          >
-                            <X size={12} />
-                          </button>
+                            aria-label="Deadline"
+                            className={
+                              draft.deadline
+                                ? "w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
+                                : "absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                            }
+                          />
+                          {draft.deadline && (
+                            <button
+                              type="button"
+                              onClick={() => updateDeadline("")}
+                              disabled={pending}
+                              aria-label="Clear deadline"
+                              className="flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
+                              title="Clear deadline"
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+                        </div>
+                        {!draft.deadline && (
+                          <p className="px-2 text-sm text-on-surface-muted">No deadline</p>
                         )}
                       </div>
-                      {!draft.deadline && (
-                        <p className="px-2 text-sm text-on-surface-muted">No deadline</p>
-                      )}
-                    </div>
+                    )}
                   </div>
                 </div>
 
@@ -1622,7 +1944,7 @@ export function TaskDetailPanel({
                               disabled={pending}
                               className="rounded-md bg-error/10 px-3 py-1.5 text-xs text-error hover:bg-error/20"
                             >
-                              Cancel
+                              Mark as cancelled
                             </button>
                           </>
                         )}
@@ -1647,8 +1969,8 @@ export function TaskDetailPanel({
                             Restore
                           </button>
                         )}
-                        <span className="rounded-full border border-border/60 bg-surface-secondary px-2.5 py-1 text-[11px] font-medium capitalize text-on-surface-secondary">
-                          {committed.status}
+                        <span className="rounded-full border border-border/60 bg-surface-secondary px-2.5 py-1 text-[0.6875rem] font-medium text-on-surface-secondary">
+                          {STATUS_LABELS[committed.status]}
                         </span>
                       </div>
                     </div>
@@ -1724,7 +2046,7 @@ export function TaskDetailPanel({
                       </select>
                     </div>
 
-                    {draft.project_id && (
+                    {workflow?.sections_enabled && draft.project_id && (
                       <div>
                         <label
                           htmlFor="task-section"
@@ -1790,16 +2112,25 @@ export function TaskDetailPanel({
 
                 {/* Reminder */}
                 <div className="order-4 rounded-2xl border border-border/70 bg-surface/72 px-4 py-3 shadow-[0_8px_24px_-22px_rgba(0,0,0,0.4)]">
-                  <div className="relative">
+                  <div
+                    className="relative"
+                    onKeyDown={(event) => {
+                      if (!editingReminder || event.key !== "Escape") return;
+                      event.preventDefault();
+                      setEditingReminder(false);
+                      reminderTrigger.current?.focus();
+                    }}
+                  >
                     <label className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted">
                       <Bell size={12} aria-hidden="true" /> Reminder
                     </label>
                     <button
                       type="button"
+                      ref={reminderTrigger}
                       onClick={() => setEditingReminder((prev) => !prev)}
                       aria-label={committed.remind_at ? "Edit reminder" : "Set reminder"}
                       aria-expanded={editingReminder}
-                      className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary"
+                      className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary focus-visible:ring-2 focus-visible:ring-focus"
                     >
                       {committed.remind_at ? (
                         new Date(committed.remind_at).toLocaleString(undefined, {
@@ -1815,44 +2146,50 @@ export function TaskDetailPanel({
                     {committed.remind_at && (
                       <button
                         type="button"
-                        disabled={pending}
-                        onClick={() => void handleClearReminder()}
+                        disabled={savingReminder || Boolean(unconfirmedReminder)}
+                        onClick={() => void saveReminder(null)}
                         aria-label="Clear reminder"
-                        className="absolute top-0 right-0 p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                        className="absolute top-0 right-0 flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                         title="Clear reminder"
                       >
                         <X size={12} />
                       </button>
                     )}
                     {editingReminder && (
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <input
-                          type="datetime-local"
-                          value={reminderInput}
-                          onChange={(e) => setReminderInput(e.target.value)}
-                          disabled={pending}
-                          aria-label={
-                            committed.remind_at ? "Edit reminder time" : "Set reminder time"
-                          }
-                          className="min-w-0 flex-1 rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
-                        />
-                        <button
-                          type="button"
-                          disabled={pending || !reminderInput.trim()}
-                          onClick={() => void handleSaveReminder()}
-                          className="rounded-md bg-accent-action/10 px-2 py-1.5 text-xs font-medium text-accent-foreground hover:bg-accent-action/20 disabled:opacity-50"
-                        >
-                          Schedule
-                        </button>
-                        {committed.remind_at && (
+                      <div className="mt-2 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="datetime-local"
+                            value={reminderInput}
+                            onChange={(e) =>
+                              reminderSave.setValue(
+                                e.target.value === committedReminder ? null : e.target.value,
+                              )
+                            }
+                            disabled={savingReminder || Boolean(unconfirmedReminder)}
+                            aria-label={
+                              committed.remind_at ? "Edit reminder time" : "Set reminder time"
+                            }
+                            className="min-w-0 flex-1 rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
+                          />
                           <button
                             type="button"
-                            disabled={pending}
-                            onClick={() => void handleSnoozeReminder(60)}
-                            className="rounded-md px-2 py-1.5 text-xs text-on-surface-muted hover:bg-surface-tertiary"
+                            disabled={
+                              savingReminder ||
+                              Boolean(unconfirmedReminder) ||
+                              !reminderInput.trim()
+                            }
+                            onClick={handleSaveReminder}
+                            className="min-h-11 rounded-md bg-accent-action/10 px-2 py-1.5 text-xs font-medium text-accent-foreground hover:bg-accent-action/20 focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-8"
                           >
-                            Snooze 1h
+                            Schedule
                           </button>
+                        </div>
+                        {committed.status === "pending" && committed.remind_at && (
+                          <ReminderSnooze
+                            disabled={savingReminder || Boolean(unconfirmedReminder)}
+                            onSnooze={(iso) => void saveReminder(iso, true)}
+                          />
                         )}
                       </div>
                     )}
@@ -1861,17 +2198,41 @@ export function TaskDetailPanel({
                         {reminderOccurrences.slice(0, 5).map((row) => (
                           <li
                             key={`${row.remind_at}-${row.state}`}
-                            className="text-[11px] text-on-surface-muted"
+                            className="text-[0.6875rem] text-on-surface-muted"
                           >
                             {new Date(row.remind_at).toLocaleString()} · {row.state}
                           </li>
                         ))}
                       </ul>
                     )}
-                    {reminderError && (
-                      <p role="alert" className="mt-1 text-xs text-error">
-                        {reminderError}
+                    {savingReminder && (
+                      <p role="status" className="mt-1 text-xs text-on-surface-muted">
+                        Saving reminder…
                       </p>
+                    )}
+                    {(reminderError || reminderSave.notice) && (
+                      <p role="alert" className="mt-1 text-xs text-error">
+                        {reminderError ?? reminderSave.notice}
+                      </p>
+                    )}
+                    {unconfirmedReminder && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={checkList}
+                          className="min-h-11 px-2 text-xs text-accent-foreground underline"
+                        >
+                          Check the list
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingReminder}
+                          className="min-h-11 rounded px-2 text-xs text-accent-foreground underline focus-visible:ring-2 focus-visible:ring-focus md:min-h-8"
+                          onClick={() => void saveReminder(null)}
+                        >
+                          Retry reminder
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -1884,6 +2245,9 @@ export function TaskDetailPanel({
                     </label>
                     <button
                       type="button"
+                      ref={recurrenceTrigger}
+                      aria-expanded={showRecurrencePicker}
+                      aria-haspopup="dialog"
                       onClick={() => setShowRecurrencePicker((prev) => !prev)}
                       aria-label="Recurrence"
                       className="w-full rounded-xl px-2 py-2 text-left text-sm text-on-surface transition-colors hover:bg-surface-tertiary"
@@ -1900,7 +2264,7 @@ export function TaskDetailPanel({
                         disabled={pending}
                         onClick={() => updateDraft("recurrence_rule", "")}
                         aria-label="Clear recurrence"
-                        className="absolute top-0 right-0 p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                        className="absolute top-0 right-0 flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                         title="Clear recurrence"
                       >
                         <X size={12} />
@@ -1908,72 +2272,92 @@ export function TaskDetailPanel({
                     )}
                     {showRecurrencePicker && (
                       <RecurrencePicker
+                        trigger={recurrenceTrigger}
                         value={draft.recurrence_rule || null}
                         pending={pending}
                         onChange={(value) => {
                           updateDraft("recurrence_rule", value ?? "");
                         }}
-                        onClose={() => setShowRecurrencePicker(false)}
+                        onClose={(restoreFocus) => {
+                          setShowRecurrencePicker(false);
+                          if (restoreFocus) recurrenceTrigger.current?.focus();
+                        }}
                       />
                     )}
                   </div>
+                  {committed.id === task.id &&
+                    committed.status === "pending" &&
+                    draft.recurrence_rule && (
+                      <RecurrencePreview
+                        key={committed.id}
+                        task={committed}
+                        rule={draft.recurrence_rule}
+                        date={draft.due_date}
+                        time={draft.due_time}
+                      />
+                    )}
                 </div>
 
                 {/* Estimated time */}
-                <div className="order-5 min-h-32 rounded-2xl border border-border/70 bg-surface/72 px-4 py-3 shadow-[0_8px_24px_-22px_rgba(0,0,0,0.4)]">
-                  <div className="space-y-4">
-                    <div>
-                      <label
-                        htmlFor="task-estimated-minutes"
-                        className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
-                      >
-                        <Clock size={12} aria-hidden="true" /> Estimated time
-                      </label>
-                      <input
-                        id="task-estimated-minutes"
-                        type="number"
-                        min={1}
-                        value={draft.estimated_minutes}
-                        onChange={(e) => updateDraft("estimated_minutes", e.target.value)}
-                        disabled={pending}
-                        aria-label="Estimated minutes"
-                        placeholder="Minutes"
-                        className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface placeholder-on-surface-muted/50 [appearance:textfield] focus:outline-none focus:ring-1 focus:ring-focus [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                      />
-                      {estimatedLabel && (
-                        <span className="mt-1 block text-xs text-on-surface-muted">
-                          {estimatedLabel}
-                        </span>
-                      )}
-                    </div>
-                    {isCompleted && (
+                {workflow?.duration_enabled && (
+                  <div className="order-5 min-h-32 rounded-2xl border border-border/70 bg-surface/72 px-4 py-3 shadow-[0_8px_24px_-22px_rgba(0,0,0,0.4)]">
+                    <div className="space-y-4">
                       <div>
                         <label
-                          htmlFor="task-actual-minutes"
+                          htmlFor="task-estimated-minutes"
                           className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
                         >
-                          <Clock size={12} aria-hidden="true" /> Actual time (minutes)
+                          <Clock size={12} aria-hidden="true" /> Estimated time
                         </label>
                         <input
-                          id="task-actual-minutes"
+                          id="task-estimated-minutes"
                           type="number"
-                          min={0}
-                          value={draft.actual_minutes}
-                          onChange={(e) => updateDraft("actual_minutes", e.target.value)}
+                          min={1}
+                          value={draft.estimated_minutes}
+                          onChange={(e) => updateDraft("estimated_minutes", e.target.value)}
                           disabled={pending}
-                          aria-label="Actual minutes"
-                          className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
+                          aria-label="Estimated minutes"
+                          placeholder="Minutes"
+                          className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface placeholder-on-surface-muted/50 [appearance:textfield] focus:outline-none focus:ring-1 focus:ring-focus [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                         />
+                        {estimatedLabel && (
+                          <span className="mt-1 block text-xs text-on-surface-muted">
+                            {estimatedLabel}
+                          </span>
+                        )}
                       </div>
-                    )}
+                      {isCompleted && (
+                        <div>
+                          <label
+                            htmlFor="task-actual-minutes"
+                            className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-on-surface-muted"
+                          >
+                            <Clock size={12} aria-hidden="true" /> Actual time (minutes)
+                          </label>
+                          <input
+                            id="task-actual-minutes"
+                            type="number"
+                            min={0}
+                            value={draft.actual_minutes}
+                            onChange={(e) => updateDraft("actual_minutes", e.target.value)}
+                            disabled={pending}
+                            aria-label="Actual minutes"
+                            className="w-full rounded-xl border border-border/70 bg-surface-secondary/65 px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-focus"
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Delete */}
                 <div className="order-6 rounded-2xl border border-error/20 bg-error/5 px-4 py-3 shadow-[0_8px_24px_-22px_rgba(0,0,0,0.4)]">
                   <button
                     type="button"
-                    onClick={() => setConfirmDelete(true)}
+                    onClick={() => {
+                      if (confirmBeforeDelete) setConfirmDelete(true);
+                      else void handleDeleteConfirmed();
+                    }}
                     disabled={pending}
                     aria-label="Delete task"
                     className="flex w-full items-center gap-2 rounded-xl px-1 py-1 text-sm text-error transition-colors hover:text-error/80 disabled:opacity-50"
@@ -2035,17 +2419,24 @@ function TagSelector({
   );
 }
 
-function CommentRow({ comment, onReload }: { comment: CommentDto; onReload: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const [content, setContent] = useState(comment.content);
-
+function CommentRow({
+  comment,
+  onReload,
+  edit,
+  setEdit,
+}: {
+  comment: CommentDto;
+  onReload: () => void;
+  edit: string | undefined;
+  setEdit: (value?: string) => void;
+}) {
   return (
     <div className="rounded-md border border-border/50 p-2">
-      {editing ? (
+      {edit !== undefined ? (
         <div>
           <textarea
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
+            value={edit}
+            onChange={(e) => setEdit(e.target.value)}
             rows={3}
             className="w-full rounded border border-border px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-focus"
           />
@@ -2053,12 +2444,8 @@ function CommentRow({ comment, onReload }: { comment: CommentDto; onReload: () =
             <button
               type="button"
               onClick={async () => {
-                await patchCommentApi(
-                  comment.id,
-                  { content: content.trim() },
-                  generateOperationId(),
-                );
-                setEditing(false);
+                await patchCommentApi(comment.id, { content: edit.trim() }, generateOperationId());
+                setEdit();
                 void onReload();
               }}
               className="rounded bg-accent-action px-2 py-0.5 text-xs text-on-accent-action"
@@ -2067,10 +2454,7 @@ function CommentRow({ comment, onReload }: { comment: CommentDto; onReload: () =
             </button>
             <button
               type="button"
-              onClick={() => {
-                setContent(comment.content);
-                setEditing(false);
-              }}
+              onClick={() => setEdit()}
               className="rounded border border-border px-2 py-0.5 text-xs text-on-surface-secondary"
             >
               Cancel
@@ -2084,7 +2468,7 @@ function CommentRow({ comment, onReload }: { comment: CommentDto; onReload: () =
             <span>{new Date(comment.created_at).toLocaleString()}</span>
             <button
               type="button"
-              onClick={() => setEditing(true)}
+              onClick={() => setEdit(comment.content)}
               className="text-on-surface-muted hover:text-on-surface"
             >
               Edit

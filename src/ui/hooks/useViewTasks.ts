@@ -3,61 +3,48 @@
  * Registers with the workspace to receive task events and resync signals.
  * Uses the existing useTaskQuery for keyset pagination and monotonic snapshots.
  *
- * Handlers always call through refs so a resync after the query identity changes
- * (e.g. Project A → Project B) uses the current query, not the mount-time one.
+ * Subscriptions are replaced when the query identity changes (e.g. Project A → B).
  */
-import { useEffect, useMemo, useRef } from "react";
-import type { TaskListParams, TaskDto } from "../api/client";
+import { useLayoutEffect } from "react";
 import { useTaskQuery } from "./useTaskQuery";
 import { useWorkspace } from "../context/WorkspaceContext";
 
-export function useViewTasks(params?: TaskListParams): {
-  tasks: TaskDto[];
-  revision: number;
-  asOfDate: string | null;
-  nextCursor: string | null;
-  loading: boolean;
-  loadingMore: boolean;
-  error: string | null;
-  reload: () => void;
-  loadMore: () => Promise<void>;
-} {
+export function useViewTasks(params?: Parameters<typeof useTaskQuery>[0]) {
   const { registerTaskEventHandler, registerTaskResyncHandler } = useWorkspace();
   const query = useTaskQuery(params);
+  const { applyEvent, requestResync } = query;
 
-  const applyEventRef = useRef(query.applyEvent);
-  const requestResyncRef = useRef(query.requestResync);
-  applyEventRef.current = query.applyEvent;
-  requestResyncRef.current = query.requestResync;
-
-  // Register event handler for SSE fan-out (and own-mutation fan-out).
-  useEffect(() => {
-    const unregister = registerTaskEventHandler((event) => {
-      applyEventRef.current(event);
-    });
-    return unregister;
-  }, [registerTaskEventHandler]);
-
-  // Register resync handler.
-  useEffect(() => {
-    const unregister = registerTaskResyncHandler(() => {
-      requestResyncRef.current();
-    });
-    return unregister;
-  }, [registerTaskResyncHandler]);
-
-  return useMemo(
-    () => ({
-      tasks: query.tasks,
-      revision: query.revision,
-      asOfDate: query.asOfDate,
-      nextCursor: query.nextCursor,
-      loading: query.loading,
-      loadingMore: query.loadingMore,
-      error: query.error,
-      reload: query.reload,
-      loadMore: query.loadMore,
-    }),
-    [query],
+  useLayoutEffect(
+    () => registerTaskEventHandler(applyEvent),
+    [applyEvent, registerTaskEventHandler],
   );
+  useLayoutEffect(
+    () => registerTaskResyncHandler(requestResync),
+    [requestResync, registerTaskResyncHandler],
+  );
+
+  const {
+    tasks,
+    revision,
+    asOfDate,
+    completedToday,
+    nextCursor,
+    loading,
+    loadingMore,
+    error,
+    reload,
+    loadMore,
+  } = query;
+  return {
+    tasks,
+    revision,
+    asOfDate,
+    completedToday,
+    nextCursor,
+    loading,
+    loadingMore,
+    error,
+    reload,
+    loadMore,
+  };
 }

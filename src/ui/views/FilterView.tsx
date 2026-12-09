@@ -3,13 +3,14 @@
  */
 import { useState, useMemo, useEffect } from "react";
 import { SlidersHorizontal } from "lucide-react";
-import type { TaskListParams } from "../api/client";
+import type { ParsedFilterResponse, TaskListParams } from "../api/client";
 import { parseFilter } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useViewTasks } from "../hooks/useViewTasks";
-import { TaskList } from "../components/TaskList";
+import { TaskList, TaskPagination } from "../components/TaskList";
 import { useToday } from "../hooks/useToday";
 import { taskListParamsFromParsedFilter } from "../lib/filterQueryParams";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface FilterViewProps {
   filterId: string;
@@ -24,7 +25,37 @@ interface FilterViewProps {
   onToggleTask: (id: string) => Promise<boolean>;
 }
 
-export function FilterView({
+export function FilterView(props: FilterViewProps) {
+  return (
+    <FilterCatalog>
+      <SavedFilterView {...props} />
+    </FilterCatalog>
+  );
+}
+
+export function FilterCatalog({ children }: { children: React.ReactNode }) {
+  const { catalog, catalogLoading, catalogError, refreshCatalog, settings } = useWorkspace();
+  if (settings?.workflow?.filters_enabled === false)
+    return <p>Filters &amp; Labels is turned off in Settings.</p>;
+  if (catalogError)
+    return (
+      <div role="alert" className="space-y-2 text-sm">
+        <p>Could not load filters and labels. {catalogError}</p>
+        <button className="rounded border border-border px-3 py-1.5" onClick={refreshCatalog}>
+          Retry
+        </button>
+      </div>
+    );
+  if (!catalog || catalogLoading)
+    return (
+      <p role="status" className="text-sm text-on-surface-muted">
+        Loading filters and labels…
+      </p>
+    );
+  return children;
+}
+
+function SavedFilterView({
   filterId,
   onSelectTask,
   selectedTaskId,
@@ -33,48 +64,57 @@ export function FilterView({
   onToggleTask,
 }: FilterViewProps) {
   const { catalog } = useWorkspace();
-  const today = useToday();
-  const [parseError, setParseError] = useState<string | null>(null);
 
   const savedFilter = useMemo(
     () => catalog?.saved_filters.find((f) => f.id === filterId) ?? null,
     [catalog, filterId],
   );
 
-  const [queryParams, setQueryParams] = useState<TaskListParams | undefined>(undefined);
+  const filterQuery = savedFilter?.query;
+  const [parsed, setParsed] = useState<{
+    filterId: string;
+    query: string;
+    result?: ParsedFilterResponse;
+    error?: string;
+  }>();
+  const current = parsed?.filterId === filterId && parsed.query === filterQuery ? parsed : null;
+  const resolved = useMemo(
+    () =>
+      current?.result && catalog
+        ? taskListParamsFromParsedFilter(current.result.filter, catalog)
+        : null,
+    [current, catalog],
+  );
+  const parseError = current?.error ?? (resolved?.ok === false ? resolved.error : null);
 
   useEffect(() => {
-    if (!savedFilter || !catalog) return;
-    setParseError(null);
-    setQueryParams(undefined);
+    if (filterQuery === undefined) return;
     let cancelled = false;
-    void parseFilter({ input: savedFilter.query })
-      .then((result) => {
-        if (cancelled) return;
-        const resolved = taskListParamsFromParsedFilter(result.filter, catalog);
-        if (!resolved.ok) {
-          setParseError(resolved.error);
-          setQueryParams(undefined);
-          return;
+    void parseFilter({ input: filterQuery }).then(
+      (result) => {
+        if (!cancelled) setParsed({ filterId, query: filterQuery, result });
+      },
+      (error: unknown) => {
+        if (!cancelled) {
+          setParsed({
+            filterId,
+            query: filterQuery,
+            error: error instanceof Error ? error.message : "Invalid filter query.",
+          });
         }
-        setQueryParams(resolved.params);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setParseError(err instanceof Error ? err.message : "Invalid filter query.");
-        setQueryParams(undefined);
-      });
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [savedFilter, catalog]);
-
-  const { tasks, loading, error } = useViewTasks(queryParams);
+  }, [filterId, filterQuery]);
 
   if (!savedFilter) {
     return (
       <div>
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Filter not found</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Filter not found
+        </h1>
         <p className="mt-2 text-sm text-on-surface-muted">
           This saved filter may have been deleted.
         </p>
@@ -86,7 +126,9 @@ export function FilterView({
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <SlidersHorizontal size={24} className="text-accent-foreground" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">{savedFilter.name}</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          {savedFilter.name}
+        </h1>
       </div>
       <p className="text-sm text-on-surface-muted mb-4 font-mono">{savedFilter.query}</p>
 
@@ -96,15 +138,52 @@ export function FilterView({
         </p>
       )}
 
-      {!parseError && loading ? (
+      {resolved?.ok ? (
+        <FilterResults
+          params={resolved.params}
+          onToggleTask={onToggleTask}
+          onSelectTask={onSelectTask}
+          selectedTaskId={selectedTaskId}
+          selectedTaskIds={selectedTaskIds}
+          onMultiSelect={onMultiSelect}
+        />
+      ) : !parseError ? (
         <p className="text-sm text-on-surface-muted" role="status">
           Loading…
         </p>
-      ) : !parseError && error ? (
-        <p role="alert" className="text-sm text-error">
-          {error}
+      ) : null}
+    </div>
+  );
+}
+
+export function FilterResults({
+  params,
+  showCount,
+  onToggleTask,
+  onSelectTask,
+  selectedTaskId,
+  selectedTaskIds,
+  onMultiSelect,
+}: Omit<FilterViewProps, "filterId"> & { params: TaskListParams; showCount?: boolean }) {
+  const today = useToday();
+  const query = useViewTasks(params);
+  const { tasks, loading, error, nextCursor } = query;
+  const initialError = error && !nextCursor;
+
+  return (
+    <>
+      {showCount && (
+        <h2 className="text-xs font-semibold text-on-surface-muted uppercase tracking-wider mb-2">
+          {loading || initialError
+            ? "Results"
+            : `Results (${tasks.length}${nextCursor ? " loaded" : ""})`}
+        </h2>
+      )}
+      {loading ? (
+        <p className="text-sm text-on-surface-muted" role="status">
+          Loading…
         </p>
-      ) : !parseError ? (
+      ) : !initialError ? (
         <TaskList
           tasks={tasks}
           onToggle={onToggleTask}
@@ -116,6 +195,7 @@ export function FilterView({
           todayKey={today}
         />
       ) : null}
-    </div>
+      <TaskPagination query={query} showInitialError />
+    </>
   );
 }

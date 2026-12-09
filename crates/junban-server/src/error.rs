@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use axum::{
     Json,
-    extract::rejection::JsonRejection,
+    extract::{
+        Query,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -82,6 +85,21 @@ impl ApiError {
                 false,
                 request_id,
             ),
+            AppError::UnsupportedPluginImport(import) => Self::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_plugin_import",
+                import.to_string(),
+                false,
+                request_id,
+            ),
+            AppError::ImportFingerprintMismatch => Self::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "The file changed. Preview it again.",
+                false,
+                request_id,
+            )
+            .with_field("fingerprint", "The file changed. Preview it again."),
             AppError::IdempotencyMismatch => Self::new(
                 StatusCode::CONFLICT,
                 "idempotency_mismatch",
@@ -110,6 +128,20 @@ impl ApiError {
                 true,
                 request_id,
             ),
+            AppError::RestoreRolledBack => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "restore_rolled_back",
+                "Restore did not finish. Your original tasks and settings were restored. Restart Junban to continue.",
+                false,
+                request_id,
+            ),
+            AppError::CatastrophicRestore => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "recovery_required",
+                "restore failed and database recovery is required",
+                false,
+                request_id,
+            ),
         }
     }
 }
@@ -121,7 +153,14 @@ impl IntoResponse for ApiError {
 }
 
 pub fn validation_error(error: ValidationError, request_id: &RequestId) -> ApiError {
-    // Field details carry the stable machine-facing reason; the top-level message stays generic.
+    // Field details carry the stable machine-facing reason. The top-level message stays generic,
+    // except for a name the person typed: there the sentence is the only useful explanation.
+    let message = match &error {
+        ValidationError::UnknownName { .. } | ValidationError::AmbiguousName { .. } => {
+            error.to_string()
+        }
+        _ => "request validation failed".to_owned(),
+    };
     let detail = match &error {
         ValidationError::InvalidId { .. } => "must be a UUID".to_owned(),
         ValidationError::EmptyTitle => "must not be empty".to_owned(),
@@ -140,11 +179,13 @@ pub fn validation_error(error: ValidationError, request_id: &RequestId) -> ApiEr
         ValidationError::IncompletePermutation { .. } => {
             "is not a complete permutation of the expected scope".to_owned()
         }
+        ValidationError::UnknownName { .. } => "matches nothing".to_owned(),
+        ValidationError::AmbiguousName { .. } => "matches more than one".to_owned(),
     };
     ApiError::new(
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation_error",
-        "request validation failed",
+        message,
         false,
         request_id,
     )
@@ -175,12 +216,56 @@ pub fn extract_json<T>(
     payload: Result<Json<T>, JsonRejection>,
     request_id: &RequestId,
 ) -> Result<T, ApiError> {
+    extract_json_with_limit(payload, request_id, MAX_BODY_BYTES)
+}
+
+/// Report only a known field, never the failed value or the extractor's raw diagnostic.
+pub fn extract_task_json<T>(
+    payload: Result<Json<T>, JsonRejection>,
+    request_id: &RequestId,
+) -> Result<T, ApiError> {
+    use serde_path_to_error::Segment;
+    use std::error::Error;
+
+    if let Err(JsonRejection::JsonDataError(rejection)) = &payload {
+        let mut source = rejection.source();
+        while let Some(error) = source {
+            if let Some(error) =
+                error.downcast_ref::<serde_path_to_error::Error<serde_json::Error>>()
+            {
+                let mut path = error.path().iter();
+                if matches!(path.next(), Some(Segment::Map { key }) if key == "due_date")
+                    && path.next().is_none()
+                {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_json",
+                        "request body contains an invalid due date",
+                        false,
+                        request_id,
+                    )
+                    .with_field("due_date", "use a real YYYY-MM-DD date"));
+                }
+                break;
+            }
+            source = error.source();
+        }
+    }
+    extract_json(payload, request_id)
+}
+
+/// Decode a JSON body rejection using the effective transport ceiling for this route.
+pub fn extract_json_with_limit<T>(
+    payload: Result<Json<T>, JsonRejection>,
+    request_id: &RequestId,
+    max_bytes: usize,
+) -> Result<T, ApiError> {
     payload.map(|Json(value)| value).map_err(|rejection| {
         if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
             ApiError::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "body_too_large",
-                format!("request body must not exceed {MAX_BODY_BYTES} bytes"),
+                format!("request body must not exceed {max_bytes} bytes"),
                 false,
                 request_id,
             )
@@ -193,6 +278,23 @@ pub fn extract_json<T>(
                 request_id,
             )
         }
+    })
+}
+
+/// Map query extractor failures to the documented stable 422 envelope.
+pub fn extract_query<T>(
+    query: Result<Query<T>, QueryRejection>,
+    request_id: &RequestId,
+) -> Result<T, ApiError> {
+    query.map(|Query(value)| value).map_err(|_| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_error",
+            "request validation failed",
+            false,
+            request_id,
+        )
+        .with_field("query", "must be a valid query string for this route")
     })
 }
 

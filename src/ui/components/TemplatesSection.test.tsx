@@ -131,6 +131,7 @@ describe("TemplatesSection (P2-FE-007)", () => {
       description: "Notes",
       priority: 2,
       tag_names: ["frontend"],
+      recurrence_rule: null,
     });
   });
 
@@ -188,8 +189,64 @@ describe("TemplatesSection (P2-FE-007)", () => {
     expect(deleteTemplate).toHaveBeenCalledWith("tpl-1");
   });
 
-  it("does not expose recurrence controls", () => {
-    render(createElement(TemplatesSection, { templates: [makeTemplate()], tags }));
-    expect((container.textContent ?? "").toLowerCase()).not.toContain("recurrence");
+  it("clears the existing weekly rule without changing the template variables", async () => {
+    render(
+      <TemplatesSection templates={[makeTemplate({ recurrence_rule: "weekly" })]} tags={tags} />,
+    );
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="Edit template Bug Report"]')!
+        .click(),
+    );
+    const repeat = container.querySelector<HTMLButtonElement>("#template-repeat")!;
+    expect(repeat.textContent).toBe("Weekly");
+    await act(async () => repeat.click());
+    const none = [...container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (button) => button.textContent === "None",
+    )!;
+    await act(async () => none.click());
+    expect(document.activeElement).toBe(repeat);
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(),
+    );
+    expect(patchTemplate).toHaveBeenCalledWith(
+      "tpl-1",
+      expect.objectContaining({
+        title: "Fix: {{issue}}",
+        recurrence_rule: null,
+      }),
+    );
+  });
+
+  it("ties the missing-field error to the blank field and focuses it", async () => {
+    render(createElement(TemplatesSection, { templates: [], tags }));
+    await act(async () => {
+      (
+        Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("New Template"),
+        ) as HTMLButtonElement
+      ).click();
+    });
+    const name = container.querySelector("#template-name") as HTMLInputElement;
+    const title = container.querySelector("#template-title") as HTMLInputElement;
+    await act(async () => {
+      setInputValue(name, "Spike");
+      setInputValue(title, "   ");
+    });
+    await act(async () => {
+      (
+        Array.from(container.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Create",
+        ) as HTMLButtonElement
+      ).click();
+    });
+
+    const error = container.querySelector('[role="alert"]') as HTMLElement;
+    expect(error.textContent).toBe("Name and title are required.");
+    expect(title.getAttribute("aria-invalid")).toBe("true");
+    expect(title.getAttribute("aria-describedby")).toBe(error.id);
+    expect(name.hasAttribute("aria-invalid")).toBe(false);
+    expect(document.activeElement).toBe(title);
+    expect(createTemplate).not.toHaveBeenCalled();
   });
 });

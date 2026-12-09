@@ -92,7 +92,7 @@ function SidebarTask({
           {task.title}
         </button>
         {isScheduled && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-accent-action/15 text-accent-foreground flex-shrink-0">
+          <span className="text-[0.625rem] px-1.5 py-0.5 rounded-full bg-accent-action/15 text-accent-foreground flex-shrink-0">
             scheduled
           </span>
         )}
@@ -152,9 +152,14 @@ function TaskGroup({
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
         className="flex w-full items-center gap-1.5 px-1 py-1 text-xs font-medium text-on-surface-secondary hover:text-on-surface"
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {open ? (
+          <ChevronDown size={12} aria-hidden="true" />
+        ) : (
+          <ChevronRight size={12} aria-hidden="true" />
+        )}
         {icon}
         <span className={accentClass}>{label}</span>
         <span className="ml-auto text-on-surface-muted">{tasks.length}</span>

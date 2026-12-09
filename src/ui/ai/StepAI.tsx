@@ -23,7 +23,7 @@ export function StepAI({ onSetWantsAI, onNext }: StepAIProps) {
         className={
           phase6
             ? "text-lg font-bold text-on-surface text-left"
-            : "text-xl font-bold text-on-surface text-center min-[240px]:text-[22px]"
+            : "text-xl font-bold text-on-surface text-center min-[240px]:text-[1.375rem]"
         }
       >
         AI Assistant
@@ -69,7 +69,7 @@ export function StepAI({ onSetWantsAI, onNext }: StepAIProps) {
               className={
                 phase6
                   ? "text-xs text-on-surface leading-snug"
-                  : "text-[13px] text-on-surface leading-snug"
+                  : "text-[0.8125rem] text-on-surface leading-snug"
               }
             >
               Good morning! You have 3 tasks due today. Want me to help prioritize them?
@@ -84,7 +84,11 @@ export function StepAI({ onSetWantsAI, onNext }: StepAIProps) {
                 : "bg-accent-action rounded-tl-xl rounded-tr-sm rounded-br-xl rounded-bl-xl px-3.5 py-2.5"
             }
           >
-            <p className={phase6 ? "text-xs text-on-surface" : "text-[13px] text-on-accent-action"}>
+            <p
+              className={
+                phase6 ? "text-xs text-on-surface" : "text-[0.8125rem] text-on-accent-action"
+              }
+            >
               Yes, plan my day!
             </p>
           </div>

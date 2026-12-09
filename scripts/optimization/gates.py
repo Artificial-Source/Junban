@@ -23,12 +23,13 @@ AUTOMATION = 'check-phase5-automation-budget.py'
 SAMPLES = dict(phase1=5, scale=3, temporal=5, phase4=3)
 # On d5537aa these two drivers hard-code /tmp and the checkout containing the
 # driver. The pinned backport also records cgroup charges after a Phase 1
-# miss; it changes no workload, checkpoint or threshold.
+# miss, and passes --allow-writes only to a junban-mcp whose --help offers it,
+# which d5537aa's does not; it changes no workload, checkpoint or threshold.
 PATH_BACKPORT = {
     HOSTED: ('2e39691703f4668251a4f73083abfcec4a55d315818e789138b82566d40aa85c',
              '212117376cb3566ac83b39bcc0e93afe8c960b908ef6c43840d3c016ad3c2048'),
     AUTOMATION: ('83596d5f5b17a08e7cbb9fb9d8c7d0f4f2ce81e4ba06c764a77cb598df449576',
-                 'f4319fa61a01067aaad51f5fc04c5db5683c04f042691d0ce775c8089bbbaf18'),
+                 'ae2eece8deb55c578375c45254bc0f7002e67ba529bc07b406f1e05837e82641'),
 }
 
 

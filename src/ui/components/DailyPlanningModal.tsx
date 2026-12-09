@@ -271,16 +271,6 @@ export function DailyPlanningModal({ open, onClose }: DailyPlanningModalProps) {
                       >
                         Reschedule to today
                       </button>
-                      <button
-                        type="button"
-                        disabled={pending}
-                        onClick={() => {
-                          /* leave as-is */
-                        }}
-                        className="min-h-6 rounded px-2 py-1 text-xs text-on-surface-muted transition-colors hover:bg-surface-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                      >
-                        Skip
-                      </button>
                     </div>
                   </div>
                 ))}

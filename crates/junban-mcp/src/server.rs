@@ -25,10 +25,11 @@ use tokio_util::sync::CancellationToken;
 #[cfg(unix)]
 use tracing::warn;
 
+use crate::confirmation::{self, Answer};
 use crate::prompts::{self, PromptKind};
 use crate::resources::{self, ResourceUriError};
 use crate::tools::{
-    CallOutcome, cli_error_to_tool_result, decode_arguments, execute_authorized_plan,
+    CallOutcome, HostGrants, cli_error_to_tool_result, decode_arguments, execute_authorized_plan,
     is_staged_data_tool, list_authorized_mcp_tools, plan_authorized_tool, tool_is_authorized,
 };
 
@@ -111,6 +112,8 @@ impl PrincipalDiscoveryHold {
 pub struct JunbanMcpServer {
     session: Arc<Mutex<Option<Session>>>,
     export_directory: Option<Arc<ExportDirectory>>,
+    /// Off unless the host passed `--allow-writes`.
+    allow_writes: bool,
     // Used only to choose the error representation when live authority is unavailable.
     // Never consulted to authorize or list a tool.
     disclosed_tools: Arc<SyncMutex<HashSet<Cow<'static, str>>>>,
@@ -126,6 +129,7 @@ impl JunbanMcpServer {
         Self {
             session: Arc::new(Mutex::new(Some(session))),
             export_directory: None,
+            allow_writes: false,
             disclosed_tools: Arc::default(),
             profile_dir,
             principal_hold: None,
@@ -136,6 +140,20 @@ impl JunbanMcpServer {
     pub fn with_export_directory(mut self, directory: ExportDirectory) -> Self {
         self.export_directory = Some(Arc::new(directory));
         self
+    }
+
+    /// Offer tools that change the workspace. Without this the session only reads.
+    #[must_use]
+    pub fn with_writes_allowed(mut self) -> Self {
+        self.allow_writes = true;
+        self
+    }
+
+    fn host_grants(&self) -> HostGrants {
+        HostGrants {
+            writes: self.allow_writes,
+            downloads: self.export_directory.is_some(),
+        }
     }
 
     /// Install a principal-discovery hold used only by focused cancellation tests.
@@ -216,7 +234,7 @@ impl ServerHandler for JunbanMcpServer {
         )
         .with_server_info(Implementation::new("junban-mcp", env!("CARGO_PKG_VERSION")))
         .with_instructions(
-            "Use resources for reads and exact UUIDs for changes. Available tools, resources, and prompts depend on live permissions. Export and backup tools also require a host-configured --export-dir; supply only a filename. Never request or echo bearer tokens.",
+            "Use resources for reads and exact UUIDs for changes. Available tools, resources, and prompts depend on live permissions. Tools that change tasks exist only when the host starts junban-mcp with --allow-writes. Export and backup tools also require a host-configured --export-dir; supply only a filename. Never request or echo bearer tokens.",
         )
     }
 
@@ -232,10 +250,7 @@ impl ServerHandler for JunbanMcpServer {
             }
             Err(error) => return Err(session_access_to_mcp_error(error)),
         };
-        let mut tools = list_authorized_mcp_tools(&capabilities);
-        if self.export_directory.is_none() {
-            tools.retain(|tool| !is_staged_data_tool(tool.name.as_ref()));
-        }
+        let tools = list_authorized_mcp_tools(&capabilities, self.host_grants());
         self.disclosed_tools
             .lock()
             .expect("disclosed tool names")
@@ -253,7 +268,7 @@ impl ServerHandler for JunbanMcpServer {
         let name = request.name.as_ref();
         let unknown = || McpError::invalid_params("unknown tool", None);
         let tool = catalog().get(name).ok_or_else(unknown)?;
-        if is_staged_data_tool(name) && self.export_directory.is_none() {
+        if !self.host_grants().offers(tool.access, name) {
             return Err(unknown());
         }
 
@@ -287,6 +302,11 @@ impl ServerHandler for JunbanMcpServer {
             Ok(input) => input,
             Err(error) => return Ok(cli_error_to_tool_result(&error).into()),
         };
+        // The model chose this call and wrote any confirm word in it, so where the
+        // client can ask, the person decides whether it may delete.
+        let question = (confirmation::can_delete(tool, &input)
+            && confirmation::client_can_ask(&context))
+        .then(|| confirmation::question(name, &input));
 
         // Local planning/wrapper/path validation must complete before staged progress.
         // One plan owns the mutation operation id; execute it once without re-planning.
@@ -296,6 +316,27 @@ impl ServerHandler for JunbanMcpServer {
         };
         if let Err(error) = plan.confine_download(self.export_directory.as_ref()) {
             return Ok(cli_error_to_tool_result(&error).into());
+        }
+
+        if let Some(question) = question {
+            let answer = tokio::select! {
+                biased;
+                () = context.ct.cancelled() => {
+                    return Err(McpError::internal_error("request cancelled", None));
+                }
+                answer = confirmation::ask(&context, question, request.input_responses.as_ref()) => answer?,
+            };
+            match answer {
+                Answer::Allowed => {}
+                Answer::Ask(input_required) => return Ok(input_required.into()),
+                Answer::Declined => {
+                    let declined = CliError::usage(
+                        "confirmation_declined",
+                        "the person using this client did not allow this change",
+                    );
+                    return Ok(cli_error_to_tool_result(&declined).into());
+                }
+            }
         }
 
         let progress_token = context.meta.get_progress_token();
@@ -561,12 +602,16 @@ fn cli_error_to_mcp_error(error: CliError) -> McpError {
 pub async fn serve_stdio(
     options: TargetOptions,
     directory: Option<ExportDirectory>,
+    allow_writes: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let profile_dir = options.profile_dir.clone();
     let session = Session::connect(options).await?;
     let mut server = JunbanMcpServer::new(session, profile_dir);
     if let Some(directory) = directory {
         server = server.with_export_directory(directory);
+    }
+    if allow_writes {
+        server = server.with_writes_allowed();
     }
     let ct = CancellationToken::new();
     spawn_signal_handler(ct.clone());

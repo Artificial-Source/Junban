@@ -19,6 +19,8 @@ import {
   type MatrixQuadrant,
   type QuadrantConfig,
 } from "./matrixQuadrants";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
+import { prioritySuffix } from "../lib/priorityLabel";
 
 interface MatrixProps {
   onToggleTask: (id: string) => Promise<boolean>;
@@ -98,7 +100,9 @@ export function Matrix({ onToggleTask, onSelectTask, selectedTaskId }: MatrixPro
   return (
     <div className="flex h-full flex-col" aria-busy={movePending || undefined}>
       <div className="mb-4 flex items-center justify-between md:mb-6">
-        <h1 className="text-2xl font-bold text-on-surface md:text-3xl">Matrix</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-2xl font-bold text-on-surface md:text-3xl">
+          Matrix
+        </h1>
         <span className="text-sm text-on-surface-muted">
           {pendingTasks.length} {pendingTasks.length === 1 ? "task" : "tasks"}
           {nextCursor && " loaded"}
@@ -364,7 +368,7 @@ function MatrixTaskCard({
                 data-matrix-move-index={index}
                 tabIndex={index === activeIndex ? 0 : -1}
                 disabled={movePending}
-                className={`flex w-full px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none disabled:opacity-50 ${
+                className={`flex w-full px-3 py-1.5 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50 ${
                   index === activeIndex ? "bg-surface-secondary" : ""
                 }`}
                 onMouseEnter={() => setActiveIndex(index)}
@@ -396,13 +400,13 @@ function MatrixTaskCard({
       <button
         type="button"
         onClick={() => onSelect(task.id)}
-        aria-label={`Open task: ${task.title}`}
+        aria-label={`Open task: ${task.title}${prioritySuffix(task.priority)}`}
         className="min-h-6 min-w-0 flex-1 truncate rounded text-left text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         {task.title}
       </button>
       {task.priority && task.priority <= 2 && (
-        <span className="flex-shrink-0 rounded border border-accent-action bg-surface-tertiary px-1 text-[10px] font-semibold text-on-surface-secondary">
+        <span className="flex-shrink-0 rounded border border-accent-action bg-surface-tertiary px-1 text-[0.625rem] font-semibold text-on-surface-secondary">
           P{task.priority}
         </span>
       )}

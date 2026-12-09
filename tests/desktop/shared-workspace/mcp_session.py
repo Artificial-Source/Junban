@@ -48,8 +48,10 @@ async def run(options):
     # that the SDK drains during shutdown, and the exit receipt distinguishes EOF
     # from the SDK killing a transport that didn't finish. Both files stay private.
     capture = 'set -o pipefail; "$@" | tee frames; rc=$?; echo "$rc" > mcp-exit; exit "$rc"'
+    # Writes are the owner's opt-in on the MCP host, on top of the credential's scope.
     server = StdioServerParameters(command="/bin/bash", args=["-c", capture, "mcp-stdio",
-        options["mcp"], "--server", options["origin"], "--credential-file", str(credential)])
+        options["mcp"], "--server", options["origin"], "--credential-file", str(credential),
+        "--allow-writes"])
     uri = f"junban://tasks/{task_id}"
     async with stdio_client(server, errlog=sys.stderr) as streams:
         async with ClientSession(*streams, read_timeout_seconds=10) as session:

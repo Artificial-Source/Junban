@@ -30,6 +30,7 @@ export const ChatHistory = memo(function ChatHistory({
 
   return (
     <div
+      role="region"
       className={`flex flex-col ${isView ? "border-r border-border w-56 shrink-0" : ""}`}
       aria-label="Chat history"
     >
@@ -67,7 +68,7 @@ export const ChatHistory = memo(function ChatHistory({
           <button
             type="button"
             onClick={onLoadMore}
-            className="w-full text-center text-[10px] py-1.5 text-on-surface-muted hover:text-on-surface transition-colors"
+            className="w-full text-center text-[0.625rem] py-1.5 text-on-surface-muted hover:text-on-surface transition-colors"
           >
             Load more
           </button>
@@ -173,7 +174,7 @@ function SessionEntry({
         <MessageSquare size={12} className="shrink-0 mt-0.5 opacity-50" aria-hidden="true" />
         <div className={`flex-1 min-w-0 ${phase6Conversation ? "text-right" : ""}`}>
           <p className="truncate">{session.title}</p>
-          <p className="text-[10px] text-on-surface-muted mt-0.5">
+          <p className="text-[0.625rem] text-on-surface-muted mt-0.5">
             {relativeTime} · {session.messageCount} msgs
           </p>
         </div>

@@ -9,6 +9,7 @@ import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { listTasks } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -124,7 +125,11 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
       aria-label={page ? undefined : "Search tasks"}
       onClick={page ? undefined : onClose}
     >
-      {page && <h1 className="mb-4 text-lg font-semibold">Search tasks</h1>}
+      {page && (
+        <h1 id={VIEW_HEADING_ID} className="mb-4 text-lg font-semibold">
+          Search tasks
+        </h1>
+      )}
       <div
         ref={dialogRef}
         className={

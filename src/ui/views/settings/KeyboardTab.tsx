@@ -213,6 +213,7 @@ export function KeyboardTab() {
                 : isRecording
                   ? "Press keys…"
                   : formatShortcutBinding(row.chord);
+            const editLabel = isRecording ? "Cancel" : isRowSaving ? "Saving…" : "Edit";
             return (
               <div key={row.action}>
                 <div className="flex items-center justify-between py-1.5">
@@ -231,6 +232,7 @@ export function KeyboardTab() {
                     <button
                       type="button"
                       aria-pressed={isRecording}
+                      aria-label={`${editLabel} ${row.description} shortcut`}
                       disabled={busy && !isRecording}
                       onClick={() => {
                         if (isRecording) {
@@ -244,12 +246,13 @@ export function KeyboardTab() {
                       }}
                       className="rounded px-1 text-xs font-medium text-on-surface-secondary hover:bg-surface-tertiary hover:text-on-surface disabled:opacity-50"
                     >
-                      {isRecording ? "Cancel" : isRowSaving ? "Saving…" : "Edit"}
+                      {editLabel}
                     </button>
                     {row.chord !== row.defaultChord && (
                       <button
                         type="button"
                         disabled={busy}
+                        aria-label={`Reset ${row.description} shortcut`}
                         onClick={() => handleReset(row.action)}
                         className="text-xs text-on-surface-muted hover:text-on-surface-secondary disabled:opacity-50"
                       >

@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import type { ProjectDto, TaskDto } from "../../api/client";
+import { prioritySuffix } from "../../lib/priorityLabel";
 import {
+  formatFullDate,
   getMonthGrid,
   groupTasksByDueDate,
   toCivilDateKey,
@@ -65,7 +67,7 @@ export function CalendarMonthView({
           {weekdayHeaders.map((label) => (
             <div
               key={label}
-              className="py-2.5 text-center text-xs font-medium uppercase tracking-wider text-on-surface-muted md:py-2 md:text-[10px]"
+              className="py-2.5 text-center text-xs font-medium uppercase tracking-wider text-on-surface-muted md:py-2 md:text-[0.625rem]"
             >
               {label}
             </div>
@@ -107,6 +109,8 @@ export function CalendarMonthView({
                 <button
                   type="button"
                   onClick={() => onDayClick(day)}
+                  aria-label={formatFullDate(day)}
+                  aria-current={isToday ? "date" : undefined}
                   className="mb-0.5 flex min-h-[32px] min-w-[32px] items-center justify-center self-start md:min-h-0 md:min-w-0"
                 >
                   <span
@@ -145,7 +149,7 @@ export function CalendarMonthView({
                           e.stopPropagation();
                           onSelectTask(task.id);
                         }}
-                        className={`min-h-[28px] w-full truncate rounded border-l-2 px-1.5 py-1.5 text-left text-xs leading-tight transition-colors md:min-h-5 md:px-1 md:py-0.5 md:text-[10px] ${priorityBorder} ${
+                        className={`min-h-[28px] w-full truncate rounded border-l-2 px-1.5 py-1.5 text-left text-xs leading-tight transition-colors md:min-h-5 md:px-1 md:py-0.5 md:text-[0.625rem] ${priorityBorder} ${
                           isCompleted
                             ? "bg-surface-secondary/50 text-on-surface-muted line-through"
                             : "bg-surface-secondary text-on-surface hover:bg-surface-tertiary"
@@ -155,11 +159,15 @@ export function CalendarMonthView({
                         <span className="flex items-center gap-1 md:gap-0.5">
                           {project && (
                             <span
+                              aria-hidden="true"
                               className="inline-block h-2 w-2 shrink-0 rounded-full md:h-1.5 md:w-1.5"
                               style={{ backgroundColor: project.color }}
                             />
                           )}
                           <span className="truncate">{task.title}</span>
+                          {task.priority ? (
+                            <span className="sr-only">{prioritySuffix(task.priority)}</span>
+                          ) : null}
                         </span>
                       </button>
                     );
@@ -168,7 +176,7 @@ export function CalendarMonthView({
                     <button
                       type="button"
                       onClick={() => onDayClick(day)}
-                      className="min-h-[28px] px-1 py-1 text-xs text-accent-foreground transition-colors hover:text-accent-foreground-hover md:min-h-5 md:py-0 md:text-[10px]"
+                      className="min-h-[28px] px-1 py-1 text-xs text-accent-foreground transition-colors hover:text-accent-foreground-hover md:min-h-5 md:py-0 md:text-[0.625rem]"
                     >
                       +{overflowCount} more
                     </button>

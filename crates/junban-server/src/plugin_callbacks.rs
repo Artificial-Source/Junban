@@ -34,6 +34,7 @@ use junban_plugin_sdk::{
     decode_host_call_request, decode_invocation_outcome, decode_invocation_request,
     private_body_types as wit, validate_child_body, validate_host_call_authority,
 };
+use junban_storage::without_queue_wait;
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
@@ -135,7 +136,7 @@ pub trait PluginCallbackPort: Send + Sync + 'static {
 impl PluginCallbackPort for AppService {
     fn authority(&self, plugin_id: PluginId) -> PluginCallbackFuture<PluginLiveAuthority> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             let profile = service
                 .get_installed_plugin_profile()
                 .await
@@ -158,17 +159,17 @@ impl PluginCallbackPort for AppService {
                 grants,
                 profile,
             })
-        })
+        }))
     }
 
     fn query_tasks(&self, request: wit::TaskQuery) -> PluginCallbackFuture<wit::TaskPage> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .query_plugin_tasks(request)
                 .await
                 .map_err(map_query_error)
-        })
+        }))
     }
 
     fn count_completed(
@@ -176,52 +177,52 @@ impl PluginCallbackPort for AppService {
         window: Option<wit::CompletionWindow>,
     ) -> PluginCallbackFuture<wit::CompletionSummary> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .count_completed(window)
                 .await
                 .map_err(map_query_error)
-        })
+        }))
     }
 
     fn query_projects(&self, request: wit::CatalogQuery) -> PluginCallbackFuture<wit::ProjectPage> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .query_plugin_projects(request)
                 .await
                 .map_err(map_query_error)
-        })
+        }))
     }
 
     fn query_tags(&self, request: wit::CatalogQuery) -> PluginCallbackFuture<wit::TagPage> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .query_plugin_tags(request)
                 .await
                 .map_err(map_query_error)
-        })
+        }))
     }
 
     fn settings(&self, plugin_id: PluginId) -> PluginCallbackFuture<Vec<PluginSetting>> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .list_plugin_settings(plugin_id)
                 .await
                 .map_err(map_app_error)
-        })
+        }))
     }
 
     fn kv(&self, plugin_id: PluginId) -> PluginCallbackFuture<Vec<PluginKvEntry>> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .list_plugin_kv(plugin_id)
                 .await
                 .map_err(map_app_error)
-        })
+        }))
     }
 
     fn transition_invocation(
@@ -229,13 +230,13 @@ impl PluginCallbackPort for AppService {
         request: AuthorizedTransitionPluginInvocationRequest,
     ) -> PluginCallbackFuture<()> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .transition_authorized_plugin_invocation(request, Timestamp::now())
                 .await
                 .map_err(map_app_error)?;
             Ok(())
-        })
+        }))
     }
 }
 

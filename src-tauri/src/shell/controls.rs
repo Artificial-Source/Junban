@@ -318,12 +318,15 @@ pub(super) async fn desktop_prepare_download(
     desktop: State<'_, Desktop>,
     filename: String,
 ) -> Result<(), String> {
-    let _s = clicked(&desktop, &window, Action::Download).await?;
-    desktop
-        .downloads
-        .lock()
-        .expect("download lock")
-        .prepare(filename)
+    let prepared = async {
+        let _s = clicked(&desktop, &window, Action::Download).await?;
+        desktop
+            .downloads
+            .lock()
+            .expect("download lock")
+            .prepare(filename)
+    };
+    named("authorizing", prepared.await)
 }
 #[tauri::command]
 pub(super) async fn desktop_bind_download(
@@ -332,23 +335,31 @@ pub(super) async fn desktop_bind_download(
     filename: String,
     url: String,
 ) -> Result<bool, String> {
-    let s = desktop.admit(&window, "main").await?;
-    desktop.downloads.lock().expect("download lock").bind(
-        &s.origin,
-        &filename,
-        Url::parse(&url).map_err(err)?,
-    )?;
-    // WebKitGTK treats an anchor to a blob as top-level navigation before
-    // consulting its download policy. Keep navigation denied and start the
-    // exact authorized download on its originating WebView instead.
-    #[cfg(target_os = "linux")]
-    window
-        .with_webview(move |web| {
-            use webkit2gtk::WebViewExt;
-            let _ = web.inner().download_uri(&url);
-        })
-        .map_err(err)?;
-    Ok(cfg!(target_os = "linux"))
+    let bound = async {
+        let s = desktop.admit(&window, "main").await?;
+        desktop.downloads.lock().expect("download lock").bind(
+            &s.origin,
+            &filename,
+            Url::parse(&url).map_err(err)?,
+        )?;
+        // WebKitGTK treats an anchor to a blob as top-level navigation before
+        // consulting its download policy. Keep navigation denied and start the
+        // exact authorized download on its originating WebView instead.
+        #[cfg(target_os = "linux")]
+        window
+            .with_webview(move |web| {
+                use webkit2gtk::{DownloadExt, WebViewExt};
+                if let Some(download) = web.inner().download_uri(&url) {
+                    // The engine names an error class and code, not the export.
+                    download.connect_failed(|_, reason| {
+                        eprintln!("Junban download: the webview reported: {reason:?}");
+                    });
+                }
+            })
+            .map_err(err)?;
+        Ok::<_, String>(cfg!(target_os = "linux"))
+    };
+    named("binding", bound.await)
 }
 #[tauri::command]
 pub(super) async fn desktop_finish_download(
@@ -356,28 +367,40 @@ pub(super) async fn desktop_finish_download(
     desktop: State<'_, Desktop>,
     url: String,
 ) -> Result<String, String> {
-    drop(desktop.admit(&window, "main").await?);
-    let url = Url::parse(&url).map_err(err)?;
-    let mut receipt = desktop
-        .downloads
-        .lock()
-        .expect("download lock")
-        .receipt(&url)?;
-    if let Ok(done) = tokio::time::timeout(Duration::from_secs(10), &mut receipt).await {
-        return done.map_err(|_| "Download was cancelled")?;
+    let finished = async {
+        drop(desktop.admit(&window, "main").await?);
+        let url = Url::parse(&url).map_err(err)?;
+        let mut receipt = desktop
+            .downloads
+            .lock()
+            .expect("download lock")
+            .receipt(&url)?;
+        if let Ok(done) = tokio::time::timeout(Duration::from_secs(10), &mut receipt).await {
+            return done.map_err(|_| "Download was cancelled")?;
+        }
+        if desktop
+            .downloads
+            .lock()
+            .expect("download lock")
+            .cancel_if_not_started(&url)
+        {
+            return Err("The webview did not start the download. Try downloading again.".into());
+        }
+        tokio::time::timeout(Duration::from_secs(900), receipt)
+            .await
+            .map_err(|_| "Download timed out")?
+            .map_err(|_| "Download was cancelled")?
+    };
+    named("saving", finished.await)
+}
+/// Tell the operator which step of a native download failed; the window shows
+/// one generic notice. These reasons are fixed text or an OS error: never a
+/// filename, address or file content.
+fn named<T>(step: &str, result: Result<T, String>) -> Result<T, String> {
+    if let Err(reason) = &result {
+        eprintln!("Junban download: {step} failed: {reason}");
     }
-    if desktop
-        .downloads
-        .lock()
-        .expect("download lock")
-        .cancel_if_not_started(&url)
-    {
-        return Err("The webview did not start the download. Try downloading again.".into());
-    }
-    tokio::time::timeout(Duration::from_secs(900), receipt)
-        .await
-        .map_err(|_| "Download timed out")?
-        .map_err(|_| "Download was cancelled")?
+    result
 }
 #[tauri::command]
 pub(super) async fn desktop_restart(

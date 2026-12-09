@@ -12,8 +12,15 @@ import { randomUUID } from "node:crypto";
 /** Fixed capture "today": Thursday 2026-07-23. */
 export const PHASE3_TODAY = "2026-07-23";
 
-/** Future wall instant so live delivery cannot clear remind_at against real time. */
-export const RICH_REMIND_AT = "2026-12-15T15:00:00.000Z";
+/** Reminder instant the visual suite shows; the frozen capture day keeps it in the future. */
+export const PHASE3_DISPLAY_REMIND_AT = "2026-12-15T15:00:00.000Z";
+
+/** A whole hour a month from now, so the live server never delivers it during a run. */
+function futureReminderAt(): string {
+  const at = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  at.setUTCMinutes(0, 0, 0);
+  return at.toISOString();
+}
 
 export interface SeededPhase3Workspace {
   projects: { website: string; docs: string; community: string };
@@ -347,7 +354,7 @@ export async function seedPhase3Workspace(
     recurrenceRule: "weekly",
     description: RICH_DESCRIPTION,
   });
-  await setReminder(richTaskId, RICH_REMIND_AT);
+  await setReminder(richTaskId, futureReminderAt());
   await post(`/api/v1/tasks/${richTaskId}/relations`, {
     to_task_id: blockedTaskId,
     kind: "blocks",

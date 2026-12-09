@@ -23,9 +23,11 @@
   --color-error: #bf616a;
   --color-error-hover: #c46e76;
   --color-on-error: #0e1116;
+  --color-info: #81a1c1;
   --text-color-success: #d5edbd;
   --text-color-warning: #ffe5a3;
   --text-color-error: #ffd2d3;
+  --text-color-info: #c6dcf2;
   --color-priority-1: #bf616a;
   --color-priority-2: #ebcb8b;
   --color-priority-3: #b48ead;

@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectDto, TaskDto } from "../../api/client";
 import { CalendarTaskCard } from "./CalendarTaskCard";
 import {
+  formatFullDate,
   getWeekDays,
   groupTasksByDueDate,
   toCivilDateKey,
@@ -10,12 +11,6 @@ import {
 
 const SHORT_WEEKDAY_FORMATTER = new Intl.DateTimeFormat("en-US", { weekday: "short" });
 const MONTH_YEAR_FORMATTER = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" });
-const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
-  weekday: "long",
-  month: "long",
-  day: "numeric",
-  year: "numeric",
-});
 
 const PHONE_WEEK_LAYOUT = "(max-width: 767px)";
 
@@ -92,7 +87,7 @@ export function CalendarWeekView({
         const key = toCivilDateKey(day);
         const dayTasks = tasksByDay.get(key) ?? [];
         const isToday = key === today;
-        const fullDate = FULL_DATE_FORMATTER.format(day);
+        const fullDate = formatFullDate(day);
         return (
           <section
             key={key}
@@ -146,7 +141,7 @@ export function CalendarWeekView({
               }`}
             >
               <span
-                className={`text-xs font-medium uppercase tracking-wider md:text-[10px] ${
+                className={`text-xs font-medium uppercase tracking-wider md:text-[0.625rem] ${
                   isToday ? "text-accent-foreground" : "text-on-surface-muted"
                 }`}
               >

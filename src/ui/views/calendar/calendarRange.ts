@@ -25,6 +25,18 @@ export function weekStartToDayNumber(weekStart: string): number {
 /** Inclusive civil day span bound for calendar and timeblocking reads. */
 export const CALENDAR_MAX_RANGE_DAYS = 42;
 
+const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+});
+
+/** Spoken date for day controls, e.g. "Thursday, July 23, 2026". */
+export function formatFullDate(date: Date): string {
+  return FULL_DATE_FORMATTER.format(date);
+}
+
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Format a local Date as a civil YYYY-MM-DD key without UTC conversion. */
@@ -40,6 +52,12 @@ export function parseCivilDate(key: string): Date | null {
   if (!isValidDateOnly(key)) return null;
   const [year, month, day] = key.split("-").map(Number);
   return new Date(year, month - 1, day);
+}
+
+/** Spoken date for a civil YYYY-MM-DD key; malformed keys are read as-is. */
+export function formatCivilFullDate(key: string): string {
+  const date = parseCivilDate(key);
+  return date ? formatFullDate(date) : key;
 }
 
 /** Add whole civil days to a YYYY-MM-DD key. */

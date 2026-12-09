@@ -45,6 +45,7 @@ import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { todayKey } from "../lib/dates";
 import { isVisualFixture } from "../lib/visualFixture";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 import { toCivilDateKey } from "./calendar/calendarRange";
 import {
   BlockEditorDialog,
@@ -704,6 +705,9 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         }
         return;
       }
+      // Plain keys act only while the schedule has focus, so a stray key elsewhere
+      // (or Backspace on a toolbar button) never changes or deletes anything.
+      if (!target?.closest('[data-testid="timeblocking-timeline"]')) return;
       if (!event.ctrlKey && !event.metaKey && !event.altKey && /^[1-7]$/.test(event.key)) {
         event.preventDefault();
         changeColumns(Number(event.key));
@@ -794,6 +798,9 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
       aria-busy={loading || mutationPending || undefined}
       data-testid="timeblocking-view"
     >
+      <h1 id={VIEW_HEADING_ID} className="sr-only">
+        Timeblocking
+      </h1>
       {replanUnavailable && (
         <div
           className="border-b border-warning/30 bg-warning/10 px-4 py-2 text-sm text-on-surface"
@@ -851,6 +858,7 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         </span>
 
         <div
+          role="group"
           className="flex items-center gap-0.5 bg-surface-secondary rounded-md p-0.5"
           data-testid="view-mode-selector"
           aria-label="Timeblocking view"
@@ -1104,7 +1112,9 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
           {sidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
         </button>
 
-        {loading && blocks.length === 0 && slots.length === 0 ? (
+        {/* Skeleton only before the first load: swapping the grid out on later reloads
+            would drop keyboard focus from the schedule. */}
+        {loading && settings === null ? (
           <ViewSkeleton />
         ) : (
           <TimelineGrid

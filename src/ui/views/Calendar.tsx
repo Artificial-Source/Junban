@@ -22,6 +22,7 @@ import {
   weekStartToDayNumber,
 } from "./calendar/calendarRange";
 import { useCalendarNavigation } from "./calendar/useCalendarNavigation";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface CalendarProps {
   onSelectTask: (id: string) => void;
@@ -190,7 +191,10 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-3 md:px-6">
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
           <CalendarRange size={22} className="shrink-0 text-accent-foreground" />
-          <h1 className="truncate text-base font-semibold text-on-surface md:text-lg">
+          <h1
+            id={VIEW_HEADING_ID}
+            className="truncate text-base font-semibold text-on-surface md:text-lg"
+          >
             {nav.periodLabel}
           </h1>
           {nav.mode === "day" && taskCount > 0 && (

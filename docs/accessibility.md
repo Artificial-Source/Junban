@@ -19,6 +19,7 @@ Junban preserves the approved interface, including its accessibility behavior. A
 - Information shown only as colour is also in the accessible name: task priority ("priority 1"), colour swatch names, and completed subtasks. AI chat announces each finished reply once through a polite log, never the streamed tokens.
 - Search and palette use labelled dialog/listbox semantics with one interactive surface per option.
 - In an eligible task row, Space or Ctrl/Cmd+Space toggles that row; Shift+Space selects a range. Enter opens the task. List and board movement have keyboard paths, and a reorderable list also offers Move up and Move down in the task menu; each confirmed move is announced. Bulk Move/Tag menus support arrows, Home, End, Escape and return focus to the trigger.
+- A task row's actions menu opens from its **More actions** button as well as right-click, the Menu key and Shift+F10. The button is always shown on touch screens and appears on hover or focus elsewhere; it reports whether its menu is open, and closing the menu returns focus to it.
 - Timeblocking offers visible buttons, not only dragging, to add a slot and to schedule a sidebar task, and each sidebar task opens from the keyboard.
 - After a Board or Matrix move-menu choice, focus follows the card to its Move button in the destination lane unless the user has already interacted elsewhere.
 - The bulk bar is a named region and pending mutations expose busy/status feedback.

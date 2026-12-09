@@ -21,13 +21,21 @@
   --color-warning: #ffd60a;
   --color-on-warning: #0a0a0a;
   --color-error: #ff453a;
+  --color-error-hover: #ff584e;
+  --color-on-error: #0a0a0a;
+  --color-info: #0a84ff;
   --text-color-success: #68e185;
   --text-color-warning: #ffe26b;
   --text-color-error: #ff8c86;
+  --text-color-info: #64b5ff;
   --color-priority-1: #ff453a;
   --color-priority-2: #ff9f0a;
   --color-priority-3: #bf5af2;
   --color-priority-4: #585858;
+  --text-color-priority-1: #ff453a;
+  --text-color-priority-2: #ff9f0a;
+  --text-color-priority-3: #c35ef6;
+  --text-color-priority-4: #878787;
   --color-glass: rgba(10, 10, 10, 0.7);
   --color-glass-border: rgba(255, 255, 255, 0.06);
 }

@@ -151,7 +151,7 @@ export function RecurrencePicker({
         </p>
       )}
       {value && (
-        <p className="mt-2 text-[10px] text-on-surface-muted">
+        <p className="mt-2 text-[0.625rem] text-on-surface-muted">
           Current: {formatRecurrenceLabel(value)}
         </p>
       )}

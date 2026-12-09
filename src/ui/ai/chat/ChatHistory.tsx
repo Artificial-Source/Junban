@@ -30,6 +30,7 @@ export const ChatHistory = memo(function ChatHistory({
 
   return (
     <div
+      role="region"
       className={`flex flex-col ${isView ? "border-r border-border w-56 shrink-0" : ""}`}
       aria-label="Chat history"
     >
@@ -67,7 +68,7 @@ export const ChatHistory = memo(function ChatHistory({
           <button
             type="button"
             onClick={onLoadMore}
-            className="w-full text-center text-[10px] py-1.5 text-on-surface-muted hover:text-on-surface transition-colors"
+            className="w-full text-center text-[0.625rem] py-1.5 text-on-surface-muted hover:text-on-surface transition-colors"
           >
             Load more
           </button>
@@ -126,7 +127,7 @@ function SessionEntry({
         <button
           type="button"
           onClick={handleConfirmRename}
-          className="p-0.5 text-success hover:text-success/80"
+          className="flex size-6 shrink-0 items-center justify-center rounded text-success hover:text-success/80"
           aria-label="Confirm rename"
         >
           <Check size={10} aria-hidden="true" />
@@ -134,7 +135,7 @@ function SessionEntry({
         <button
           type="button"
           onClick={() => setEditing(false)}
-          className="p-0.5 text-on-surface-muted hover:text-on-surface"
+          className="flex size-6 shrink-0 items-center justify-center rounded text-on-surface-muted hover:text-on-surface"
           aria-label="Cancel rename"
         >
           <X size={10} aria-hidden="true" />
@@ -173,7 +174,7 @@ function SessionEntry({
         <MessageSquare size={12} className="shrink-0 mt-0.5 opacity-50" aria-hidden="true" />
         <div className={`flex-1 min-w-0 ${phase6Conversation ? "text-right" : ""}`}>
           <p className="truncate">{session.title}</p>
-          <p className="text-[10px] text-on-surface-muted mt-0.5">
+          <p className="text-[0.625rem] text-on-surface-muted mt-0.5">
             {relativeTime} · {session.messageCount} msgs
           </p>
         </div>
@@ -189,7 +190,7 @@ function SessionEntry({
           onClick={() => handleStartRename()}
           title="Rename"
           aria-label="Rename session"
-          className="p-0.5 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-secondary"
+          className="flex size-6 items-center justify-center rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-secondary"
         >
           <Pencil size={10} aria-hidden="true" />
         </button>
@@ -198,7 +199,7 @@ function SessionEntry({
           onClick={() => onDelete(session.id)}
           title="Delete"
           aria-label="Delete session"
-          className="p-0.5 rounded text-on-surface-muted hover:text-error hover:bg-error/10"
+          className="flex size-6 items-center justify-center rounded text-on-surface-muted hover:text-error hover:bg-error/10"
         >
           <Trash2 size={10} aria-hidden="true" />
         </button>

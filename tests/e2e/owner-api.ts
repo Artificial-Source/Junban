@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AppSettingsResponse } from "../../src/ui/api/types";
 import type { ServerContext } from "./fixtures";
 
 export async function ownerJson<T>(
@@ -19,6 +20,26 @@ export async function ownerJson<T>(
   });
   if (!response.ok) throw new Error(`${method} ${path} returned ${response.status}`);
   return response.json();
+}
+
+/**
+ * Capture the owner's settings now and return a function that puts them back. Spec files that
+ * share one server across tests call it after each test, so no test depends on another's changes.
+ */
+export async function settingsRestorer(owner: ServerContext) {
+  const initial = await ownerJson<AppSettingsResponse>(owner, "/settings");
+  return () =>
+    ownerJson(owner, "/settings", "PATCH", {
+      appearance: initial.appearance,
+      date_time: initial.date_time,
+      features: initial.features,
+      frog_morning_only: initial.frog_morning_only,
+      keyboard_shortcuts: initial.keyboard_shortcuts,
+      notifications: initial.notifications,
+      planning: initial.planning,
+      task_defaults: initial.task_defaults,
+      visible_views: initial.visible_views,
+    });
 }
 
 /** Enable the signed registry reference, using its declared permissions and generation. */

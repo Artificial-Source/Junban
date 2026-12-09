@@ -95,6 +95,43 @@ it.each([true, false])(
   },
 );
 
+it("starts the native download only after the webview can read the blob back", async () => {
+  const filename = "junban.junban-backup";
+  const blob = new Blob(["exported bytes"]);
+  let finishRead = () => {};
+  const read = new Promise<ArrayBuffer>((resolve) => {
+    finishRead = () => resolve(new ArrayBuffer(1));
+  });
+  const slice = vi.spyOn(blob, "slice").mockReturnValue({ arrayBuffer: () => read } as Blob);
+  const browserUrl = URL;
+  vi.stubGlobal(
+    "URL",
+    class extends browserUrl {
+      static createObjectURL = () => "blob:http://127.0.0.1:4219/backup";
+      static revokeObjectURL = () => {};
+    },
+  );
+  try {
+    const saved = downloadDesktopArtifact(filename, async () => ({
+      blob,
+      filename,
+      contentType: "application/octet-stream",
+    }));
+    await vi.waitFor(() => expect(slice).toHaveBeenCalledExactlyOnceWith(0, 1));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual(["desktop_prepare_download"]);
+    finishRead();
+    await saved;
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+      "desktop_prepare_download",
+      "desktop_bind_download",
+      "desktop_finish_download",
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 function microphoneButton() {
   const button = node.querySelector<HTMLButtonElement>("button[data-desktop-voice]");
   if (!button) throw new Error("Missing microphone permission button");

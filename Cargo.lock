@@ -4165,15 +4165,12 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "global-hotkey",
- "jiff 1.0.3",
  "junban-cli",
- "rusqlite",
- "serde",
- "serde_json",
+ "junban-server",
+ "junban-view",
  "slint",
  "slint-build",
  "tokio",
- "uuid",
 ]
 
 [[package]]
@@ -4276,6 +4273,20 @@ dependencies = [
  "tokio",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "junban-view"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.0.3",
+ "junban-cli",
+ "junban-server",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "uuid",
 ]
 
 [[package]]

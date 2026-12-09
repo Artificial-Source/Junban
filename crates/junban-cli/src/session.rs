@@ -16,7 +16,8 @@ use crate::discovery::{
 };
 use crate::error::CliError;
 use crate::executor::{
-    ERROR_BODY_LIMIT, SMALL_JSON_BODY_LIMIT, map_error_envelope_for_bearer, read_bounded_body,
+    CATALOG_JSON_BODY_LIMIT, ERROR_BODY_LIMIT, SMALL_JSON_BODY_LIMIT,
+    map_error_envelope_for_bearer, read_bounded_body,
 };
 
 /// Live principal capabilities from the server authority (never from local credential metadata).
@@ -65,11 +66,27 @@ pub enum SessionMode {
     Explicit,
 }
 
-/// Whether a failed exact POST is known to have stopped before registration.
-pub(crate) enum ExactPostFailure {
+/// Why an exact write has no verified reply.
+#[derive(Debug)]
+pub enum ExactPostFailure {
+    /// Never dispatched: nothing reached an owner.
     Local(CliError),
+    /// The owner answered with a refusal.
     Rejected(CliError),
+    /// It may have been applied. Only the same bytes under the same operation ID are safe to send again.
     Ambiguous,
+}
+
+/// A write frozen for replay: the owner applies the same bytes under the same operation ID
+/// at most once, and answers a repeat with the original receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExactWrite {
+    pub method: &'static str,
+    pub path: String,
+    pub body: Option<Vec<u8>>,
+    pub operation_id: uuid::Uuid,
+    /// Refuse the write unless the owner still has this event history.
+    pub event_epoch: Option<String>,
 }
 
 /// Rediscovery may be interrupted at any await. NeedsAttachment retains the
@@ -327,10 +344,78 @@ impl Session {
         path: &str,
     ) -> Result<T, CliError> {
         let bytes = self
-            .authenticated_exchange(reqwest::Method::GET, path, None::<&()>)
+            .authenticated_exchange(
+                reqwest::Method::GET,
+                path,
+                None::<&()>,
+                SMALL_JSON_BODY_LIMIT,
+            )
             .await?;
         serde_json::from_slice(&bytes)
             .map_err(|error| CliError::runtime("http_decode_failed", error.to_string()))
+    }
+
+    /// Authenticated GET of a resource collection, which may outgrow an operator reply.
+    pub async fn get_resource<T: DeserializeOwned>(&mut self, path: &str) -> Result<T, CliError> {
+        let bytes = self
+            .authenticated_exchange(
+                reqwest::Method::GET,
+                path,
+                None::<&()>,
+                CATALOG_JSON_BODY_LIMIT,
+            )
+            .await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|error| CliError::runtime("http_decode_failed", error.to_string()))
+    }
+
+    /// Open the committed-event stream after `since` in the history named by `event_epoch`.
+    ///
+    /// The response is returned unread, whatever its status: the live feed decides which
+    /// statuses mean retry, reset, or stop.
+    pub(crate) async fn open_events(
+        &mut self,
+        event_epoch: &uuid::Uuid,
+        since: u64,
+    ) -> Result<reqwest::Response, CliError> {
+        self.ensure_attached().await?;
+        match self.open_events_once(event_epoch, since).await {
+            Ok(response) => Ok(response),
+            Err(error) => {
+                self.retry_after_discovered_connect_failure(error).await?;
+                self.open_events_once(event_epoch, since).await
+            }
+        }
+    }
+
+    async fn open_events_once(
+        &mut self,
+        event_epoch: &uuid::Uuid,
+        since: u64,
+    ) -> Result<reqwest::Response, CliError> {
+        #[cfg(test)]
+        {
+            self.mark_authorization_attempted();
+        }
+        let bearer = self.bearer_str()?;
+        let url = join_url(
+            &self.base_url,
+            &format!("/api/v1/events?event_epoch={event_epoch}&since={since}"),
+        );
+        let response = self
+            .client
+            .get(&url)
+            .header("Host", host_header_for(&self.base_url)?)
+            .header("Authorization", format!("Bearer {bearer}"))
+            .header("Accept", "text/event-stream")
+            .header("Last-Event-ID", since.to_string())
+            // The stream stays open; the feed watches for silence instead of a total deadline.
+            .timeout(Duration::MAX)
+            .send()
+            .await
+            .map_err(|error| map_transport_error(error, true))?;
+        reject_redirect(&response)?;
+        Ok(response)
     }
 
     /// Fetch live principal kind and exact scope names from server authority.
@@ -353,49 +438,24 @@ impl Session {
         body: &impl serde::Serialize,
     ) -> Result<T, CliError> {
         let bytes = self
-            .authenticated_exchange(reqwest::Method::POST, path, Some(body))
+            .authenticated_exchange(
+                reqwest::Method::POST,
+                path,
+                Some(body),
+                SMALL_JSON_BODY_LIMIT,
+            )
             .await?;
         serde_json::from_slice(&bytes)
             .map_err(|error| CliError::runtime("http_decode_failed", error.to_string()))
     }
 
-    /// Submit a frozen capture. Only a verified receipt can release an uncertain draft.
-    pub async fn capture_task(
+    /// Send a frozen write. See [`ExactWrite`] for the replay guarantee.
+    pub async fn write_exact<T: DeserializeOwned>(
         &mut self,
-        input: &str,
-        today_default: bool,
-        operation_id: uuid::Uuid,
-    ) -> Result<(), CliError> {
-        let key = operation_id.to_string();
-        let body =
-            serde_json::to_vec(&serde_json::json!({"input":input, "today_default":today_default}))
-                .expect("serializable text");
-        let reply = self
-            .post_json_authenticated_exact::<serde_json::Value>(
-                "/api/v1/tasks/capture",
-                &body,
-                &key,
-            )
-            .await;
-        match reply {
-            Ok(v)
-                if v.pointer("/event/operation_id").and_then(|x| x.as_str())
-                    == Some(key.as_str())
-                    && v.pointer("/event/snapshot/resource_type")
-                        .and_then(|x| x.as_str())
-                        == Some("task")
-                    && v.pointer("/event/snapshot/task/id")
-                        .and_then(|x| x.as_str())
-                        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()) =>
-            {
-                Ok(())
-            }
-            Err(ExactPostFailure::Local(error) | ExactPostFailure::Rejected(error)) => Err(error),
-            _ => Err(CliError::runtime(
-                "capture_unconfirmed",
-                "Save not confirmed. Retry this same task.",
-            )),
-        }
+        write: &ExactWrite,
+    ) -> Result<T, ExactPostFailure> {
+        self.write_exact_within(write, CATALOG_JSON_BODY_LIMIT)
+            .await
     }
 
     /// Authenticated JSON POST whose serialized bytes and operation id are caller-owned.
@@ -408,48 +468,68 @@ impl Session {
         body: &[u8],
         operation_id: &str,
     ) -> Result<T, ExactPostFailure> {
+        let operation_id = uuid::Uuid::parse_str(operation_id).map_err(|error| {
+            ExactPostFailure::Local(CliError::usage("invalid_operation_id", error.to_string()))
+        })?;
+        let write = ExactWrite {
+            method: "POST",
+            path: path.to_owned(),
+            body: Some(body.to_vec()),
+            operation_id,
+            event_epoch: None,
+        };
+        self.write_exact_within(&write, SMALL_JSON_BODY_LIMIT).await
+    }
+
+    async fn write_exact_within<T: DeserializeOwned>(
+        &mut self,
+        write: &ExactWrite,
+        reply_limit: usize,
+    ) -> Result<T, ExactPostFailure> {
         self.ensure_attached()
             .await
             .map_err(ExactPostFailure::Local)?;
-        match self
-            .post_json_authenticated_exact_once(path, body, operation_id)
-            .await
-        {
+        match self.write_exact_once(write, reply_limit).await {
             Err(ExactPostFailure::Local(error)) => {
                 self.retry_after_discovered_connect_failure(error)
                     .await
                     .map_err(ExactPostFailure::Local)?;
-                self.post_json_authenticated_exact_once(path, body, operation_id)
-                    .await
+                self.write_exact_once(write, reply_limit).await
             }
             other => other,
         }
     }
 
-    async fn post_json_authenticated_exact_once<T: DeserializeOwned>(
+    async fn write_exact_once<T: DeserializeOwned>(
         &mut self,
-        path: &str,
-        body: &[u8],
-        operation_id: &str,
+        write: &ExactWrite,
+        reply_limit: usize,
     ) -> Result<T, ExactPostFailure> {
+        let build_failed = |error: String| {
+            ExactPostFailure::Local(CliError::runtime("http_request_build_failed", error))
+        };
+        let method = reqwest::Method::from_bytes(write.method.as_bytes())
+            .map_err(|error| build_failed(error.to_string()))?;
         let bearer = self.bearer_str().map_err(ExactPostFailure::Local)?;
-        let url = join_url(&self.base_url, path);
+        let url = join_url(&self.base_url, &write.path);
         let host = host_header_for(&self.base_url).map_err(ExactPostFailure::Local)?;
-        let request = self
+        let mut request = self
             .client
-            .post(&url)
+            .request(method, &url)
             .header("Host", host)
             .header("Authorization", format!("Bearer {bearer}"))
-            .header("Idempotency-Key", operation_id)
-            .header("Content-Type", "application/json")
-            .body(body.to_vec())
+            .header("Idempotency-Key", write.operation_id.to_string());
+        if let Some(epoch) = &write.event_epoch {
+            request = request.header("X-Junban-Event-Epoch", epoch);
+        }
+        if let Some(body) = &write.body {
+            request = request
+                .header("Content-Type", "application/json")
+                .body(body.clone());
+        }
+        let request = request
             .build()
-            .map_err(|error| {
-                ExactPostFailure::Local(CliError::runtime(
-                    "http_request_build_failed",
-                    error.to_string(),
-                ))
-            })?;
+            .map_err(|error| build_failed(error.to_string()))?;
         #[cfg(test)]
         {
             self.authorization_send_attempted = true;
@@ -465,7 +545,12 @@ impl Session {
             return Err(ExactPostFailure::Ambiguous);
         }
         let status = response.status();
-        let bytes = read_small_response(response)
+        let limit = if status.is_success() {
+            reply_limit
+        } else {
+            ERROR_BODY_LIMIT
+        };
+        let bytes = read_bounded_body(response, limit)
             .await
             .map_err(|_| ExactPostFailure::Ambiguous)?;
         if status.is_server_error() {
@@ -475,8 +560,8 @@ impl Session {
             return Err(ExactPostFailure::Rejected(map_error_envelope_for_bearer(
                 status,
                 &bytes,
-                "POST",
-                path,
+                write.method,
+                &write.path,
                 self.bearer_str().map_err(ExactPostFailure::Local)?,
             )));
         }
@@ -486,7 +571,12 @@ impl Session {
     /// Authenticated DELETE with empty body.
     pub async fn delete_authenticated(&mut self, path: &str) -> Result<(), CliError> {
         let _ = self
-            .authenticated_exchange(reqwest::Method::DELETE, path, None::<&()>)
+            .authenticated_exchange(
+                reqwest::Method::DELETE,
+                path,
+                None::<&()>,
+                SMALL_JSON_BODY_LIMIT,
+            )
             .await?;
         Ok(())
     }
@@ -496,16 +586,18 @@ impl Session {
         method: reqwest::Method,
         path: &str,
         body: Option<&impl serde::Serialize>,
+        reply_limit: usize,
     ) -> Result<Vec<u8>, CliError> {
         self.ensure_attached().await?;
         match self
-            .authenticated_exchange_once(method.clone(), path, body)
+            .authenticated_exchange_once(method.clone(), path, body, reply_limit)
             .await
         {
             Ok(bytes) => Ok(bytes),
             Err(error) => {
                 self.retry_after_discovered_connect_failure(error).await?;
-                self.authenticated_exchange_once(method, path, body).await
+                self.authenticated_exchange_once(method, path, body, reply_limit)
+                    .await
             }
         }
     }
@@ -515,6 +607,7 @@ impl Session {
         method: reqwest::Method,
         path: &str,
         body: Option<&impl serde::Serialize>,
+        reply_limit: usize,
     ) -> Result<Vec<u8>, CliError> {
         #[cfg(test)]
         {
@@ -543,7 +636,12 @@ impl Session {
             .map_err(|error| map_transport_error(error, true))?;
         reject_redirect(&response)?;
         let status = response.status();
-        let bytes = read_small_response(response).await?;
+        let limit = if status.is_success() {
+            reply_limit
+        } else {
+            ERROR_BODY_LIMIT
+        };
+        let bytes = read_bounded_body(response, limit).await?;
         if status.is_success() {
             return Ok(bytes);
         }

@@ -10,12 +10,15 @@ use std::{
 use clap::Parser;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 use junban_cli::{Session, TargetOptions};
+use junban_server::{AppSettingsResponse, ThemeDto};
+use junban_view::{CaptureState, Intent, Row, RowChange, Update};
 use slint::winit_030::WinitWindowAccessor;
-use slint::{CloseRequestResponse, ComponentHandle};
+use slint::{CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, VecModel};
 use tokio::runtime::Builder;
 
-mod workspace;
 slint::include_modules!();
+
+const CAPTURE_UNCONFIRMED: &str = "Save not confirmed. Retry this same task.";
 
 #[derive(Parser)]
 struct Args {
@@ -24,21 +27,6 @@ struct Args {
     data_dir: PathBuf,
     #[arg(long)]
     dark: bool,
-}
-
-#[derive(serde::Deserialize)]
-struct Preferences {
-    capture_shortcut: Shortcut,
-    appearance: Appearance,
-}
-#[derive(serde::Deserialize)]
-struct Shortcut {
-    enabled: bool,
-    accelerator: String,
-}
-#[derive(serde::Deserialize)]
-struct Appearance {
-    theme: String,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -52,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         None,
     )))?;
-    let settings: Preferences =
+    let settings: AppSettingsResponse =
         runtime.block_on(session.get_json_authenticated("/api/v1/settings"))?;
     let main = MainWindow::new()?;
     let capture = CaptureWindow::new()?;
@@ -61,32 +49,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     capture
         .window()
         .set_position(slint::PhysicalPosition::new(0, 0));
-    let dark = args.dark || matches!(settings.appearance.theme.as_str(), "dark" | "nord");
+    let dark = args.dark || matches!(settings.appearance.theme, ThemeDto::Dark | ThemeDto::Nord);
     main.set_dark(dark);
     capture.set_dark(dark);
+    // One model for the window's lifetime: rows change in place, so focus and scroll hold.
+    main.set_tasks(ModelRc::new(VecModel::<TaskRow>::default()));
     let (send, recv) = tokio::sync::mpsc::unbounded_channel();
-    let worker = runtime.spawn(workspace::serve(
-        session,
-        recv,
-        main.as_weak(),
-        capture.as_weak(),
-    ));
-    let dispatch = {
+    let emit = {
         let main = main.as_weak();
         let capture = capture.as_weak();
-        let send = send.clone();
-        move |command| {
-            if let (Some(m), Some(c)) = (main.upgrade(), capture.upgrade()) {
-                if m.get_busy() {
-                    return;
+        move |updates: Vec<Update>| {
+            let capture = capture.clone();
+            let _ = main.upgrade_in_event_loop(move |m| {
+                if let Some(c) = capture.upgrade() {
+                    show(&m, &c, updates);
                 }
-                if send.send(command).is_ok() {
-                    m.set_busy(true);
-                    c.set_busy(true);
-                }
-            }
+            });
         }
     };
+    let worker = runtime.spawn(async move {
+        junban_view::run(&mut session, recv, emit).await;
+        session.shutdown().await;
+    });
     let today_default = Arc::new(AtomicBool::new(false));
     let (m, c) = (main.as_weak(), capture.as_weak());
     let context = Arc::clone(&today_default);
@@ -95,29 +79,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             open_capture(&m, &c, &context, true);
         }
     });
-    let d = dispatch.clone();
-    main.on_complete(move |id| d(workspace::Command::Complete(id.to_string())));
-    let d = dispatch.clone();
+    let s = send.clone();
+    main.on_complete(move |id| {
+        let _ = s.send(Intent::Complete {
+            task_id: id.to_string(),
+        });
+    });
+    let s = send.clone();
     main.on_edit(move |id, revision, title| {
-        d(workspace::Command::Edit(workspace::TaskEdit {
-            id: id.to_string(),
+        let _ = s.send(Intent::Rename {
+            task_id: id.to_string(),
             revision: revision
                 .parse()
                 .expect("task rows carry a numeric revision"),
             title: title.to_string(),
-        }))
+        });
     });
-    let d = dispatch.clone();
-    main.on_undo(move || d(workspace::Command::Undo));
-    let d = dispatch.clone();
-    main.on_load_more(move || d(workspace::Command::More));
-    let d = dispatch.clone();
+    let s = send.clone();
+    main.on_undo(move || {
+        let _ = s.send(Intent::Undo);
+    });
+    let s = send.clone();
+    main.on_load_more(move || {
+        let _ = s.send(Intent::LoadMore);
+    });
+    let s = send.clone();
     let context = Arc::clone(&today_default);
     capture.on_submit(move |input| {
-        d(workspace::Command::Capture(workspace::CaptureDraft {
-            input: input.to_string(),
-            today_default: context.load(Ordering::Relaxed),
-        }))
+        let _ = s.send(Intent::Capture {
+            text: input.to_string(),
+            today: context.load(Ordering::Relaxed),
+        });
     });
     connect_dismissal(&capture);
     // The OS delivers this even while another application has keyboard focus.
@@ -136,14 +128,92 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| eprintln!("Quick Capture shortcut unavailable: {e}"))
         .ok();
     main.show()?;
-    dispatch(workspace::Command::Refresh);
     let outcome = slint::run_event_loop();
     drop(shortcut);
     // Close explicitly: widget callbacks retain senders until the component is dropped.
-    let _ = send.send(workspace::Command::Quit);
+    let _ = send.send(Intent::Quit);
     runtime.block_on(worker)?;
     outcome?;
     Ok(())
+}
+
+/// Applies one batch of store updates in a single UI turn.
+fn show(m: &MainWindow, c: &CaptureWindow, updates: Vec<Update>) {
+    let tasks = m.get_tasks();
+    let rows = tasks
+        .as_any()
+        .downcast_ref::<VecModel<TaskRow>>()
+        .expect("the window keeps its row model");
+    for update in updates {
+        match update {
+            Update::Rows(changes) => {
+                for change in changes {
+                    match change {
+                        RowChange::Insert(index, row) => rows.insert(index, task_row(row)),
+                        RowChange::Remove(index) => {
+                            rows.remove(index);
+                        }
+                        RowChange::Set(index, row) => rows.set_row_data(index, task_row(row)),
+                    }
+                }
+                let overdue = rows.iter().take_while(|row| row.overdue).count();
+                m.set_overdue_count(overdue as i32);
+            }
+            Update::Heading(heading) => m.set_today_heading(heading.into()),
+            Update::HasMore(more) => m.set_has_more(more),
+            Update::Notice(notice) => m.set_status(notice.into()),
+            Update::Undo { label, pending } => {
+                m.set_can_undo(label.is_some());
+                m.set_undo_pending(pending);
+            }
+            Update::Renamed { task_id, saved } => m.invoke_rename_done(task_id.into(), saved),
+            Update::Capture(state) => {
+                c.set_busy(state == CaptureState::Saving);
+                c.set_locked(state == CaptureState::Unconfirmed);
+                c.set_status(
+                    match &state {
+                        CaptureState::Failed(message) => message.as_str(),
+                        CaptureState::Unconfirmed => CAPTURE_UNCONFIRMED,
+                        CaptureState::Ready | CaptureState::Saving | CaptureState::Saved => "",
+                    }
+                    .into(),
+                );
+                if state == CaptureState::Saved {
+                    c.set_draft("".into());
+                    hide_capture(c);
+                }
+            }
+        }
+    }
+}
+
+fn task_row(row: Row) -> TaskRow {
+    let color = |rgb: u32| Color::from_argb_encoded(0xff00_0000 | rgb);
+    TaskRow {
+        id: row.id.into(),
+        revision: row.revision.to_string().into(),
+        title: row.title.into(),
+        due: row.due.into(),
+        project: row.project.into(),
+        project_color: color(row.project_color),
+        tags: row.tags.into(),
+        chips: if row.chips.is_empty() {
+            ModelRc::default()
+        } else {
+            ModelRc::new(VecModel::from(
+                row.chips
+                    .into_iter()
+                    .map(|chip| TagChip {
+                        name: chip.name.into(),
+                        color: color(chip.color),
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        },
+        priority: row.priority.into(),
+        overdue: row.overdue,
+        pending: row.pending,
+    }
 }
 
 fn hide_capture(c: &CaptureWindow) {

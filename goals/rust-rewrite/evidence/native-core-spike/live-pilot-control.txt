@@ -1,0 +1,3 @@
+    ui.until('rename shown live', lambda: ui.find('Complete task: Task 19 renamed elsewhere', role='check box', root=main))
+    raise TimeoutError(label)
+TimeoutError: rename shown live

@@ -10,16 +10,11 @@ publish = false
 [dependencies]
 clap.workspace = true
 global-hotkey = "0.8.0"
-jiff.workspace = true
 junban-cli = { path = "../junban-cli", version = "0.1.0" }
-serde.workspace = true
-serde_json.workspace = true
+junban-server = { path = "../junban-server", version = "0.1.0" }
+junban-view = { path = "../junban-view", version = "0.1.0" }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "unstable-winit-030", "renderer-software", "software-renderer-systemfonts", "accessibility"] }
 tokio.workspace = true
-uuid.workspace = true
-
-[dev-dependencies]
-rusqlite.workspace = true
 
 [build-dependencies]
 slint-build = "=1.19.1"

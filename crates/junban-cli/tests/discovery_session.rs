@@ -10,11 +10,13 @@ use std::{
 };
 
 use junban_cli::{
-    Session, SessionMode, TargetOptions, collect_status, discovery::validate_explicit_server,
+    ExactWrite, Session, SessionMode, TargetOptions, collect_status,
+    discovery::validate_explicit_server,
 };
 use junban_server::{
-    LocalApiOwner, OwnerKeyPin, OwnerLifetime, OwnerTransport, RUNTIME_FILE,
-    RUNTIME_METADATA_VERSION, RuntimeMetadata, RuntimeMetadataFile, TOKEN_FILE,
+    CaptureTaskRequest, LocalApiOwner, MutationResponse, OwnerKeyPin, OwnerLifetime,
+    OwnerTransport, RUNTIME_FILE, RUNTIME_METADATA_VERSION, RuntimeMetadata, RuntimeMetadataFile,
+    TOKEN_FILE,
 };
 use junban_storage::ProfileOwner;
 use serde_json::json;
@@ -66,11 +68,22 @@ async fn native_capture_through_a_discovered_owner_reads_back_identically_in_cli
         .unwrap()
         .value;
     let op = uuid::Uuid::new_v4();
+    let capture = ExactWrite {
+        method: "POST",
+        path: "/api/v1/tasks/capture".to_owned(),
+        body: Some(
+            serde_json::to_vec(&CaptureTaskRequest {
+                input: "Review layout +Studio #print".to_owned(),
+                today_default: true,
+            })
+            .unwrap(),
+        ),
+        operation_id: op,
+        event_epoch: None,
+    };
     for _ in 0..2 {
-        native
-            .capture_task("Review layout +Studio #print", true, op)
-            .await
-            .unwrap();
+        let reply: MutationResponse = native.write_exact(&capture).await.unwrap();
+        assert_eq!(reply.event.operation_id, op.to_string());
     }
     let api: serde_json::Value = owner
         .get_json_authenticated("/api/v1/tasks?view=today")

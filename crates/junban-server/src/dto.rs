@@ -66,7 +66,7 @@ impl From<TaskStatusDto> for TaskStatus {
 }
 
 /// How an ordinary uncomplete handled recurring work.
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UncompleteOutcomeDto {
     Exact,
@@ -217,7 +217,7 @@ impl From<&LocalDueTime> for LocalDueTimeDto {
 
 // ── task resources ─────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TaskDto {
     #[schema(value_type = String, format = Uuid)]
     pub id: String,
@@ -374,55 +374,99 @@ impl CreateTaskRequest {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PatchTaskRequest {
     /// If present, reject a new edit unless the stored task still has this revision.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<u64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// `null` clears priority; omit leaves unchanged.
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(minimum = 1, maximum = 4, nullable = true)]
     pub priority: Option<Option<u8>>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(value_type = Option<Option<String>>, format = Date, nullable = true)]
     pub due_date: Option<Option<Date>>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(nullable = true)]
     pub due_time: Option<Option<LocalDueTimeDto>>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(value_type = Option<Option<String>>, format = DateTime, nullable = true)]
     pub deadline: Option<Option<Timestamp>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub someday: Option<bool>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(nullable = true)]
     pub estimated_minutes: Option<Option<u32>>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(nullable = true)]
     pub actual_minutes: Option<Option<u32>>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(nullable = true)]
     pub dread: Option<Option<u8>>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(value_type = Option<Option<String>>, format = Uuid, nullable = true)]
     pub project_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(value_type = Option<Option<String>>, format = Uuid, nullable = true)]
     pub section_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(value_type = Option<Option<String>>, format = Uuid, nullable = true)]
     pub parent_id: Option<Option<String>>,
     /// Replace the entire tag list with these exact IDs. Omit to keep existing tags.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_ids: Option<Vec<String>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_order: Option<i64>,
-    #[serde(default, deserialize_with = "double_option::deserialize")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option::deserialize"
+    )]
     #[schema(nullable = true)]
     pub recurrence_rule: Option<Option<String>>,
 }
@@ -465,7 +509,7 @@ impl PatchTaskRequest {
     }
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct TaskListResponse {
     pub tasks: Vec<TaskDto>,
     pub revision: u64,
@@ -721,7 +765,7 @@ impl BulkTasksRequest {
 
 // ── catalog ────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ProjectDto {
     #[schema(value_type = String, format = Uuid)]
     pub id: String,
@@ -760,7 +804,7 @@ impl From<Project> for ProjectDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SectionDto {
     #[schema(value_type = String, format = Uuid)]
     pub id: String,
@@ -789,7 +833,7 @@ impl From<Section> for SectionDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TagDto {
     #[schema(value_type = String, format = Uuid)]
     pub id: String,
@@ -813,7 +857,7 @@ impl From<Tag> for TagDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TemplateDto {
     #[schema(value_type = String, format = Uuid)]
     pub id: String,
@@ -854,7 +898,7 @@ impl From<Template> for TemplateDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SavedFilterDto {
     #[schema(value_type = String, format = Uuid)]
     pub id: String,
@@ -883,14 +927,14 @@ impl From<SavedFilter> for SavedFilterDto {
     }
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProjectProgressDto {
     #[schema(format = Uuid)]
     pub project_id: String,
     pub completed: u64,
     pub total: u64,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CatalogResponse {
     pub projects: Vec<ProjectDto>,
     /// Direct project totals (pending plus completed); absent projects have zero tasks.
@@ -1258,7 +1302,7 @@ impl PatchSavedFilterRequest {
 
 // ── comments / relations / activity ────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CommentDto {
     #[schema(value_type = String, format = Uuid)]
     pub id: String,
@@ -1387,7 +1431,7 @@ pub struct TaskActivityResponse {
 
 // ── events / mutations ─────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceTypeDto {
     Task,
@@ -1431,7 +1475,7 @@ impl From<ResourceType> for ResourceTypeDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ResourceRefDto {
     pub resource_type: ResourceTypeDto,
     pub id: String,
@@ -1446,7 +1490,7 @@ impl From<ResourceRef> for ResourceRefDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "resource_type", rename_all = "snake_case")]
 pub enum ResourceSnapshotDto {
     Task { task: TaskDto },
@@ -1494,7 +1538,7 @@ impl From<ResourceSnapshot> for ResourceSnapshotDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PluginSummaryDto {
     pub plugin_id: String,
     pub name: String,
@@ -1550,7 +1594,7 @@ impl From<junban_app::PluginSummary> for PluginSummaryDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TimeBlockDto {
     #[schema(value_type = String, format = Uuid)]
     pub id: String,
@@ -1619,7 +1663,7 @@ impl From<TimeBlock> for TimeBlockDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TimeSlotDto {
     #[schema(value_type = String, format = Uuid)]
     pub id: String,
@@ -1991,7 +2035,7 @@ impl ReplaceTimeSlotTasksRequest {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AffectedIdsDto {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub task_ids: Vec<String>,
@@ -2045,7 +2089,7 @@ impl From<AffectedIds> for AffectedIdsDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ResyncScopeDto {
     pub tasks: bool,
     pub catalog: bool,
@@ -2067,7 +2111,7 @@ impl From<ResyncScope> for ResyncScopeDto {
 }
 
 /// Full committed event envelope used by mutations and SSE.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CommittedEventDto {
     pub revision: u64,
     #[schema(value_type = String, format = Uuid)]
@@ -2100,7 +2144,7 @@ impl From<CommittedEvent> for CommittedEventDto {
 }
 
 /// Mutation responses carry exactly one committed event. `newly_committed` is never exposed.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct MutationResponse {
     pub event: CommittedEventDto,
     /// Present only for ordinary uncomplete so clients can distinguish an exact reversal.
@@ -2150,7 +2194,7 @@ pub struct ProfileResponse {
 }
 
 /// Atomic event-stream identity and head revision snapshot.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SyncStateResponse {
     pub event_epoch: String,
     pub revision: u64,
@@ -3599,7 +3643,7 @@ pub struct CaptureShortcutDto {
     pub accelerator: String,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WorkflowSettingsDto {
     pub sections_enabled: bool,
     pub board_enabled: bool,
@@ -3650,7 +3694,7 @@ impl From<WorkflowPatchDto> for junban_domain::WorkflowPatch {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TimeblockingSettingsDto {
     #[schema(minimum = 1, maximum = 7)]
     pub columns: u8,
@@ -3698,7 +3742,7 @@ pub struct FavoriteViewPatchDto {
     pub favorite: bool,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AppSettingsResponse {
     pub capture_shortcut: CaptureShortcutDto,
     pub appearance: AppearanceSettingsDto,

@@ -28,7 +28,7 @@ use junban_domain::{
     parse_text_import, validate_page_limit,
 };
 use percent_encoding::percent_decode_str;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 use utoipa::IntoParams;
@@ -759,7 +759,7 @@ pub async fn create_task(
     Ok((StatusCode::CREATED, Json(mutation.into())))
 }
 
-#[derive(Deserialize, utoipa::ToSchema)]
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CaptureTaskRequest {
     pub input: String,

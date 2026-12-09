@@ -150,7 +150,12 @@ pub use crate::credentials::{
     parse_automation_token, validate_create_token, validate_credential_label, validate_scope_list,
 };
 pub use crate::diagnostics::{DiagnosticEntry, DiagnosticSeverity, redact_secrets};
-pub use crate::dto::{PrincipalKindDto, PrincipalResponse};
+/// Wire types shared with Rust clients, so a client decodes exactly what the owner encodes.
+pub use crate::dto::{
+    AffectedIdsDto, AppSettingsResponse, CatalogResponse, CommittedEventDto, MutationResponse,
+    PatchTaskRequest, PrincipalKindDto, PrincipalResponse, ProjectDto, ResourceSnapshotDto,
+    ResyncScopeDto, SyncStateResponse, TagDto, TaskDto, TaskListResponse, TaskStatusDto, ThemeDto,
+};
 pub use crate::hosted_owner::{HostedConfig, HostedOwner, OwnerMode};
 pub use crate::http_listener::serve_http;
 pub use crate::local_transport::{OwnerKeyPin, OwnerTransport};
@@ -161,6 +166,7 @@ pub use crate::owner_runtime::{
     resolve_default_profile_dir,
 };
 pub use crate::reminder_wake::{REMINDER_OVERDUE_WAKE_THROTTLE, REMINDER_WAKE_EVENT_TYPE};
+pub use crate::routes::CaptureTaskRequest;
 pub use crate::speech_runtime::{
     MAX_ACTIVE_CLOUD_SPEECH, SpeechActivityGuard, SpeechActivityKind, SpeechActivitySupervisor,
     SpeechRuntimeError,

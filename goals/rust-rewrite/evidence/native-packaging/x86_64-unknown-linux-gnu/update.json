@@ -1,0 +1,46 @@
+{
+  "target": "x86_64-unknown-linux-gnu",
+  "cases": {
+    "no_update": {
+      "request_paths": [
+        "/update"
+      ]
+    },
+    "tampered_download": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "message": "Error: \"Download or signature verification failed. Your current workspace is unchanged.\"",
+      "installed_unchanged": true
+    },
+    "signature_for_another_version": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "message": "Error: \"Download or signature verification failed. Your current workspace is unchanged.\"",
+      "installed_unchanged": true
+    },
+    "valid_upgrade": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "installed_sha256": "85a2ddf1616c0bdd296d8cd348f4ffa9221d356c066c1ca71fdbdc96a2253722",
+      "relaunched_pid": 18902,
+      "window_visible": true,
+      "version": "0.1.91"
+    }
+  },
+  "status": "passed",
+  "version_a": "0.1.90",
+  "version_b": "0.1.91",
+  "a_installer_sha256": "b1ffa4f27d542619cd15905749feb8d7ff9ef14a06ecbc8b10e63f39c1b163ba",
+  "b_installer_sha256": "7a2907b10e4da80f71be28097e99b6d23cfb619aea49647a886405f016432bf6",
+  "signed_payload": "junban-native_0.1.91_amd64.deb",
+  "signed_payload_sha256": "7a2907b10e4da80f71be28097e99b6d23cfb619aea49647a886405f016432bf6",
+  "installed_a_sha256": "6451e44b6b30a6265d531bfaabc05f3607dfe4d3abfb41c6b372819261cb0a67",
+  "expected_b_sha256": "85a2ddf1616c0bdd296d8cd348f4ffa9221d356c066c1ca71fdbdc96a2253722",
+  "updater_stderr": ""
+}

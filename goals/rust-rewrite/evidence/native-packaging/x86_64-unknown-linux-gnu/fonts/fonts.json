@@ -1,0 +1,19 @@
+{
+  "system": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+  "titles": [
+    "Buy \u725b\u5976 and \u5375 for the \u8cb7\u3044\u7269 list",
+    "\ud68c\uc758 \uc900\ube44 \u00b7 \u4f1a\u8bae\u51c6\u5907 \u00b7 \u4f1a\u8b70\u306e\u6e96\u5099",
+    "Celebrate \ud83c\udf89 ship \u2705 plan \ud83d\udcc5 coffee \u2615",
+    "Mixed: \u5317\u4eac Beijing \ud83d\ude84 \u6771\u4eac Tokyo"
+  ],
+  "fonts": {
+    "sans-serif:lang=zh-cn": "Noto Sans CJK SC (/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc)",
+    "sans-serif:lang=ja": "Droid Sans Fallback (/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf)",
+    "sans-serif:lang=ko": "Noto Sans CJK KR (/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc)",
+    "emoji": "Noto Color Emoji (/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf)"
+  },
+  "screenshots": {
+    "light": "fonts-light.png",
+    "dark": "fonts-dark.png"
+  }
+}

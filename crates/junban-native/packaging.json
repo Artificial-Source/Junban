@@ -1,0 +1,29 @@
+{
+  "name": "junban-native",
+  "productName": "Junban Native",
+  "identifier": "org.artificialsource.junban.native",
+  "description": "Local-first task manager (native preview)",
+  "publisher": "Artificial Source",
+  "authors": ["Artificial Source"],
+  "homepage": "https://github.com/Artificial-Source/Junban",
+  "category": "Productivity",
+  "binaries": [{ "path": "junban-native", "main": true }],
+  "icons": [
+    "../../src-tauri/icons/32x32.png",
+    "../../src-tauri/icons/128x128.png",
+    "../../src-tauri/icons/128x128@2x.png",
+    "../../src-tauri/icons/icon.icns",
+    "../../src-tauri/icons/icon.ico"
+  ],
+  "resources": [
+    { "src": "../../LICENSE", "target": "licenses/LICENSE.txt" },
+    { "src": "../../public/licenses/THIRD-PARTY.txt", "target": "licenses/THIRD-PARTY.txt" }
+  ],
+  "deb": {
+    "packageName": "junban-native",
+    "section": "utils",
+    "depends": ["libc6", "libgcc-s1", "libfontconfig1", "libxkbcommon0", "libxkbcommon-x11-0"]
+  },
+  "nsis": { "installMode": "currentUser" },
+  "macos": { "signingIdentity": "-", "minimumSystemVersion": "11.0" }
+}

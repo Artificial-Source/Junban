@@ -45,7 +45,7 @@ def encode(value):
     return (json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + '\n').encode('ascii')
 
 
-def source_and_builder(root):
+def source_and_builder(root, workflow=WORKFLOW, job='package'):
     def git(*args):
         return command('git', *args, cwd=root)
     require(not git('status', '--porcelain=v1', '--untracked-files=normal'), 'source checkout is dirty')
@@ -53,29 +53,33 @@ def source_and_builder(root):
     tree = checked(OID, git('rev-parse', 'HEAD^{tree}'), 'source tree')
     env = os.environ
     require(commit == env['SOURCE_SHA'], 'checkout differs from requested package source')
-    require(env['GITHUB_REPOSITORY'] == REPO and env['GITHUB_JOB'] == 'package'
-            and env['GITHUB_WORKFLOW_REF'].startswith(f'{REPO}/{WORKFLOW}@refs/'),
+    require(env['GITHUB_REPOSITORY'] == REPO and env['GITHUB_JOB'] == job
+            and env['GITHUB_WORKFLOW_REF'].startswith(f'{REPO}/{workflow}@refs/'),
             'unexpected workflow identity')
-    builder = {'repository': REPO, 'path': WORKFLOW, 'job': 'package',
+    builder = {'repository': REPO, 'path': workflow, 'job': job,
                'workflowCommit': checked(OID, env['GITHUB_WORKFLOW_SHA'], 'workflow commit'),
                'runId': checked(r'[1-9][0-9]*', env['GITHUB_RUN_ID'], 'run ID'),
                'attempt': checked(r'[1-9][0-9]*', env['GITHUB_RUN_ATTEMPT'], 'attempt')}
     require(commit == builder['workflowCommit'] or
-            git('rev-parse', f"{builder['workflowCommit']}:{WORKFLOW}") == git('rev-parse', f'HEAD:{WORKFLOW}'),
+            git('rev-parse', f"{builder['workflowCommit']}:{workflow}") == git('rev-parse', f'HEAD:{workflow}'),
             'workflow material differs from the executed workflow')
     return {'commit': commit, 'tree': tree}, builder
 
 
-def toolchain(root, target):
+def rust_toolchain(root, target):
     rust = dict(line.split(': ', 1) for line in command('rustc', '-vV', cwd=root).splitlines()[1:])
     require(rust['host'] == target, 'not the native target toolchain')
     cargo = command('cargo', '--version', cwd=root).split()
-    pnpm = shutil.which('pnpm')
-    require(pnpm, 'pnpm missing')
     return {'rustHost': target, 'rustc': checked(VERSION, rust['release'], 'rustc version'),
             'rustcCommit': checked(OID, rust['commit-hash'], 'rustc commit'),
             'llvm': checked(VERSION, rust['LLVM version'], 'LLVM version'),
-            'cargo': checked(VERSION, cargo[1], 'cargo version'),
+            'cargo': checked(VERSION, cargo[1], 'cargo version')}
+
+
+def toolchain(root, target):
+    pnpm = shutil.which('pnpm')
+    require(pnpm, 'pnpm missing')
+    return {**rust_toolchain(root, target),
             'tauriCli': npm_version(root/'node_modules/@tauri-apps/cli', '@tauri-apps/cli'),
             'vite': npm_version(root/'node_modules/vite', 'vite'),
             'node': checked('v' + VERSION, command('node', '--version', cwd=root), 'Node version'),

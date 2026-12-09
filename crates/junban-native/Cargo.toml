@@ -8,17 +8,25 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+base64.workspace = true
 clap.workspace = true
 global-hotkey = "0.8.0"
 jiff.workspace = true
 junban-cli = { path = "../junban-cli", version = "0.1.0" }
+minisign-verify = "0.3.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "unstable-winit-030", "renderer-software", "software-renderer-systemfonts", "accessibility"] }
 tokio.workspace = true
 uuid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+tempfile = "3.27.0"
+
 [dev-dependencies]
+minisign = { version = "0.10.0", default-features = false }
 rusqlite.workspace = true
 
 [build-dependencies]

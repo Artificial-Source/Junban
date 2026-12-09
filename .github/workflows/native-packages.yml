@@ -1,0 +1,127 @@
+name: Native packages
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    name: Package and update (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PYTHONIOENCODING: utf-8
+    # Three optimized builds (release, A and B); a cold Intel Mac is the slowest.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 150 || 100 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Retain the executed workflow for provenance verification
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: git fetch --no-tags --depth=1 origin "$GITHUB_WORKFLOW_SHA"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.0"
+      - name: Install Linux build and session prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev \
+            xvfb xauth xdotool dbus-x11 imagemagick p7zip-full acl
+      - name: Record and install stock desktop CJK and emoji fonts
+        if: runner.os == 'Linux'
+        run: |
+          fc-match 'sans-serif:lang=ja'; fc-match emoji
+          # Ubuntu Desktop ships these; the runner image is a server install.
+          sudo apt-get install -y fonts-noto-cjk fonts-noto-color-emoji
+          fc-match 'sans-serif:lang=ja'; fc-match emoji
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: native-packages
+      - name: Install the pinned packager
+        shell: bash
+        run: |
+          rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
+          if [[ "$(cargo-packager --version 2>/dev/null)" != 'cargo-packager 0.11.8' ]]; then
+            cargo install --locked cargo-packager@0.11.8
+          fi
+      - name: Test package scripts and the updater
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python3 -B -m unittest discover -s scripts/desktop-package -p 'test_*.py'
+          fi
+          cargo test --locked --release -p junban-native -- update::
+      - name: Prepare private Windows ARM desktop
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $launcher = Join-Path $env:RUNNER_TEMP junban-trial.exe
+          clang --target=aarch64-pc-windows-msvc -Wall -Werror -O2 -fuse-ld=lld -Xlinker /subsystem:windows scripts/desktop-package/windows-desktop.c -luser32 -o $launcher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 -B scripts/desktop-package/check-windows-desktop.py $launcher
+      - name: Package, scan and install the release build
+        id: install
+        shell: bash
+        run: |
+          rm -rf target/native-packages target/native-evidence
+          python3 -B scripts/desktop-package/native_package.py --target '${{ matrix.target }}' \
+            --out target/native-packages --install-evidence target/native-evidence/package.json
+      - name: Create and verify the package inventory and unsigned provenance
+        shell: bash
+        run: |
+          for action in create verify; do
+            python3 -B scripts/desktop-package/native_provenance.py "$action" --target '${{ matrix.target }}' \
+              --bundle-dir target/native-packages --install-evidence target/native-evidence/package.json \
+              --output target/native-evidence/provenance || exit 1
+          done
+      - name: Screenshot CJK and emoji with system fonts
+        if: "!cancelled() && steps.install.outcome == 'success'"
+        shell: bash
+        run: |
+          cargo build --locked --release -p junban-cli --bin junban
+          prefix=(python3)
+          if [[ "$RUNNER_OS" == Linux ]]; then prefix=(xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3); fi
+          if [[ '${{ matrix.target }}' == aarch64-pc-windows-msvc ]]; then
+            prefix=("$RUNNER_TEMP/junban-trial.exe" "$(python3 -c 'import sys; print(sys.executable)')")
+          fi
+          suffix=; [[ "$RUNNER_OS" == Windows ]] && suffix=.exe
+          "${prefix[@]}" -B scripts/desktop-package/native_fonts.py \
+            --binary "$(python3 -c 'import json; print(json.load(open("target/native-evidence/package.json"))["installed"]["main"])')" \
+            --cli "target/release/junban$suffix" --output-dir target/native-evidence/fonts
+      - name: Update the installed package A to signed B
+        if: "!cancelled() && steps.install.outcome == 'success'"
+        shell: bash
+        run: |
+          prefix=(python3)
+          if [[ "$RUNNER_OS" == Linux ]]; then prefix=(xvfb-run -a dbus-run-session -- python3); fi
+          if [[ '${{ matrix.target }}' == aarch64-pc-windows-msvc ]]; then
+            prefix=("$RUNNER_TEMP/junban-trial.exe" "$(python3 -c 'import sys; print(sys.executable)')")
+          fi
+          "${prefix[@]}" -B scripts/desktop-package/native_update.py --target '${{ matrix.target }}' \
+            --output target/native-evidence/update.json
+      - name: Upload evidence and the unsigned release package
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-packages-${{ matrix.target }}-${{ github.run_attempt }}
+          path: |
+            target/native-evidence
+            target/native-packages/*.deb
+            target/native-packages/*.dmg
+            target/native-packages/*-setup.exe
+          if-no-files-found: warn
+          retention-days: 7

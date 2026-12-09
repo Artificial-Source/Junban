@@ -1,0 +1,46 @@
+{
+  "target": "aarch64-apple-darwin",
+  "cases": {
+    "no_update": {
+      "request_paths": [
+        "/update"
+      ]
+    },
+    "tampered_download": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "message": "Error: \"Download or signature verification failed. Your current workspace is unchanged.\"",
+      "installed_unchanged": true
+    },
+    "signature_for_another_version": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "message": "Error: \"Download or signature verification failed. Your current workspace is unchanged.\"",
+      "installed_unchanged": true
+    },
+    "valid_upgrade": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "installed_sha256": "f63d68d379a369aebd8978806e71db2aa69c18db939ee71cffc6327c0f21cde1",
+      "relaunched_pid": 36539,
+      "window_visible": true,
+      "version": "0.1.91"
+    }
+  },
+  "status": "passed",
+  "version_a": "0.1.90",
+  "version_b": "0.1.91",
+  "a_installer_sha256": "b9aff030ab5e7a57bda8ce11e3d6164acd276e1ce3510a7e14f7e0f353457592",
+  "b_installer_sha256": "e45da52bb752796d9b1ed9171e96d8f48d7397e89e25335e6cac051003c1ddb4",
+  "signed_payload": "Junban Native.app.tar.gz",
+  "signed_payload_sha256": "1e20c72bc8d6ede7e308d203fd2ca8b6394a3d5e3907959ded6297b6f0946405",
+  "installed_a_sha256": "00d087fa668a12f3f575b38ad835d7a967e8bd4d43f3cccf17d992c966893e3d",
+  "expected_b_sha256": "f63d68d379a369aebd8978806e71db2aa69c18db939ee71cffc6327c0f21cde1",
+  "updater_stderr": ""
+}

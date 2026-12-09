@@ -1661,10 +1661,10 @@ mod tests {
     use jiff::Timestamp;
     use junban_app::{
         AdvancePluginCursorRequest, BeginPluginResyncRequest, CommitPluginInvocationRequest,
-        EVENT_RETAIN_MAX_COUNT, FinalizePluginResyncOutcome, MarkPluginRetentionLossRequest,
-        PLUGIN_RESYNC_PAGE_BYTES_MAX, PluginActiveEvent, PluginCursorPosition, PluginDeliveryMode,
-        PluginEventCursor, PluginHookKind, PluginInvocationPublicOutcome, PluginInvocationState,
-        PluginManifestEntry, PluginResyncEvent, PluginResyncKvCommit, PluginResyncPageRequest,
+        EVENT_RETAIN_MAX_COUNT, FinalizePluginResyncOutcome, PLUGIN_RESYNC_PAGE_BYTES_MAX,
+        PluginActiveEvent, PluginCursorPosition, PluginDeliveryMode, PluginEventCursor,
+        PluginHookKind, PluginInvocationPublicOutcome, PluginInvocationState, PluginManifestEntry,
+        PluginResyncEvent, PluginResyncKvCommit, PluginResyncPageRequest,
         PluginRetainedEventClassification, PluginRuntimeState, PluginSnapshotKind, ProjectDraft,
         ProjectPatch, RepositoryError, ReservePluginInvocationRequest,
         TransitionPluginInvocationRequest, classify_plugin_resync_event,
@@ -3103,23 +3103,12 @@ mod tests {
         drop(setup);
         drop(store);
 
-        let first_connection = profile.connection();
-        let second_connection = profile.connection();
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
-        let run = |mut connection: Connection,
-                   request: MarkPluginRetentionLossRequest,
-                   barrier: std::sync::Arc<std::sync::Barrier>| {
-            std::thread::spawn(move || {
-                barrier.wait();
-                mark_plugin_retention_loss(&mut connection, request, transition_now)
-            })
-        };
-        let first = run(first_connection, request.clone(), barrier.clone());
-        let second = run(second_connection, request, barrier.clone());
-        barrier.wait();
-        let first = first.join().unwrap().unwrap();
-        let second = second.join().unwrap().unwrap();
-        assert_eq!(first, second);
+        let retry = request.clone();
+        let (first, second) = profile.contend_at_commit(
+            |writer| mark_plugin_retention_loss(writer, request, transition_now),
+            |contender| mark_plugin_retention_loss(contender, retry, transition_now),
+        );
+        assert_eq!(first.unwrap(), second.unwrap());
 
         let connection = profile.connection();
         let transitioned = get_installed_plugin(&connection, plugin.plugin_id).unwrap();

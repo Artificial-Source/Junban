@@ -143,21 +143,29 @@ test("a denied write is not a sign-out, and an interruption before commit preser
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
 });
 
-test("connection details, first capture and palette have keyboard focus without taking Select All", async ({
-  page,
-}) => {
-  await page.goto(`${server.baseUrl}/today`);
+test("connection details are the first Tab stop on a cold visit", async ({ page }) => {
+  await page.goto(`${server.baseUrl}/today`, { waitUntil: "commit" });
   const summary = page.getByText("Running Junban yourself?", { exact: true });
+  await expect(summary).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(summary).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(
     page.getByText("http://127.0.0.1:4219/#access_token=TOKEN", { exact: true }),
   ).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Find your data folder" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(summary).toBeFocused();
   await page.keyboard.press("Space");
   await expect(
     page.getByText("http://127.0.0.1:4219/#access_token=TOKEN", { exact: true }),
   ).toBeHidden();
+});
+
+test("first capture and palette manage focus without taking Select All", async ({ page }) => {
+  await page.goto(`${server.baseUrl}/today`);
+  await expect(page.getByText("Running Junban yourself?", { exact: true })).toBeVisible();
   await connect(page);
   const card = page
     .getByRole("main")

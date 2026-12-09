@@ -1,0 +1,50 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "predicate": {
+    "binariesSha256": {
+      "junban-native": "8e2fc1ceee48c44728afde1a39c2278935b0f2f294485cda526afb2c038522b4"
+    },
+    "format": "deb",
+    "materials": {
+      ".github/workflows/native-packages.yml": "2e52e9b8d81a1eefcf2eb44aee50dc5ee5fc7aa1b13fdc5ea891e68873d44527",
+      "Cargo.lock": "d46679ed13d19db77c93c7a6f704e64dcf16b367c9c9392e8206240ef30a9d03",
+      "crates/junban-native/packaging.json": "cae776761444e7cf1f34d7efdb2e7a3160c4230d55ea114794f7b827e9eb5d9c",
+      "rust-toolchain.toml": "2005a6440b4cf56de43085410f26315d73dece6d34a6d32920669f65f33062c4"
+    },
+    "sbom": {
+      "name": "sbom.spdx.json",
+      "sha256": "f5d3d646c4b2f3241fb7e18d4b505d61886acde898bd9b89aff82c5a9dd3fd44"
+    },
+    "signingStatus": "UNSIGNED",
+    "source": {
+      "commit": "b96fbed5336b42a7857b3475f402cc988380e835",
+      "tree": "2aebe25b3082f5a3d8551b405520d624a244ceb6"
+    },
+    "target": "x86_64-unknown-linux-gnu",
+    "toolchain": {
+      "cargo": "1.100.0",
+      "cargoPackager": "0.11.8",
+      "llvm": "23.1.5",
+      "rustHost": "x86_64-unknown-linux-gnu",
+      "rustc": "1.100.0",
+      "rustcCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a"
+    },
+    "workflow": {
+      "attempt": "1",
+      "job": "package",
+      "path": ".github/workflows/native-packages.yml",
+      "repository": "Artificial-Source/Junban",
+      "runId": "48181284642",
+      "workflowCommit": "4243c5f532d8b8c326a1885f9936fc7719b33492"
+    }
+  },
+  "predicateType": "https://github.com/Artificial-Source/Junban/native-package-provenance/v1",
+  "subject": [
+    {
+      "digest": {
+        "sha256": "511aa31363d42f6befc5927868078537f4b1f26765f41d09483904b378a589fb"
+      },
+      "name": "junban-native_0.1.0_amd64.deb"
+    }
+  ]
+}

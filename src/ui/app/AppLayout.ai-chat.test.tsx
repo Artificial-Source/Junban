@@ -150,16 +150,6 @@ vi.mock("../lib/sounds", () => ({
   playSound: vi.fn(),
 }));
 
-async function waitForText(container: HTMLElement, text: string, attempts = 40): Promise<void> {
-  for (let i = 0; i < attempts; i += 1) {
-    if (container.textContent?.includes(text)) return;
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
-  }
-  throw new Error(`Timed out waiting for text: ${text}\nGot: ${container.textContent}`);
-}
-
 describe("AppLayout", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -187,7 +177,13 @@ describe("AppLayout", () => {
       root.render(workspaceLayout());
     });
 
-    await waitForText(container, "Configure an AI provider in Settings to start chatting.");
+    // Wait for the lazy route and its config read, not for a number of timer ticks.
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.textContent).toContain(
+        "Configure an AI provider in Settings to start chatting.",
+      );
+    });
 
     const aiNav = container.querySelector('nav[aria-label="Views"] a[href="/ai-chat"]');
     expect(aiNav?.textContent).toBe("AI Assistant");

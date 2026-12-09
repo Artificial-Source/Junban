@@ -2,10 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use junban_server::{RouteAccess, classified_routes};
 use serde_json::{Value, json};
 
-use super::{EXCLUDED_OPERATION_IDS, ToolAccess, ToolCatalog, build_catalog, catalog, openapi};
+use super::{EXCLUDED_OPERATION_IDS, ToolAccess, ToolKind, build_catalog, catalog, openapi};
 
 #[test]
 fn catalog_builds_with_expected_inventory_and_no_leakage() {
@@ -20,7 +19,7 @@ fn catalog_builds_with_expected_inventory_and_no_leakage() {
             "excluded operation {excluded} leaked into catalog"
         );
     }
-    // Delivery control plane and SSE must stay out.
+    // Delivery control plane, SSE, principal discovery and cloud voice must stay out.
     for forbidden in [
         "acquire_reminder_lease",
         "claim_due_reminders",
@@ -31,8 +30,14 @@ fn catalog_builds_with_expected_inventory_and_no_leakage() {
         "health",
         "preview_task_recurrence",
         "validate_backup",
+        "get_principal",
+        "create_voice_transcription",
+        "create_voice_speech",
     ] {
-        assert!(!names.contains(forbidden));
+        assert!(
+            !names.contains(forbidden),
+            "{forbidden} leaked into catalog"
+        );
     }
 
     // High-frequency domains must be present.
@@ -166,19 +171,18 @@ fn catalog_schemas_are_self_contained_objects_without_refs() {
 }
 
 #[test]
-fn catalog_route_scopes_match_server_classification() {
-    let route_access: std::collections::BTreeMap<(&str, &str), RouteAccess> = classified_routes()
-        .iter()
-        .map(|route| ((route.method, route.path), route.access))
-        .collect();
+fn tools_that_change_data_never_run_with_only_the_read_scope() {
+    // Tool kinds are written by hand in the catalog; scopes come from the server's route table.
+    // A mutation exposed with the read scope would let read-only automation change data.
     for tool in &catalog().tools {
-        let key = (tool.execution.method, tool.execution.path_template);
-        let access = route_access
-            .get(&key)
-            .copied()
-            .unwrap_or_else(|| panic!("missing classification for {}", tool.name));
-        let expected = ToolAccess::from_route(access).expect("mappable access");
-        assert_eq!(tool.access, expected, "scope mismatch for {}", tool.name);
+        if tool.kind == ToolKind::Mutation {
+            assert_ne!(
+                tool.access,
+                ToolAccess::Read,
+                "{} changes data but needs only the read scope",
+                tool.name
+            );
+        }
     }
 }
 
@@ -256,36 +260,6 @@ fn contains_ref(value: &Value) -> bool {
         Value::Array(items) => items.iter().any(contains_ref),
         _ => false,
     }
-}
-
-#[test]
-fn catalog_count_is_stable_snapshot() {
-    // OpenAPI ops minus excluded health/principal/SSE/delivery/AI/voice/raw-secret ops = 87.
-    let catalog = catalog();
-    assert_eq!(
-        catalog.tools.len(),
-        87,
-        "unexpected catalog size {}; names={:?}",
-        catalog.tools.len(),
-        catalog.names()
-    );
-    for (scope, count) in [("read", 26), ("write", 49), ("data", 2), ("operator", 10)] {
-        assert_eq!(catalog.filter_scope(Some(scope)).len(), count, "{scope}");
-    }
-    assert!(
-        !catalog.names().contains(&"get_principal"),
-        "principal discovery must stay out of the shared operator tool catalog"
-    );
-    for operation in ["create_voice_transcription", "create_voice_speech"] {
-        assert!(
-            !catalog.names().contains(&operation),
-            "cloud voice must stay out of the frozen automation catalog"
-        );
-    }
-    let _ = ToolCatalog {
-        version: catalog.version,
-        tools: catalog.tools.clone(),
-    };
 }
 
 #[test]

@@ -78,3 +78,7 @@ Retained private inputs and data: `$HOME/.cache/junban-overnight/OptDesktop/`. `
 | `x11-input.json` — command/hotkey, post-capture tree and exact saved titles | `f4db94b72c6f804398ec7f84403fec6690e6fb2540b9fe7a82986ffc2ad97b8f` |
 
 The composed branch needs its **own** final same-session base/candidate measurement after other builds stop. The scratch `final-gpu.sh` consumes independently pinned package receipts, installs both releases into new private prefixes and measures five alternating launches. It checks the two tasks in the pixels of all ten main-window-only captures as well as the authenticated accessibility controls; it cannot turn an over-budget median into a pass. See the [advisor review](review.md).
+
+## Startup placeholder
+
+A themed window and a static placeholder while the workspace loads: first themed pixel about 130 ms sooner, the placeholder on screen at about 0.5 s instead of the sidebar at 1.0–2.5 s, nothing else moved. Draft awaiting owner approval; see [startup-placeholder.md](startup-placeholder.md).

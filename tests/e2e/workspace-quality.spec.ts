@@ -595,7 +595,7 @@ test("Escape cancels a timeline preview without moving the saved block", async (
     .getByRole("button", { name: "Day", exact: true })
     .click();
   const block = main(page).locator(`[data-block-id="${id}"]`);
-  const original = /^Keep the original timeblock, 09:00 to 10:00/;
+  const original = /^Keep the original timeblock, .+, 09:00 to 10:00/;
   await expect(block).toHaveAccessibleName(original);
   await block.scrollIntoViewIfNeeded();
   const box = await block.boundingBox();

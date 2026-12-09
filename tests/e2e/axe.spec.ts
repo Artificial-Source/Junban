@@ -54,13 +54,6 @@ async function authenticate(
           return true;
         if (
           await page
-            .getByTestId("timeblocking-view")
-            .isVisible()
-            .catch(() => false)
-        )
-          return true;
-        if (
-          await page
             .getByRole("dialog", { name: "Focus mode" })
             .isVisible()
             .catch(() => false)

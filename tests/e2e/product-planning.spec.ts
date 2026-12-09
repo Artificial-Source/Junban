@@ -77,10 +77,7 @@ test("the short-month successor keeps its anchor through edit, completion and Un
   await open(page, `/tasks/${february.id}`);
   const recurrence = page.getByRole("button", { name: "Recurrence", exact: true });
   await expect(page.getByText(/Every month on the 31st/)).toBeVisible();
-  await expect(page.locator('[aria-label^="Next possible dates:"]')).toHaveAttribute(
-    "aria-label",
-    /Mar 31.*Apr 30.*May 31/,
-  );
+  await expect(page.locator("p", { hasText: /^Next:/ })).toHaveText(/Mar 31.*Apr 30.*May 31/);
   expect((await owner<TaskDto>(`/tasks/${february.id}`)).revision).toBe(february.revision);
   expect(
     (await owner<TaskListResponse>("/tasks?status=pending")).tasks.map(({ id }) => id),

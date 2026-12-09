@@ -22,6 +22,7 @@ import {
   type ScalarNamedValue,
   type ScalarValue,
 } from "./types";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 export function pluginCommandPaletteEntries(
   contributions: PluginContribution[],
@@ -221,7 +222,9 @@ export function PluginViewHost({ contribution }: { contribution: PluginContribut
   return (
     <div data-testid="plugin-view-host" className="flex h-full min-h-0 flex-col">
       <header className="border-b border-border px-6 py-4">
-        <h1 className="text-lg font-semibold text-on-surface">{contribution.title}</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-lg font-semibold text-on-surface">
+          {contribution.title}
+        </h1>
         <p className="text-xs text-on-surface-muted">Plugin view · {contribution.pluginId}</p>
       </header>
       <div className="flex flex-1 items-center justify-center overflow-auto p-8">

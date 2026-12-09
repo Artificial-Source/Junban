@@ -277,7 +277,7 @@ export function DiagnosticsTab() {
                     {formatTimestamp(entry.timestamp)}
                   </span>
                   {entry.request_id && (
-                    <span className="font-mono text-[11px] text-on-surface-muted">
+                    <span className="font-mono text-[0.6875rem] text-on-surface-muted">
                       req {entry.request_id}
                     </span>
                   )}

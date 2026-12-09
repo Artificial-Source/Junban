@@ -1198,12 +1198,14 @@ describe("TaskDetailPanel", () => {
     ).toBe("Unsaved draft title");
 
     reloadActivity.mockClear();
-    const activityTab = Array.from(container.querySelectorAll('[role="tab"]')).find(
-      (el) => el.textContent?.trim() === "Activity",
-    ) as HTMLButtonElement;
+    const activityTab = Array.from(
+      container.querySelectorAll('[role="group"][aria-label="Comments and activity"] button'),
+    ).find((el) => el.textContent?.trim() === "Activity") as HTMLButtonElement;
+    expect(activityTab.getAttribute("aria-pressed")).toBe("false");
     await act(async () => {
       activityTab.click();
     });
+    expect(activityTab.getAttribute("aria-pressed")).toBe("true");
     expect(reloadActivity).toHaveBeenCalled();
     expect(
       (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,

@@ -1,0 +1,46 @@
+{
+  "target": "x86_64-pc-windows-msvc",
+  "cases": {
+    "no_update": {
+      "request_paths": [
+        "/update"
+      ]
+    },
+    "tampered_download": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "message": "Error: \"Download or signature verification failed. Your current workspace is unchanged.\"",
+      "installed_unchanged": true
+    },
+    "signature_for_another_version": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "message": "Error: \"Download or signature verification failed. Your current workspace is unchanged.\"",
+      "installed_unchanged": true
+    },
+    "valid_upgrade": {
+      "request_paths": [
+        "/update",
+        "/artifact"
+      ],
+      "installed_sha256": "7ad822c00f79c7235f0016138898208b627917323b82ca232941ba15e63e3669",
+      "relaunched_pid": 5516,
+      "window_visible": true,
+      "version": "0.1.91"
+    }
+  },
+  "status": "passed",
+  "version_a": "0.1.90",
+  "version_b": "0.1.91",
+  "a_installer_sha256": "3646232946646828bb58c7a72dd64e672c4b6d3ba347d3d3950ffb30e62beb21",
+  "b_installer_sha256": "49aac11cf22630b0c40d1f3b0ba9b7ff6bc96b852e6f727eac04cd6c80f06e31",
+  "signed_payload": "junban-native_0.1.91_x64-setup.exe",
+  "signed_payload_sha256": "49aac11cf22630b0c40d1f3b0ba9b7ff6bc96b852e6f727eac04cd6c80f06e31",
+  "installed_a_sha256": "ac37b5f1f2d62611761bafba2311d9e25c1c93faac2b1dca83a397de79aa7c12",
+  "expected_b_sha256": "7ad822c00f79c7235f0016138898208b627917323b82ca232941ba15e63e3669",
+  "updater_stderr": ""
+}

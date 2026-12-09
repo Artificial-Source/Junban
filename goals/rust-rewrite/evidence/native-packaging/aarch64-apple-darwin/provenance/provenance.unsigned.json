@@ -1,0 +1,50 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "predicate": {
+    "binariesSha256": {
+      "junban-native": "aa9bd12b554b8dc014a46da4a8e089d8fc0e1360e277999278dda3be888716f5"
+    },
+    "format": "dmg",
+    "materials": {
+      ".github/workflows/native-packages.yml": "2e52e9b8d81a1eefcf2eb44aee50dc5ee5fc7aa1b13fdc5ea891e68873d44527",
+      "Cargo.lock": "d46679ed13d19db77c93c7a6f704e64dcf16b367c9c9392e8206240ef30a9d03",
+      "crates/junban-native/packaging.json": "cae776761444e7cf1f34d7efdb2e7a3160c4230d55ea114794f7b827e9eb5d9c",
+      "rust-toolchain.toml": "2005a6440b4cf56de43085410f26315d73dece6d34a6d32920669f65f33062c4"
+    },
+    "sbom": {
+      "name": "sbom.spdx.json",
+      "sha256": "875aca7e628309b29f6ccfe5ada2fc0a86364cbda0e6521a88fa433df70c03c0"
+    },
+    "signingStatus": "UNSIGNED",
+    "source": {
+      "commit": "b96fbed5336b42a7857b3475f402cc988380e835",
+      "tree": "2aebe25b3082f5a3d8551b405520d624a244ceb6"
+    },
+    "target": "aarch64-apple-darwin",
+    "toolchain": {
+      "cargo": "1.100.0",
+      "cargoPackager": "0.11.8",
+      "llvm": "23.1.5",
+      "rustHost": "aarch64-apple-darwin",
+      "rustc": "1.100.0",
+      "rustcCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a"
+    },
+    "workflow": {
+      "attempt": "1",
+      "job": "package",
+      "path": ".github/workflows/native-packages.yml",
+      "repository": "Artificial-Source/Junban",
+      "runId": "48181284642",
+      "workflowCommit": "4243c5f532d8b8c326a1885f9936fc7719b33492"
+    }
+  },
+  "predicateType": "https://github.com/Artificial-Source/Junban/native-package-provenance/v1",
+  "subject": [
+    {
+      "digest": {
+        "sha256": "b8f974594e5e90dd4911e49b77facb403f76c4ac9c93ac07ce31a99b873a40fb"
+      },
+      "name": "Junban Native_0.1.0_aarch64.dmg"
+    }
+  ]
+}

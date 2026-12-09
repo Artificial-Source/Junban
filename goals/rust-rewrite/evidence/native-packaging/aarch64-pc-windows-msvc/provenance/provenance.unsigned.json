@@ -1,0 +1,50 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "predicate": {
+    "binariesSha256": {
+      "junban-native.exe": "e72d1ecae18d1b02fbdd9a4caf849a2f2b8a567ab3630a798022e2b1ed90c709"
+    },
+    "format": "nsis",
+    "materials": {
+      ".github/workflows/native-packages.yml": "2e52e9b8d81a1eefcf2eb44aee50dc5ee5fc7aa1b13fdc5ea891e68873d44527",
+      "Cargo.lock": "d46679ed13d19db77c93c7a6f704e64dcf16b367c9c9392e8206240ef30a9d03",
+      "crates/junban-native/packaging.json": "cae776761444e7cf1f34d7efdb2e7a3160c4230d55ea114794f7b827e9eb5d9c",
+      "rust-toolchain.toml": "2005a6440b4cf56de43085410f26315d73dece6d34a6d32920669f65f33062c4"
+    },
+    "sbom": {
+      "name": "sbom.spdx.json",
+      "sha256": "06cedbbc7a9f63b8676893a79d1e982ce9522e1f82982b0938db96ae1047f352"
+    },
+    "signingStatus": "UNSIGNED",
+    "source": {
+      "commit": "b96fbed5336b42a7857b3475f402cc988380e835",
+      "tree": "2aebe25b3082f5a3d8551b405520d624a244ceb6"
+    },
+    "target": "aarch64-pc-windows-msvc",
+    "toolchain": {
+      "cargo": "1.100.0",
+      "cargoPackager": "0.11.8",
+      "llvm": "23.1.5",
+      "rustHost": "aarch64-pc-windows-msvc",
+      "rustc": "1.100.0",
+      "rustcCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a"
+    },
+    "workflow": {
+      "attempt": "1",
+      "job": "package",
+      "path": ".github/workflows/native-packages.yml",
+      "repository": "Artificial-Source/Junban",
+      "runId": "48181284642",
+      "workflowCommit": "4243c5f532d8b8c326a1885f9936fc7719b33492"
+    }
+  },
+  "predicateType": "https://github.com/Artificial-Source/Junban/native-package-provenance/v1",
+  "subject": [
+    {
+      "digest": {
+        "sha256": "5378bc0b4614c7ccbfb4cc9960518bb627a352a473ececb79ee96d0a6da72138"
+      },
+      "name": "junban-native_0.1.0_arm64-setup.exe"
+    }
+  ]
+}

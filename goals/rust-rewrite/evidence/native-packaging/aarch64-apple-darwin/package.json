@@ -1,0 +1,116 @@
+{
+  "commit": "b96fbed5336b42a7857b3475f402cc988380e835",
+  "target": "aarch64-apple-darwin",
+  "runner": {
+    "os": "macOS-15.8.2-arm64-arm-64bit-Mach-O",
+    "architecture": "arm64",
+    "image": "macos15",
+    "version": "20261130.0572.1"
+  },
+  "package": {
+    "name": "Junban Native_0.1.0_aarch64.dmg",
+    "sha256": "b8f974594e5e90dd4911e49b77facb403f76c4ac9c93ac07ce31a99b873a40fb",
+    "format": "dmg",
+    "bytes": 21907082,
+    "os_signature": "Executable=/Users/runner/work/Junban/Junban/target/native-packages/Junban Native_0.1.0_aarch64.dmg\nIdentifier=Junban Native_0.1.0_aarch64\nFormat=disk image\nCodeDirectory v=20100 size=300 flags=0x2(adhoc) hashes=1+6 location=embedded\nHash type=sha256 size=32\nCandidateCDHash sha256=e4a83a5aaf2b92b9f4ad4e7f520e83ab49297f33\nCandidateCDHashFull sha256=e4a83a5aaf2b92b9f4ad4e7f520e83ab49297f3367d13546d7f35389b0c01ce0\nHash choices=sha256\nCMSDigest=e4a83a5aaf2b92b9f4ad4e7f520e83ab49297f3367d13546d7f35389b0c01ce0\nCMSDigestType=2\nPage size=none\nCDHash=e4a83a5aaf2b92b9f4ad4e7f520e83ab49297f33\nSignature=adhoc\nInfo.plist=not bound\nTeamIdentifier=not set\nSealed Resources=none\nInternal requirements count=0 size=12"
+  },
+  "expanded": {
+    "files": 7,
+    "nested_archives": 0,
+    "native_files": {
+      "Junban Native.app/Contents/MacOS/junban-native": {
+        "format": "Mach-O",
+        "machines": [
+          "aarch64"
+        ],
+        "imports": [
+          "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
+          "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+          "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo",
+          "/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon",
+          "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+          "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+          "/usr/lib/libSystem.B.dylib",
+          "/usr/lib/libobjc.A.dylib",
+          "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+          "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+          "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+          "/usr/lib/libiconv.2.dylib",
+          "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore",
+          "/System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync",
+          "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices"
+        ]
+      }
+    }
+  },
+  "binary_info": {
+    "junban-native": {
+      "format": "Mach-O",
+      "machines": [
+        "aarch64"
+      ],
+      "imports": [
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
+        "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+        "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo",
+        "/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon",
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+        "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        "/usr/lib/libiconv.2.dylib",
+        "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore",
+        "/System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync",
+        "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices"
+      ],
+      "sha256": "aa9bd12b554b8dc014a46da4a8e089d8fc0e1360e277999278dda3be888716f5"
+    }
+  },
+  "installed": {
+    "main": "/Applications/Junban Native.app/Contents/MacOS/junban-native",
+    "root": "/Applications/Junban Native.app",
+    "bytes": 50963200,
+    "owner_modes_acl": {
+      "/": {
+        "uid": 0,
+        "gid": 0,
+        "mode": "0o755",
+        "acl": "drwxr-xr-x  22 0  0  704 Oct 22 04:07 /"
+      },
+      "/Applications": {
+        "uid": 0,
+        "gid": 80,
+        "mode": "0o775",
+        "acl": "drwxrwxr-x  36 0  80  1152 Dec  9 00:15 /Applications"
+      },
+      "/Applications/Junban Native.app": {
+        "uid": 501,
+        "gid": 20,
+        "mode": "0o755",
+        "acl": "drwxr-xr-x  3 501  20  96 Dec  9 00:15 /Applications/Junban Native.app"
+      },
+      "/Applications/Junban Native.app/Contents": {
+        "uid": 501,
+        "gid": 20,
+        "mode": "0o755",
+        "acl": "drwxr-xr-x  6 501  20  192 Dec  9 00:15 /Applications/Junban Native.app/Contents"
+      },
+      "/Applications/Junban Native.app/Contents/MacOS": {
+        "uid": 501,
+        "gid": 20,
+        "mode": "0o755",
+        "acl": "drwxr-xr-x  3 501  20  96 Dec  9 00:15 /Applications/Junban Native.app/Contents/MacOS"
+      },
+      "/Applications/Junban Native.app/Contents/MacOS/junban-native": {
+        "uid": 501,
+        "gid": 20,
+        "mode": "0o755",
+        "acl": "-rwxr-xr-x  1 501  20  50963200 Dec  9 00:15 /Applications/Junban Native.app/Contents/MacOS/junban-native"
+      }
+    },
+    "main_os_signature": "Executable=/Applications/Junban Native.app/Contents/MacOS/junban-native\nIdentifier=org.artificialsource.junban.native\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=395171 flags=0x10002(adhoc,runtime) hashes=12342+3 location=embedded\nVersionPlatform=1\nVersionMin=720896\nVersionSDK=984320\nHash type=sha256 size=32\nCandidateCDHash sha256=6dc0c0f21a6157206e84fae28a362f0bfd056de1\nCandidateCDHashFull sha256=6dc0c0f21a6157206e84fae28a362f0bfd056de128e773e7deb8f2b3244524a6\nHash choices=sha256\nCMSDigest=6dc0c0f21a6157206e84fae28a362f0bfd056de128e773e7deb8f2b3244524a6\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=49119232\nExecutable Segment flags=0x1\nPage size=4096\nCDHash=6dc0c0f21a6157206e84fae28a362f0bfd056de1\nSignature=adhoc\nInfo.plist entries=15\nTeamIdentifier=not set\nRuntime Version=15.5.0\nSealed Resources version=2 rules=13 files=3\nInternal requirements count=0 size=12"
+  }
+}

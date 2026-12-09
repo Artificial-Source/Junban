@@ -1,0 +1,84 @@
+{
+  "commit": "b96fbed5336b42a7857b3475f402cc988380e835",
+  "target": "x86_64-unknown-linux-gnu",
+  "runner": {
+    "os": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+    "architecture": "x86_64",
+    "image": "ubuntu24",
+    "version": "20261129.29.1"
+  },
+  "package": {
+    "name": "junban-native_0.1.0_amd64.deb",
+    "sha256": "511aa31363d42f6befc5927868078537f4b1f26765f41d09483904b378a589fb",
+    "format": "deb",
+    "bytes": 25732812,
+    "os_signature": "Debian package; no OS publisher signing performed by this workflow"
+  },
+  "expanded": {
+    "files": 9,
+    "nested_archives": 0,
+    "native_files": {
+      "usr/bin/junban-native": {
+        "format": "ELF",
+        "machines": [
+          "x86_64"
+        ],
+        "imports": [
+          "libfontconfig.so.1",
+          "libgcc_s.so.1",
+          "libm.so.6",
+          "libc.so.6",
+          "ld-linux-x86-64.so.2"
+        ]
+      }
+    }
+  },
+  "binary_info": {
+    "junban-native": {
+      "format": "ELF",
+      "machines": [
+        "x86_64"
+      ],
+      "imports": [
+        "libfontconfig.so.1",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2"
+      ],
+      "sha256": "8e2fc1ceee48c44728afde1a39c2278935b0f2f294485cda526afb2c038522b4"
+    }
+  },
+  "installed": {
+    "main": "/usr/bin/junban-native",
+    "root": "/",
+    "bytes": 63324024,
+    "owner_modes_acl": {
+      "/": {
+        "uid": 0,
+        "gid": 0,
+        "mode": "0o755",
+        "acl": "# file: /\n# owner: 0\n# group: 0\nuser::rwx\ngroup::r-x\nother::r-x"
+      },
+      "/usr": {
+        "uid": 0,
+        "gid": 0,
+        "mode": "0o755",
+        "acl": "# file: /usr\n# owner: 0\n# group: 0\nuser::rwx\ngroup::r-x\nother::r-x"
+      },
+      "/usr/bin": {
+        "uid": 0,
+        "gid": 0,
+        "mode": "0o755",
+        "acl": "# file: /usr/bin\n# owner: 0\n# group: 0\nuser::rwx\ngroup::r-x\nother::r-x"
+      },
+      "/usr/bin/junban-native": {
+        "uid": 0,
+        "gid": 0,
+        "mode": "0o755",
+        "acl": "# file: /usr/bin/junban-native\n# owner: 0\n# group: 0\nuser::rwx\ngroup::r-x\nother::r-x"
+      }
+    },
+    "main_os_signature": "Debian package; no OS publisher signing performed by this workflow"
+  }
+}

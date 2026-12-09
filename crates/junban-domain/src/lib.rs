@@ -174,6 +174,12 @@ pub enum ValidationError {
     Cycle { field: &'static str },
     #[error("{field} is not a complete permutation of the expected scope")]
     IncompletePermutation { field: &'static str },
+    /// A name someone typed matched nothing. This text is shown to them as written.
+    #[error("Unknown {field} \"{name}\".")]
+    UnknownName { field: &'static str, name: String },
+    /// A name someone typed matched more than one entry. Shown to them as written.
+    #[error("Ambiguous {field} name \"{name}\".")]
+    AmbiguousName { field: &'static str, name: String },
 }
 
 impl ValidationError {
@@ -191,7 +197,9 @@ impl ValidationError {
             | Self::TooMany { field, .. }
             | Self::Duplicate { field }
             | Self::Cycle { field }
-            | Self::IncompletePermutation { field } => field,
+            | Self::IncompletePermutation { field }
+            | Self::UnknownName { field, .. }
+            | Self::AmbiguousName { field, .. } => field,
             Self::EmptyTitle | Self::TitleTooLong { .. } => "title",
         }
     }

@@ -896,6 +896,12 @@ async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
         list_titles(&context, "view=today").await,
         ["Overdue", "Today"]
     );
+    // Only Today reports the day's progress. "Recent completed" was finished just now and
+    // has no priority: filters narrow the list, not the count.
+    let (_, today_page) = get_json(&context, "/api/v1/tasks?view=today&priority=1").await;
+    assert_eq!(today_page["completed_today"], 1);
+    let (_, inbox_page) = get_json(&context, "/api/v1/tasks?view=inbox").await;
+    assert!(inbox_page.get("completed_today").is_none());
     assert_eq!(
         list_titles(&context, "view=upcoming").await,
         ["Future", "Overdue"]

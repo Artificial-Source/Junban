@@ -194,16 +194,18 @@ test("connection instructions collapsed then expanded by keyboard", async ({ pag
 });
 
 test("a pristine Today teaches inline entry without opening a modal", async ({ page }, info) => {
-  const pristine = await startServer({ artifact: "qa", seed: false });
+  const pristine = await startServer({ artifact: "qa", seed: false, newProfile: true });
   try {
+    const nudges = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith("/api/v1/nudges"),
+    );
     await open(page, "light", "/today", { server: pristine, pristine: true });
     const card = main(page).getByText("Start with one task", { exact: true });
     const example = main(page).getByRole("button", { name: "Return library books tomorrow p2" });
     await expect(card).toBeVisible();
-    // Changing settings would advance the pristine profile's catalog revision.
-    const toast = page.getByRole("alert").filter({ hasText: "Nothing scheduled for today" });
-    await toast.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await expect(toast).toBeHidden();
+    // A new workspace does not remind its owner that an empty Today is empty.
+    expect((await nudges).ok()).toBe(true);
+    await expect(page.getByRole("alert")).toHaveCount(0);
     await capture(page, info, "pristine-today-desktop-light");
     await example.focus();
     await page.keyboard.press("Enter");

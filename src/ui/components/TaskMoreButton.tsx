@@ -16,9 +16,12 @@ export const ROW_ACTION_REVEAL =
  */
 export function TaskMoreButton({
   task,
+  move,
   revealOnRowHover = false,
 }: {
   task: TaskDto;
+  /** Present where the list can reorder this task; the menu then offers Move up and Move down. */
+  move?: (direction: "up" | "down") => void;
   revealOnRowHover?: boolean;
 }) {
   const open = useContext(TaskMenuContext);
@@ -38,7 +41,7 @@ export function TaskMoreButton({
         // Safari does not focus a clicked button; the menu returns focus here when it closes.
         opener.focus({ preventScroll: true });
         const rect = opener.getBoundingClientRect();
-        open({ task, opener, x: rect.right, y: rect.bottom + 4, align: "end" });
+        open({ task, opener, x: rect.right, y: rect.bottom + 4, move, align: "end" });
       }}
       className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface aria-expanded:bg-surface-tertiary aria-expanded:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
         revealOnRowHover

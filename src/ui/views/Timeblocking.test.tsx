@@ -527,7 +527,9 @@ describe("Timeblocking view", () => {
   it("clears only the selected slot’s task membership", async () => {
     render(createElement(Timeblocking, {}));
     await flush();
-    const card = container.querySelector<HTMLElement>('[data-slot-id="slot-1"]')!;
+    const card = container.querySelector<HTMLElement>(
+      '[data-slot-id="slot-1"] [data-slot-select]',
+    )!;
     await act(async () => card.focus());
     await click(button("Clear slot tasks"));
     expect(replaceTimeSlotTasks).toHaveBeenCalledWith("slot-1", { task_ids: [] }, "op-test");

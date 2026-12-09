@@ -23,6 +23,8 @@
   --color-warning: #e6a817;
   --color-on-warning: #1d1d1f;
   --color-error: #dc3545;
+  --color-error-hover: #d13242;
+  --color-on-error: #ffffff;
   --color-info: #007aff;
   /* The text-* utilities use these rather than the fills used by bg-* and border-*. */
   --text-color-success: #125323;
@@ -33,6 +35,11 @@
   --color-priority-2: #e6a817;
   --color-priority-3: #bf5af2;
   --color-priority-4: #aeaeb2;
+  /* Priority labels use these darker text shades; the fills above stay for dots and borders. */
+  --text-color-priority-1: #c10e2f;
+  --text-color-priority-2: #945a00;
+  --text-color-priority-3: #972dc7;
+  --text-color-priority-4: #67676a;
   --color-glass: rgba(255, 255, 255, 0.7);
   --color-glass-border: rgba(0, 0, 0, 0.06);
   --radius-sm: 0.125rem;

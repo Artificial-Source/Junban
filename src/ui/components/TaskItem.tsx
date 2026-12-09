@@ -85,14 +85,14 @@ export function TaskItem({
   return (
     <div
       data-density-row
-      {...menuProps(task)}
+      {...menuProps(task, onMove && ((direction) => onMove(task.id, direction)))}
       className={`density-row group relative flex items-center gap-2 px-3 border-b border-border/30 border-l-0 transition-all duration-150 ${priorityBorder} ${
         isSelected
           ? "bg-accent-action/5 ring-1 ring-accent-action/50"
           : isMultiSelected
             ? "bg-accent-action/5"
             : "hover:bg-surface-secondary"
-      }`}
+      } ${isMultiSelected ? "outline-2 -outline-offset-2 outline-accent-action" : ""}`}
       style={{ paddingLeft: `${0.75 + depth * 1.5}rem` }}
       onClick={handleRowClick}
     >
@@ -291,7 +291,7 @@ export function TaskItem({
         >
           <Pencil size={14} />
         </button>
-        <TaskMoreButton task={task} />
+        <TaskMoreButton task={task} move={onMove && ((direction) => onMove(task.id, direction))} />
       </div>
     </div>
   );

@@ -178,7 +178,7 @@ export function ReplanBanner({
                   onClick={() => setConfirmAction(item.action)}
                   className={`rounded-md px-3 py-1.5 text-sm disabled:opacity-50 ${
                     item.danger
-                      ? "bg-error text-white hover:opacity-90"
+                      ? "bg-error text-on-error hover:bg-error-hover"
                       : "bg-accent-action text-on-accent-action hover:bg-accent-action-hover"
                   }`}
                 >

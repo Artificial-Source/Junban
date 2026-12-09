@@ -107,6 +107,35 @@ test("the short-month successor keeps its anchor through edit, completion and Un
   await expect(page.getByText(/Every month on the 31st/)).toBeVisible();
 });
 
+test("Move all to today is one change, and Undo returns each task to its own overdue date", async ({
+  page,
+}) => {
+  const { as_of_date: today } = await owner<TaskListResponse>("/tasks?view=today");
+  const daysAgo = (days: number) => {
+    const date = new Date(`${today}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - days);
+    return date.toISOString().slice(0, 10);
+  };
+  const older = await createTask({ title: "Renew the passport", due_date: daysAgo(9) });
+  const newer = await createTask({ title: "Call the plumber", due_date: daysAgo(2) });
+  const dueDates = async () => [
+    (await owner<TaskDto>(`/tasks/${older.id}`)).due_date,
+    (await owner<TaskDto>(`/tasks/${newer.id}`)).due_date,
+  ];
+
+  await open(page, "/today");
+  await page.getByRole("button", { name: "Move all to today", exact: true }).click();
+  await expect(page.getByText("2 tasks updated", { exact: true })).toBeVisible();
+  await expect.poll(dueDates).toEqual([today, today]);
+  await expect(page.locator("#overdue-heading")).toBeHidden();
+
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toHaveCount(1);
+  await undo.click();
+  await expect.poll(dueDates).toEqual([older.due_date, newer.due_date]);
+  await expect(page.locator("#overdue-heading")).toBeVisible();
+});
+
 test.describe("local reminder", () => {
   test.use({
     viewport: { width: 390, height: 844 },

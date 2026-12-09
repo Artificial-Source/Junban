@@ -983,6 +983,19 @@ describe("TaskDetailPanel", () => {
     expect(container.querySelector('button[aria-label="Ask AI"]')).toBeNull();
   });
 
+  it("names the cancel action for what it does and shows a to-do status in plain words", async () => {
+    render(createElement(Host, { task: makeTask() }));
+
+    // A bare "Cancel" reads as "discard my edits" beside Save changes.
+    expect(
+      Array.from(container.querySelectorAll("button"), (entry) => entry.textContent),
+    ).not.toContain("Cancel");
+    const cancel = button("Mark as cancelled");
+    expect(cancel.parentElement!.lastElementChild!.textContent).toBe("To do");
+    await act(async () => cancel.click());
+    expect(cancelTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
+  });
+
   it("asks for in-product confirmation before deleting", async () => {
     render(createElement(Host, { task: makeTask() }));
 

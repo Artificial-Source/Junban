@@ -49,7 +49,7 @@ import { useComments, useRelations, useTaskActivity } from "../hooks/useTaskDeta
 import { parseRoute } from "../hooks/useRouting";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useFormDraft } from "../context/FormDrafts";
-import { requestNotificationPermissionNonBlocking } from "../hooks/useReminderDelivery";
+import { requestNotificationPermission } from "../hooks/useReminderDelivery";
 import { formatRecurrenceLabel } from "../lib/recurrence";
 import {
   formatMutationError,
@@ -112,6 +112,11 @@ const readyToSave = {
   submitted: null,
 };
 const expiredSave = "Couldn’t confirm the save. Check your list before saving again.";
+const STATUS_LABELS: Record<TaskDto["status"], string> = {
+  pending: "To do",
+  completed: "Completed",
+  cancelled: "Cancelled",
+};
 
 function useDetailSave<T>(key: string, onSaved: (receipt: MutationResponse) => void) {
   type State = Omit<typeof readyToSave, "value" | "submitted"> & {
@@ -876,7 +881,7 @@ export function TaskDetailPanel({
     if (!reminderInput.trim() || reminderSaving.current || unconfirmedReminder) return;
     try {
       const iso = utcInstantFromLocalDateTimeInput(reminderInput.trim(), committed.remind_at);
-      requestNotificationPermissionNonBlocking();
+      void requestNotificationPermission();
       void saveReminder(iso);
     } catch (caught) {
       setReminderError(
@@ -1939,7 +1944,7 @@ export function TaskDetailPanel({
                               disabled={pending}
                               className="rounded-md bg-error/10 px-3 py-1.5 text-xs text-error hover:bg-error/20"
                             >
-                              Cancel
+                              Mark as cancelled
                             </button>
                           </>
                         )}
@@ -1964,8 +1969,8 @@ export function TaskDetailPanel({
                             Restore
                           </button>
                         )}
-                        <span className="rounded-full border border-border/60 bg-surface-secondary px-2.5 py-1 text-[0.6875rem] font-medium capitalize text-on-surface-secondary">
-                          {committed.status}
+                        <span className="rounded-full border border-border/60 bg-surface-secondary px-2.5 py-1 text-[0.6875rem] font-medium text-on-surface-secondary">
+                          {STATUS_LABELS[committed.status]}
                         </span>
                       </div>
                     </div>

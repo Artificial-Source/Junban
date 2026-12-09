@@ -9,7 +9,6 @@ import { TaskList, TaskViewResults } from "../components/TaskList";
 import { OverdueSection } from "../components/OverdueSection";
 import { EmptyState } from "../components/EmptyState";
 import { useViewTasks } from "../hooks/useViewTasks";
-import { useTaskMutations } from "../hooks/useTaskMutations";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useToday } from "../hooks/useToday";
 import { calendarDayKey } from "../lib/dates";
@@ -80,7 +79,6 @@ export function Upcoming({
 }: UpcomingProps) {
   const today = useToday();
   const { catalog } = useWorkspace();
-  const { patchTask } = useTaskMutations();
   const query = useViewTasks({ view: "upcoming", status: "pending", limit: 100 });
   const { tasks, loading, error, asOfDate, nextCursor } = query;
   // Prefer the server list as_of_date so overdue/future buckets match query membership.
@@ -124,11 +122,6 @@ export function Upcoming({
   }, [upcomingTasks]);
 
   const totalCount = overdueTasks.length + upcomingTasks.length;
-  const handleReschedule = async () => {
-    for (const task of overdueTasks) {
-      await patchTask(task.id, { due_date: effectiveToday });
-    }
-  };
 
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const projectName = (taskId: string) => {
@@ -168,7 +161,7 @@ export function Upcoming({
           tasks={overdueTasks}
           onToggleTask={onToggleTask}
           onSelectTask={onSelectTask}
-          onReschedule={handleReschedule}
+          today={effectiveToday}
           selectedTaskId={selectedTaskId}
         />
         <h2 className="text-lg font-semibold text-on-surface mb-4">

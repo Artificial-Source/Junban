@@ -326,6 +326,45 @@ describe("settings parity integrations", () => {
     },
   );
 
+  it("asks the browser during the Web notifications click and says when it is blocked", async () => {
+    const browser = {
+      permission: "default",
+      requestPermission: vi.fn(async () => (browser.permission = "denied")),
+    };
+    vi.stubGlobal("Notification", browser);
+    try {
+      act(() => root.render(<FeaturesTab onOpenAiSettings={vi.fn()} />));
+      const toggle = Array.from(container.querySelectorAll("label")).find(
+        (item) => item.textContent === "Web notifications",
+      )!.control as HTMLInputElement;
+      const status = container.querySelector('[role="status"]')!;
+      expect(browser.requestPermission).not.toHaveBeenCalled();
+      expect(status.textContent).toBe("");
+
+      // Some browsers only show the prompt for a request made while the click is being handled.
+      let askedDuringClick = false;
+      await act(async () => {
+        toggle.click();
+        askedDuringClick = browser.requestPermission.mock.calls.length === 1;
+      });
+      expect(askedDuringClick).toBe(true);
+      expect(toggle.checked).toBe(true);
+      expect(status.textContent).toContain("Blocked by your browser");
+      expect(document.getElementById(toggle.getAttribute("aria-describedby")!)!.textContent).toBe(
+        status.textContent,
+      );
+
+      // An already-decided browser is not asked again, and the note leaves with the channel.
+      await act(async () => toggle.click());
+      expect(status.textContent).toBe("");
+      await act(async () => toggle.click());
+      expect(browser.requestPermission).toHaveBeenCalledTimes(1);
+      expect(status.textContent).toContain("Blocked by your browser");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("records keyboard conflicts without saving and accepts a free rebind", async () => {
     act(() => {
       root.render(createElement(KeyboardTab));

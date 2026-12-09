@@ -291,7 +291,7 @@ export function TaskItem({
         >
           <Pencil size={14} />
         </button>
-        <TaskMoreButton task={task} />
+        <TaskMoreButton task={task} move={onMove && ((direction) => onMove(task.id, direction))} />
       </div>
     </div>
   );

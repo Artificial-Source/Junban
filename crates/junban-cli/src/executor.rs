@@ -81,7 +81,7 @@ pub struct ExecutionResult {
 pub(crate) const ERROR_BODY_LIMIT: usize = 64 * 1024;
 pub(crate) const SMALL_JSON_BODY_LIMIT: usize = 256 * 1024;
 /// Catalog collections, planning reports, and import previews can be larger.
-const CATALOG_JSON_BODY_LIMIT: usize = 8 * 1024 * 1024;
+pub(crate) const CATALOG_JSON_BODY_LIMIT: usize = 8 * 1024 * 1024;
 
 /// A dedicated host-selected directory, held open for the lifetime of the MCP session.
 /// All model-selected names are resolved relative to this handle, never the host path.

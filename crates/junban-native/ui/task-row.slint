@@ -6,6 +6,8 @@ export struct TagChip { name: string, color: color }
 export struct TaskRow {
     id: string, revision: string, title: string, due: string, project: string, project-color: color,
     tags: string, chips: [TagChip], priority: int, overdue: bool,
+    // A change to this task is being saved.
+    pending: bool,
 }
 
 // A box layout pins fixed-size marks to its top; these keep to the middle of their text line.
@@ -33,7 +35,9 @@ component Due inherits HorizontalLayout {
 export component TaskLine inherits Rectangle {
     in property <TaskRow> task;
     in property <Colors> colors;
+    // Another task is being edited.
     in property <bool> busy;
+    private property <bool> idle: !busy && !task.pending;
     in property <bool> divided: true;
     callback complete(); callback edit(); callback focused();
     private property <color> priority-color: task.priority == 1 ? colors.p1 : task.priority == 2 ? colors.p2 : task.priority == 3 ? colors.p3 : colors.p4;
@@ -43,6 +47,7 @@ export component TaskLine inherits Rectangle {
     border-radius: task.overdue ? Theme.field-radius : 0px;
     background: hover.has-hover || check.hovered || title.hovered ? colors.secondary : transparent;
     accessible-role: list-item; accessible-label: task.title;
+    opacity: task.pending ? 0.6 : 1;
     hover := TouchArea {}
     if !task.overdue && task.priority > 0 && task.priority < 4: Rectangle {
         x: 0; width: root.task.priority == 3 ? 2px : 3px; background: root.priority-color;
@@ -60,7 +65,7 @@ export component TaskLine inherits Rectangle {
                 // An overdue circle hangs 2px below the top of its title; today's is centred on the row.
                 y: root.task.overdue ? 2px : (parent.height - self.height) / 2;
                 width: root.task.overdue ? 24px : Theme.check-size; height: self.width;
-                colors: root.colors; enabled: !root.busy;
+                colors: root.colors; enabled: root.idle;
                 accessible-role: checkbox; accessible-checked: false; accessible-checkable: true;
                 accessible-label: "Complete task: " + root.task.title;
                 activated => { root.complete(); }
@@ -77,7 +82,7 @@ export component TaskLine inherits Rectangle {
             }
         }
         title := Pressable {
-            colors: root.colors; enabled: !root.busy; horizontal-stretch: 1;
+            colors: root.colors; enabled: root.idle; horizontal-stretch: 1;
             accessible-label: "Edit title: " + root.task.title;
             // Priority and lateness are otherwise shown by colour alone.
             accessible-description: (root.task.overdue ? "Overdue, due " : "Due ") + root.task.due

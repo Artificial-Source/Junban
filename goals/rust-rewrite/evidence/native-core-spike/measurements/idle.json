@@ -1,0 +1,62 @@
+[
+  {
+    "arm": "pilot",
+    "first_task_ms_atspi": 269.1,
+    "pss_mb": 42.46,
+    "pss_anon_mb": 9.56,
+    "idle_s": 200.0,
+    "idle_cpu_s": 0.07,
+    "idle_cpu_s_per_600s": 0.21,
+    "threads": 10
+  },
+  {
+    "arm": "spike",
+    "first_task_ms_atspi": 160.4,
+    "pss_mb": 42.8,
+    "pss_anon_mb": 9.5,
+    "idle_s": 200.0,
+    "idle_cpu_s": 0.07,
+    "idle_cpu_s_per_600s": 0.21,
+    "threads": 10
+  },
+  {
+    "arm": "pilot",
+    "first_task_ms_atspi": 160.5,
+    "pss_mb": 42.46,
+    "pss_anon_mb": 9.56,
+    "idle_s": 200.0,
+    "idle_cpu_s": 0.06,
+    "idle_cpu_s_per_600s": 0.18,
+    "threads": 10
+  },
+  {
+    "arm": "spike",
+    "first_task_ms_atspi": 108.7,
+    "pss_mb": 42.31,
+    "pss_anon_mb": 9.49,
+    "idle_s": 200.0,
+    "idle_cpu_s": 0.06,
+    "idle_cpu_s_per_600s": 0.18,
+    "threads": 10
+  },
+  {
+    "arm": "pilot",
+    "first_task_ms_atspi": 110.1,
+    "pss_mb": 41.74,
+    "pss_anon_mb": 9.59,
+    "idle_s": 200.0,
+    "idle_cpu_s": 0.06,
+    "idle_cpu_s_per_600s": 0.18,
+    "threads": 10
+  },
+  {
+    "arm": "spike",
+    "first_task_ms_atspi": 108.8,
+    "pss_mb": 42.47,
+    "pss_anon_mb": 9.47,
+    "idle_s": 200.0,
+    "idle_cpu_s": 0.06,
+    "idle_cpu_s_per_600s": 0.18,
+    "threads": 10
+  }
+]

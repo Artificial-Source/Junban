@@ -13,7 +13,7 @@ export component MainWindow inherits Window {
     in property <string> today-heading;
     in property <string> status;
     in property <bool> can-undo;
-    in property <bool> busy;
+    in property <bool> undo-pending;
     in property <bool> dark;
     in property <bool> has-more;
     in property <int> overdue-count;
@@ -23,8 +23,21 @@ export component MainWindow inherits Window {
     private property <bool> about;
     private property <string> editing-id;
     private property <string> editing-revision;
-    public function edit-saved() {
+    private property <bool> edit-saving;
+    // The owner answered the rename of `id`: close its editor if saved, else let it be edited again.
+    public function rename-done(id: string, saved: bool) {
+        if root.editing-id == id {
+            root.edit-saving = false;
+            if saved { root.edit-saved(); }
+        }
+    }
+    function save-edit(title: string) {
+        root.edit-saving = true;
+        root.edit(root.editing-id, root.editing-revision, title);
+    }
+    function edit-saved() {
         root.editing-id = "";
+        root.edit-saving = false;
         if rail.visible { add.focus(); } else { compact-add.focus(); }
     }
     function begin-edit(task: TaskRow) {
@@ -50,7 +63,7 @@ export component MainWindow inherits Window {
                 wide-menu := AppMenu { colors: root.colors; show-about => { root.show-about(); } }
                 add := Action {
                     height: 36px; colors: root.colors; primary: true; leading: true; text: "Add task";
-                    enabled: !root.busy; activated => { root.open-capture(); }
+                    activated => { root.open-capture(); }
                     Path { x: 12px; width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
                         commands: "M5 12h14 M12 5v14"; stroke: root.colors.on-action; stroke-width: 1.5px; stroke-line-cap: round; }
                 }
@@ -85,7 +98,7 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     spacing: Theme.gap; height: 52px; padding-bottom: 16px;
                     Text { text: "Today"; font-size: Theme.page-heading; color: root.colors.ink; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
-                    compact-add := Action { visible: !rail.visible; height: 36px; colors: root.colors; text: "Add task"; primary: true; enabled: !root.busy; activated => { root.open-capture(); } }
+                    compact-add := Action { visible: !rail.visible; height: 36px; colors: root.colors; text: "Add task"; primary: true; activated => { root.open-capture(); } }
                     Text { text: root.tasks.length + (root.tasks.length == 1 ? " task" : " tasks"); color: root.colors.muted; vertical-alignment: center; }
                 }
                 if root.has-more: Text {
@@ -97,22 +110,22 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     visible: root.editing-id != ""; height: self.visible ? 38px : 0px; spacing: Theme.gap;
                     editor := Entry {
-                        name: "Task title"; colors: root.colors; read-only: root.busy; horizontal-stretch: 1;
-                        accepted => { if save.enabled { root.edit(root.editing-id, root.editing-revision, self.text); } }
+                        name: "Task title"; colors: root.colors; read-only: root.edit-saving; horizontal-stretch: 1;
+                        accepted => { if save.enabled { root.save-edit(self.text); } }
                     }
                     save := Action {
-                        text: "Save"; colors: root.colors; primary: true; enabled: !root.busy && editor.text != "";
-                        activated => { root.edit(root.editing-id, root.editing-revision, editor.text); }
+                        text: "Save"; colors: root.colors; primary: true; enabled: !root.edit-saving && editor.text != "";
+                        activated => { root.save-edit(editor.text); }
                     }
-                    Action { text: "Cancel"; colors: root.colors; outlined: true; enabled: !root.busy; activated => { root.edit-saved(); } }
+                    Action { text: "Cancel"; colors: root.colors; outlined: true; enabled: !root.edit-saving; activated => { root.edit-saved(); } }
                 }
-                if root.busy || root.status != "" || root.can-undo: HorizontalLayout {
+                if root.status != "" || root.can-undo: HorizontalLayout {
                     spacing: Theme.gap; height: 38px;
-                    Text { text: root.status != "" ? root.status : root.busy ? "Working…" : ""; color: root.colors.subdued;
+                    Text { text: root.status; color: root.colors.subdued;
                         vertical-alignment: center; wrap: word-wrap; accessible-live-region: polite; horizontal-stretch: 1; }
-                    if root.can-undo: Action { text: "Undo"; colors: root.colors; outlined: true; enabled: !root.busy && root.editing-id == ""; activated => { root.undo(); } }
+                    if root.can-undo: Action { text: "Undo"; colors: root.colors; outlined: true; enabled: !root.undo-pending && root.editing-id == ""; activated => { root.undo(); } }
                 }
-                if root.tasks.length == 0 && !root.busy && root.status == "": VerticalLayout {
+                if root.tasks.length == 0 && root.today-heading != "" && root.status == "": VerticalLayout {
                     spacing: 4px; alignment: start;
                     Text { text: root.today-heading; color: root.colors.ink; font-weight: 700; }
                     Text { text: "Nothing due today."; color: root.colors.subdued; }
@@ -146,7 +159,7 @@ export component MainWindow inherits Window {
                             if !task.overdue: Rectangle { height: 2px; background: root.colors.action; border-radius: 1px; }
                         }
                         TaskLine {
-                            task: task; colors: root.colors; busy: root.busy || root.editing-id != "";
+                            task: task; colors: root.colors; busy: root.editing-id != "";
                             accessible-item-index: i; accessible-item-count: root.tasks.length;
                             divided: !task.overdue || (i + 1 < root.tasks.length && root.tasks[i + 1].overdue);
                             focused => { list.ensure-row-visible(i, instant); }
@@ -157,7 +170,7 @@ export component MainWindow inherits Window {
                             alignment: start; padding-top: 12px;
                             more := Pressable {
                                 width: more-label.preferred-width + 26px; height: 32px;
-                                colors: root.colors; enabled: !root.busy; accessible-label: more-label.text;
+                                colors: root.colors; accessible-label: more-label.text;
                                 activated => { root.load-more(); }
                                 changed has-focus => { if self.has-focus { list.ensure-row-visible(i, instant); } }
                                 Rectangle {

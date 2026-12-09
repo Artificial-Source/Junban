@@ -460,14 +460,18 @@ async fn turning_backups_off_keeps_the_copies_until_the_owner_deletes_them() {
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
 
+// Only a hang should fail: each backup syncs files, which takes seconds on a busy disk.
+const BACKUP_WAIT_LIMIT: Duration = Duration::from_secs(30);
+
 async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..250 {
-        if done() {
-            return;
-        }
+    let deadline = tokio::time::Instant::now() + BACKUP_WAIT_LIMIT;
+    while !done() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("timed out waiting for {what}");
 }
 
 #[tokio::test]

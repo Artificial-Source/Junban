@@ -108,7 +108,7 @@ async fn off_thread<S: Send + 'static, T: Send + 'static>(
     session: OwnedMappedMutexGuard<Option<S>, S>,
     job: impl FnOnce(&S) -> T + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(move || job(&session))
+    tokio::task::spawn_blocking(move || job(&session))
         .await
         .map_err(err)
 }
@@ -593,7 +593,7 @@ mod tests {
         assert_eq!(intent(cmd.get_args()), Launch::Main);
         assert_eq!(cmd.get_args().count(), 0);
     }
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn blocking_io_leaves_the_executor_free_and_teardown_waits_for_it() {
         use std::sync::{
             Arc,
@@ -612,13 +612,21 @@ mod tests {
             gate.recv().unwrap();
             job_written.store(true, Ordering::SeqCst);
         }));
-        let started = tokio::task::spawn_blocking(move || started.recv().unwrap())
-            .await
-            .unwrap();
+        // Fail rather than hang if the job ever runs on the executor.
+        let started = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio::task::spawn_blocking(move || started.recv().unwrap()),
+        )
+        .await
+        .expect("the job did not start off the executor")
+        .unwrap();
         assert_eq!(started, 7);
         // The caller goes away while the mutation is still running.
         command.abort();
-        assert!(command.await.unwrap_err().is_cancelled());
+        let cancelled = tokio::time::timeout(Duration::from_secs(10), command)
+            .await
+            .expect("the cancelled caller was still stuck in the job");
+        assert!(cancelled.unwrap_err().is_cancelled());
         // Unrelated async work proceeds; the executor is not blocked.
         for _ in 0..3 {
             tokio::time::sleep(Duration::from_millis(5)).await;

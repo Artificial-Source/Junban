@@ -557,7 +557,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           `${options.undoLabel}: ${
             outcome.status === "rejected" ? formatMutationError(outcome.error) : UNCONFIRMED_SAVE
           }`,
-          { durationMs: outcome.status === "outcome-unknown" ? null : undefined },
         );
       }
       return null;
@@ -623,7 +622,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           `${verb} ${label}: ${
             outcome.status === "rejected" ? formatMutationError(outcome.error) : UNCONFIRMED_SAVE
           }`,
-          { durationMs: outcome.status === "outcome-unknown" ? null : undefined },
         );
       }
     },

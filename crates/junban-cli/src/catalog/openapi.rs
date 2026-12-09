@@ -8,12 +8,7 @@ use super::WrapperKind;
 pub use super::operations::*;
 
 /// Build a self-contained object schema merging path, query, and body inputs.
-pub fn build_input_schema(
-    doc: &Value,
-    operation: &OpenApiOperation,
-    wrapper: Option<WrapperKind>,
-) -> Result<Value, String> {
-    let _ = wrapper;
+pub fn build_input_schema(doc: &Value, operation: &OpenApiOperation) -> Result<Value, String> {
     let mut properties = Map::new();
     let mut required = Vec::new();
     let mut seen = BTreeSet::new();
@@ -311,17 +306,8 @@ fn merge_all_of(target: &mut Value, source: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Lookup helper used by executor tests.
-#[allow(dead_code)]
-pub fn components_schema_names(doc: &Value) -> BTreeSet<String> {
-    doc.pointer("/components/schemas")
-        .and_then(Value::as_object)
-        .map(|map| map.keys().cloned().collect())
-        .unwrap_or_default()
-}
-
 /// Deterministic property map helper for tests.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn object_property_names(schema: &Value) -> Vec<String> {
     schema
         .get("properties")

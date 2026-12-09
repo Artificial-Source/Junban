@@ -23,9 +23,7 @@ use crate::error::CliError;
 
 pub use openapi::OPENAPI_JSON;
 use operations::EXCLUDED_OPERATION_IDS;
-pub use wrappers::{
-    WRAPPER_OUTPUT_PATH, WRAPPER_WRITE_TOKEN, confirm_field_name, validate_wrapper_input,
-};
+pub use wrappers::{WRAPPER_OUTPUT_PATH, WRAPPER_WRITE_TOKEN, validate_wrapper_input};
 
 /// Catalog format version consumed by `tools list` and later MCP `tools/list`.
 pub const CATALOG_VERSION: u32 = 1;
@@ -269,7 +267,7 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
         let meta = inventory_meta(operation_id)
             .ok_or_else(|| format!("approved operation '{operation_id}' lacks catalog metadata"))?;
 
-        let mut input_schema = openapi::build_input_schema(&doc, operation, meta.wrapper)?;
+        let mut input_schema = openapi::build_input_schema(&doc, operation)?;
         wrappers::apply_wrapper_to_schema(&mut input_schema, meta.wrapper, meta.confirm_value)?;
         if let Some(examples) = input_examples(operation_id) {
             input_schema["examples"] = examples;

@@ -26,7 +26,7 @@ pub(crate) const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "settle_reminder_delivered",
     "settle_reminder_failed",
     "mark_owner_lost_reminders",
-    // Phase 6 operator-only AI and voice APIs remain outside the frozen 87-tool catalog.
+    // Operator-only AI and voice APIs remain outside the frozen 87-tool catalog.
     "list_ai_providers",
     "get_ai_config",
     "put_ai_config",
@@ -58,7 +58,7 @@ pub(crate) const EXCLUDED_OPERATION_IDS: &[&str] = &[
     "delete_ai_memory",
     "create_voice_transcription",
     "create_voice_speech",
-    // Phase 7 plugin administration and invocation are operator-only surfaces,
+    // Plugin administration and invocation are operator-only surfaces,
     // not generic CLI/MCP automation tools.
     "list_plugins",
     "list_plugin_registry",

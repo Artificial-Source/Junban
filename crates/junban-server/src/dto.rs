@@ -472,6 +472,10 @@ pub struct TaskListResponse {
     /// Current civil date sampled by the owner for this list.
     #[schema(value_type = String, format = Date)]
     pub as_of_date: Date,
+    /// Tasks completed on `as_of_date` in the owner's time zone, whatever their due
+    /// date. Present only for `view=today`; other filters and paging do not narrow it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_today: Option<u64>,
     /// Continue with the same filters and sort. Absent when no pages remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
@@ -487,6 +491,7 @@ impl TaskListResponse {
             tasks: page.tasks.into_iter().map(Into::into).collect(),
             revision: page.revision,
             as_of_date: page.as_of_date,
+            completed_today: page.completed_today,
             next_cursor,
         })
     }

@@ -468,7 +468,7 @@ function TemplateForm({
         </button>
         <button
           type="submit"
-          disabled={pending || !form.name.trim() || !form.title.trim()}
+          disabled={pending}
           className="px-4 py-1.5 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover disabled:opacity-50 transition-colors"
         >
           {pending ? "Saving…" : isEdit ? "Update" : "Create"}

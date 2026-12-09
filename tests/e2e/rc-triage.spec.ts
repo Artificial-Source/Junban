@@ -128,7 +128,7 @@ test("keyboard and pointer menus duplicate independently and copy only the origi
   await original.press("Shift+F10");
   const actions = page.getByRole("menu", { name: "Task actions: Press the seams" });
   await actions.getByRole("menuitem", { name: "Duplicate", exact: true }).press("Enter");
-  const copy = page.getByRole("button", { name: "Press the seams (copy)", exact: true });
+  const copy = page.getByRole("button", { name: /^Press the seams \(copy\)\s*, priority 2$/ });
   await expect(copy).toBeVisible();
   expect(await copy.getAttribute("data-task-id")).not.toBe(id);
   await original.click({ button: "right" });

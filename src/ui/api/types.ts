@@ -210,6 +210,8 @@ export type DiagnosticEntry = Schemas["DiagnosticEntry"];
 export type DiagnosticSeverity = Schemas["DiagnosticSeverity"];
 
 export type RestoreResponse = Schemas["RestoreResponse"];
+export type AutomaticBackupsResponse = Schemas["AutomaticBackupsResponse"];
+export type AutomaticBackupDto = Schemas["AutomaticBackupDto"];
 
 /** Downloaded binary/text artifact from export or backup endpoints. */
 export type DownloadArtifact = {

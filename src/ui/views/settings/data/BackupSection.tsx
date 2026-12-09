@@ -1,10 +1,84 @@
 import { useId, useRef, useState } from "react";
 import { ApiError, createBackup, validateBackup } from "../../../api/client";
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { isDesktop } from "../../../desktop/bridge";
 import { downloadDesktopArtifact } from "../../../desktop/download";
-import { SettingsStatusBanner } from "../settingsComponents";
+import { SettingRow, SettingsStatusBanner, SettingsToggle } from "../settingsComponents";
 import { downloadBlob, primaryButtonClass, secondaryButtonClass } from "../settingsHelpers";
 import { stagedOperationBusy, type BackupMessage, type DataSectionProps } from "./shared";
+import { lastAutomaticBackup, type AutomaticBackups } from "./useAutomaticBackups";
+
+const AUTOMATIC_LABEL = "Back up automatically every day";
+
+function AutomaticBackupRow({
+  automatic,
+  disabled,
+  native,
+}: {
+  automatic: AutomaticBackups;
+  disabled: boolean;
+  native: boolean;
+}) {
+  const { status } = automatic;
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const where = native ? "on this computer" : "on the computer running Junban";
+  const keeps = `Keeps the last 7 backups, one for each day Junban runs, ${where}.`;
+  const kept = status?.backups.length ?? 0;
+  const description = automatic.loadFailed
+    ? "Couldn’t check automatic backups."
+    : !status
+      ? keeps
+      : status.enabled
+        ? `${keeps} ${lastAutomaticBackup(status)}`
+        : kept > 0
+          ? `Off. The backups already kept stay ${where} until you delete them.`
+          : `Off. Turn on to keep the last 7 backups, one for each day Junban runs, ${where}.`;
+  return (
+    <div className="max-w-lg space-y-2">
+      <SettingRow label={AUTOMATIC_LABEL} description={description}>
+        <SettingsToggle
+          enabled={status?.enabled ?? false}
+          disabled={disabled || automatic.saving || !status}
+          onToggle={() => status && automatic.setEnabled(!status.enabled)}
+          label={AUTOMATIC_LABEL}
+        />
+      </SettingRow>
+      {kept > 0 && (
+        <button
+          type="button"
+          disabled={disabled || automatic.saving}
+          onClick={() => setConfirmingDelete(true)}
+          className={`min-h-11 max-sm:w-full ${secondaryButtonClass(disabled || automatic.saving)}`}
+        >
+          Delete automatic backups…
+        </button>
+      )}
+      {automatic.saveFailed && (
+        <SettingsStatusBanner kind="error">
+          Couldn’t change automatic backups. Try again.
+        </SettingsStatusBanner>
+      )}
+      {status?.enabled && status.last_failure_at && (
+        <SettingsStatusBanner kind="warning">
+          The last automatic backup didn’t finish. Junban will try again later.
+        </SettingsStatusBanner>
+      )}
+      <ConfirmDialog
+        open={confirmingDelete}
+        title="Delete automatic backups?"
+        message={`Delete the ${kept} automatic ${kept === 1 ? "backup" : "backups"} kept ${where}? Your tasks aren’t affected, and backups you downloaded stay where you saved them.`}
+        confirmLabel="Delete backups"
+        cancelLabel="Cancel"
+        danger
+        onConfirm={() => {
+          setConfirmingDelete(false);
+          automatic.deleteAll();
+        }}
+        onCancel={() => setConfirmingDelete(false)}
+      />
+    </div>
+  );
+}
 
 function backupCheckError(error: unknown): BackupMessage {
   if (error instanceof ApiError) {
@@ -27,7 +101,12 @@ function backupCheckError(error: unknown): BackupMessage {
   return { kind: "error", text: "Couldn’t finish checking. Try again." };
 }
 
-export function BackupSection({ busy, setBusy, disabled }: DataSectionProps) {
+export function BackupSection({
+  busy,
+  setBusy,
+  disabled,
+  automatic,
+}: DataSectionProps & { automatic: AutomaticBackups }) {
   const native = isDesktop();
   const checkInputRef = useRef<HTMLInputElement>(null);
   const checkHelpId = useId();
@@ -101,6 +180,7 @@ export function BackupSection({ busy, setBusy, disabled }: DataSectionProps) {
           After a restore, check your plugins before turning them on again.
         </p>
       </details>
+      <AutomaticBackupRow automatic={automatic} disabled={disabled} native={native} />
       <div className="flex flex-wrap gap-2">
         <button
           type="button"

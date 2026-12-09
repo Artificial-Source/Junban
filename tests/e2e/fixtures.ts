@@ -5,6 +5,7 @@ import { constants, createReadStream } from "node:fs";
 import { access, copyFile, cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import type { Page } from "@playwright/test";
 
 export interface ServerContext {
   baseUrl: string;
@@ -268,4 +269,24 @@ async function seedTasks(baseUrl: string, token: string): Promise<void> {
 /** Navigate to the app with the token in the URL fragment. */
 export function appUrlWithToken(baseUrl: string, token: string, path: string = "/"): string {
   return `${baseUrl}${path}#access_token=${token}`;
+}
+
+/**
+ * A real server makes its first automatic backup a minute after it starts, so
+ * screenshots pin what Settings → Data reports instead of racing that backup.
+ */
+export async function pinAutomaticBackups(page: Page, day: string): Promise<void> {
+  await page.route("**/api/v1/backup/automatic", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({
+          json: {
+            enabled: true,
+            backups: [
+              { date: day, created_at: `${day}T02:00:00Z`, size_bytes: 65_536, restorable: true },
+            ],
+            last_failure_at: null,
+          },
+        })
+      : route.fallback(),
+  );
 }

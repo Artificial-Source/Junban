@@ -14,4 +14,4 @@
 
 **Finish and review.** Check off a finished task. **Undo** on the confirmation reverses that completion; **Completed** lets you find the task later. Open **More views** (on a phone, start in **Menu**) for planning and review; it stays closed until you open it, then stays the way you left it. Missing a view such as Matrix, Cancelled, Quick Wins or Filters & Labels? Turn it on in **Settings → Features**, where you can also turn on keyboard chords such as G then I for Inbox. Look in **Settings → Keyboard** for your shortcuts.
 
-**Keep a copy.** [Make and check a backup](backup-restore.md) before a big change. [AI and voice](ai-and-voice.md), [assistant connections](mcp.md) and [plugins](plugins.md) are optional.
+**Keep a copy.** Junban keeps a [daily automatic backup](backup-restore.md#automatic-daily-backups) (the last 7 backups, one for each day it runs) on the computer running it. [Make and check a backup](backup-restore.md) of your own before a big change and keep it somewhere else. [AI and voice](ai-and-voice.md), [assistant connections](mcp.md) and [plugins](plugins.md) are optional.

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { CreateTaskRequest, MutationResponse, TaskListResponse } from "../../src/ui/api/types";
 import type { components } from "../../src/ui/api/generated";
-import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
+import { appUrlWithToken, pinAutomaticBackups, startServer, type ServerContext } from "./fixtures";
 
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
@@ -278,6 +278,7 @@ test("the workspace keeps its rows when live updates pause", async ({ page }, in
 test("checking a downloaded backup and opening the restore confirmation are separate", async ({
   page,
 }, info) => {
+  await pinAutomaticBackups(page, "2090-07-20");
   const dialog = await settings(page, "Data");
   const downloadEvent = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "Create backup", exact: true }).click();

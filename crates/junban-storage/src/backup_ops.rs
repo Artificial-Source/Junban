@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
-const BACKUPS_DIR: &str = "backups";
+pub(crate) const BACKUPS_DIR: &str = "backups";
 const SETTINGS_KEY: &str = "settings_json";
 const BACKUP_STEP_PAGES: i32 = 64;
 const BACKUP_STEP_PAUSE: Duration = Duration::from_millis(0);
@@ -139,6 +139,30 @@ pub(crate) fn create_backup(
     }
     file.sync_all().map_err(storage_error)?;
     Ok(artifact)
+}
+
+/// Whether a backup file was written by this version of Junban for the current database
+/// layout, judged from its small header and manifest alone. Restore refuses any other.
+pub(crate) fn is_restorable_backup(path: &Path) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let Ok(header) = read_backup_header(&mut file) else {
+        return false;
+    };
+    if validate_backup_header(&header).is_err() {
+        return false;
+    }
+    let mut manifest_json = vec![0; header.manifest_len as usize];
+    if file.read_exact(&mut manifest_json).is_err()
+        || sha256_bytes(&manifest_json) != header.manifest_sha256
+    {
+        return false;
+    }
+    serde_json::from_slice::<BackupManifest>(&manifest_json).is_ok_and(|manifest| {
+        manifest.artifact_version == BACKUP_VERSION
+            && manifest.schema_version == CURRENT_SCHEMA_VERSION
+    })
 }
 
 /// Fully validate a staged envelope and return its epoch-rotated SQLite candidate.
@@ -2671,7 +2695,7 @@ fn ensure_backup_dir(profile_dir: &Path) -> Result<(), RepositoryError> {
     ensure_private_dir(&profile_dir.join(BACKUPS_DIR)).map_err(storage_error)
 }
 
-fn temp_backup_path(profile_dir: &Path, kind: &str, extension: &str) -> PathBuf {
+pub(crate) fn temp_backup_path(profile_dir: &Path, kind: &str, extension: &str) -> PathBuf {
     let stamp = Timestamp::now().to_string().replace(':', "-");
     let unique = TaskId::new().as_uuid().to_string();
     profile_dir

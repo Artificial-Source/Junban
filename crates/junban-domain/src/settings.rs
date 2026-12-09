@@ -968,6 +968,10 @@ pub struct AppSettings {
     pub planning: PlanningSettings,
     #[serde(default)]
     pub capture_shortcut: CaptureShortcut,
+    /// Daily rotating workspace backups kept by the profile owner. On unless turned off;
+    /// the default is not written, so stored settings stay readable by earlier versions.
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub automatic_backups: bool,
     pub keyboard_shortcuts: Vec<KeyboardShortcut>,
     /// Defaults leave cloud AI disabled when absent from older snapshots.
     #[serde(default)]
@@ -996,6 +1000,7 @@ impl AppSettings {
             planning: PlanningSettings::default_settings(),
             keyboard_shortcuts: default_keyboard_shortcuts(),
             capture_shortcut: CaptureShortcut::default(),
+            automatic_backups: true,
             ai: AiSettings::default_settings(),
             voice: VoiceSettings::default_settings(),
         }
@@ -1106,6 +1111,9 @@ impl AppSettings {
         if let Some(shortcut) = &patch.capture_shortcut {
             next.capture_shortcut = shortcut.clone();
         }
+        if let Some(enabled) = patch.automatic_backups {
+            next.automatic_backups = enabled;
+        }
         if let Some(ai) = &patch.ai {
             next.ai = ai.clone();
         }
@@ -1134,6 +1142,15 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self::default_settings()
     }
+}
+
+const fn enabled() -> bool {
+    true
+}
+
+// serde hands `skip_serializing_if` the field by reference.
+const fn is_enabled(value: &bool) -> bool {
+    *value
 }
 
 fn default_keyboard_shortcuts() -> Vec<KeyboardShortcut> {
@@ -1297,6 +1314,8 @@ pub struct SettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_shortcut: Option<CaptureShortcut>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_backups: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<AiSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<VoiceSettings>,
@@ -1362,6 +1381,7 @@ impl SettingsPatch {
             && self.planning.is_none()
             && self.keyboard_shortcuts.is_none()
             && self.capture_shortcut.is_none()
+            && self.automatic_backups.is_none()
             && self.ai.is_none()
             && self.voice.is_none()
     }
@@ -1371,6 +1391,36 @@ impl SettingsPatch {
 mod tests {
     use super::*;
     use crate::ReminderChannel;
+
+    #[test]
+    fn automatic_backups_default_on_and_only_a_change_is_stored() {
+        let defaults = AppSettings::default_settings();
+        assert!(defaults.automatic_backups);
+        let stored = serde_json::to_value(&defaults).unwrap();
+        assert!(stored.get("automatic_backups").is_none());
+        // Settings written before the option existed keep backups on.
+        let reread: AppSettings = serde_json::from_value(stored).unwrap();
+        assert!(reread.automatic_backups);
+
+        let off = defaults
+            .apply_patch(&SettingsPatch {
+                automatic_backups: Some(false),
+                ..SettingsPatch::default()
+            })
+            .unwrap();
+        assert!(!off.automatic_backups);
+        let stored = serde_json::to_string(&off).unwrap();
+        let reread: AppSettings = serde_json::from_str(&stored).unwrap();
+        assert!(!reread.automatic_backups);
+        // An unrelated change leaves the choice alone.
+        let later = off
+            .apply_patch(&SettingsPatch {
+                frog_morning_only: Some(true),
+                ..SettingsPatch::default()
+            })
+            .unwrap();
+        assert!(!later.automatic_backups);
+    }
 
     #[test]
     fn new_profile_defaults_match_the_standard_preset() {

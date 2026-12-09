@@ -47,6 +47,9 @@ mod ai_response_action_tests;
 #[path = "tests_api/ai_authority.rs"]
 mod ai_authority;
 
+#[path = "tests_api/automatic_backups.rs"]
+mod automatic_backups;
+
 #[path = "tests_api/optional_authority.rs"]
 mod optional_authority;
 

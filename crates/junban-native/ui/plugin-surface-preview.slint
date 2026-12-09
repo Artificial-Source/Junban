@@ -1,0 +1,90 @@
+// A plugin view and the plugin status bar, framed like the web's PluginViewHost and PluginStatusBar.
+import { Theme } from "theme.slint";
+import { Pressable } from "controls.slint";
+import { PluginSurface, SurfaceColors, SurfaceEvent, SurfaceNode, SurfaceTheme } from "plugin-surface.slint";
+export { SurfaceAlign, SurfaceEvent, SurfaceKind, SurfaceNode, SurfaceSize, SurfaceTone, SurfaceUse } from "plugin-surface.slint";
+
+export component PluginSurfacePreview inherits Window {
+    in property <bool> dark;
+    in property <string> view-title;
+    in property <string> plugin-id;
+    in property <[SurfaceNode]> view-nodes;
+    in property <int> view-root;
+    // Shown in place of the view while it loads or after it fails.
+    in property <string> view-note;
+    in property <bool> view-failed;
+    in property <string> action-error;
+    in property <[SurfaceNode]> status-nodes;
+    in property <int> status-root;
+    in property <bool> busy;
+    // Which surface (0 for the view, 1 for the status bar), which node, and what was done to it.
+    callback acted(int, int, SurfaceEvent);
+    callback retry();
+    private property <SurfaceColors> colors: SurfaceTheme.colors(dark);
+    // The window's width, copied rather than bound so the surfaces' widest size cannot feed back
+    // into the window's own size.
+    private property <length> room;
+    init => { self.room = self.width; }
+    changed width => { self.room = self.width; }
+    title: view-title;
+    background: colors.base.surface; default-font-family: Theme.sans;
+    preferred-width: 1280px; preferred-height: 800px;
+
+    VerticalLayout {
+        Rectangle {
+            VerticalLayout {
+                padding-left: 24px; padding-right: 24px; padding-top: 16px; padding-bottom: 16px;
+                Text { text: root.view-title; font-size: 18px; font-weight: 600; min-height: 28px; color: root.colors.base.ink; vertical-alignment: center; }
+                Text { text: "Plugin view · \{root.plugin-id}"; font-size: 12px; min-height: 16px; color: root.colors.base.muted; vertical-alignment: center; }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: root.colors.base.border; }
+        }
+        body := Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, content.preferred-height);
+            content := VerticalLayout {
+                width: body.width; height: body.content-height;
+                padding: 32px; alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    VerticalLayout {
+                        if root.action-error != "": Text {
+                            text: root.action-error; font-size: 12px; color: root.colors.error-text; wrap: word-wrap;
+                            accessible-live-region: assertive;
+                        }
+                        if root.view-nodes.length == 0: VerticalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: root.view-note; font-size: 12px; wrap: word-wrap;
+                                color: root.view-failed ? root.colors.error-text : root.colors.base.muted;
+                                accessible-live-region: root.view-failed ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
+                            }
+                            if root.view-failed: Pressable {
+                                colors: root.colors.base; accessible-label: "Retry \{root.view-title}";
+                                activated => { root.retry(); }
+                                Text { text: "Retry \{root.view-title}"; font-size: 12px; color: root.colors.base.ink; accessible-role: none; }
+                            }
+                        }
+                        if root.view-nodes.length > 0: PluginSurface {
+                            nodes: root.view-nodes; index: root.view-root; room: root.room - 64px; colors: root.colors; busy: root.busy;
+                            acted(at, event) => { root.acted(0, at, event); }
+                        }
+                    }
+                }
+            }
+        }
+        if root.status-nodes.length > 0: Rectangle {
+            background: root.colors.base.secondary.with-alpha(0.6);
+            Rectangle { y: 0; height: 1px; background: root.colors.base.border; }
+            HorizontalLayout {
+                padding-left: 12px; padding-right: 12px; padding-top: 6px; padding-bottom: 6px;
+                spacing: 12px; alignment: start;
+                PluginSurface {
+                    nodes: root.status-nodes; index: root.status-root; room: root.room - 24px; colors: root.colors; busy: root.busy;
+                    acted(at, event) => { root.acted(1, at, event); }
+                }
+            }
+        }
+    }
+}

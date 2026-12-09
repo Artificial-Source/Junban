@@ -1,0 +1,854 @@
+// A plugin's declared surface, drawn to match src/ui/plugins/DeclarativeRenderer.tsx.
+// Components cannot contain themselves, so each nesting level is its own component. A surface
+// is at most eight nodes deep, which the eight levels below cover exactly.
+import { Colors, Theme } from "theme.slint";
+import { Pressable } from "controls.slint";
+
+export enum SurfaceKind {
+    stack, row, heading, text, badge, metric, progress, button, text-input, number-input,
+    select, toggle, task-list, task-ref, divider, empty-state, error-state,
+}
+export enum SurfaceTone { neutral, accent, positive, warning, danger }
+export enum SurfaceSize { small, medium, large }
+export enum SurfaceAlign { start, center, end, stretch }
+
+// What a person did to a node: pressed a button, typed into a field, toggled or chose.
+export enum SurfaceUse { pressed, typed, toggled, chose }
+export struct SurfaceEvent {
+    kind: SurfaceUse,
+    text: string,
+    on: bool,
+    choice: int,
+}
+
+export struct SurfaceNode {
+    kind: SurfaceKind,
+    children: [int],
+    text: string,
+    value: string,
+    tone: SurfaceTone,
+    size: SurfaceSize,
+    gap: int,
+    align: SurfaceAlign,
+    progress: int,
+    maximum: int,
+    checked: bool,
+    options: [string],
+    selected: int,
+}
+
+// The web's status fills and their readable text roles, from src/ui/themes/{light,dark}.css.
+export struct SurfaceColors {
+    base: Colors,
+    accent-text: color,
+    success: color, success-text: color,
+    warning: color, warning-text: color, on-warning: color,
+    error: color, error-text: color,
+}
+
+export global SurfaceTheme {
+    public pure function colors(dark: bool) -> SurfaceColors {
+        // Accent text uses the same relative colour as the focus ring in both themes.
+        return dark ? {
+            base: Theme.colors(true), accent-text: Theme.colors(true).focus,
+            success: #30d158, success-text: #68e185,
+            warning: #ffd60a, warning-text: #ffe26b, on-warning: #0a0a0a,
+            error: #ff453a, error-text: #ff8c86,
+        } : {
+            base: Theme.colors(false), accent-text: Theme.colors(false).focus,
+            success: #28a745, success-text: #125323,
+            warning: #e6a817, warning-text: #674300, on-warning: #1d1d1f,
+            error: #dc3545, error-text: #981d2a,
+        };
+    }
+
+    public pure function tone(colors: SurfaceColors, tone: SurfaceTone) -> color {
+        return tone == SurfaceTone.accent ? colors.accent-text
+            : tone == SurfaceTone.positive ? colors.success-text
+            : tone == SurfaceTone.warning ? colors.warning-text
+            : tone == SurfaceTone.danger ? colors.error-text
+            : colors.base.ink;
+    }
+
+    // Tailwind's text-xs/sm/base and text-sm/lg/2xl for headings.
+    public pure function font-size(size: SurfaceSize, heading: bool) -> length {
+        return heading ? (size == SurfaceSize.small ? 14px : size == SurfaceSize.large ? 24px : 18px)
+            : (size == SurfaceSize.small ? 12px : size == SurfaceSize.large ? 16px : 14px);
+    }
+
+    // Tailwind pairs each of those sizes with this line height.
+    public pure function line-height(font-size: length) -> length {
+        return font-size == 12px ? 16px : font-size == 14px ? 20px : font-size == 16px ? 24px
+            : font-size == 18px ? 28px : 32px;
+    }
+}
+
+// Wrapping text with the web's line box.
+component Words inherits Text {
+    in property <length> size: 14px;
+    font-size: size;
+    min-height: SurfaceTheme.line-height(size);
+    // Wrapped lines sit closer than the web's unless spread a little.
+    line-height-factor: SurfaceTheme.line-height(size) / size / 1.17;
+    vertical-alignment: center;
+    wrap: word-wrap;
+}
+
+// The editable line inside a field, scrolled to keep the caret in view.
+component Typing inherits TextInput {
+    in property <SurfaceColors> colors;
+    in property <string> label;
+    in property <length> room;
+    property <length> scroll-x;
+    x: clamp(self.scroll-x, room - self.width, 0px);
+    width: max(room, self.preferred-width + self.text-cursor-width);
+    vertical-alignment: center; font-size: 14px;
+    color: colors.base.ink; selection-background-color: colors.base.action;
+    selection-foreground-color: colors.base.on-action;
+    accessible-label: label;
+    cursor-position-changed(caret) => {
+        self.scroll-x = clamp(self.scroll-x, -caret.x, room - self.text-cursor-width - caret.x);
+    }
+    // Moves a number by one from the whole number it holds, as a web number field does.
+    public function step(by: int) {
+        let typed = self.text.to-float();
+        self.text = (typed < 0 ? typed.ceil() : typed.floor()) + by;
+    }
+}
+
+component Field inherits Rectangle {
+    in property <SurfaceColors> colors;
+    in property <string> label;
+    in property <string> value;
+    in property <bool> number;
+    in property <bool> busy;
+    callback edited(string);
+    private property <bool> focused;
+    preferred-width: 196px; height: 38px;
+    background: colors.base.surface; border-radius: Theme.field-radius;
+    border-width: focused ? Theme.ring : 1px;
+    border-color: focused ? colors.base.focus : colors.base.border;
+    opacity: busy ? 0.5 : 1;
+    Rectangle {
+        x: 12px; width: parent.width - 24px; clip: true;
+        // A role is fixed per element, so text and number fields are separate elements.
+        if !root.number: Typing {
+            colors: root.colors; label: root.label; room: parent.width;
+            text: root.value; read-only: root.busy;
+            accessible-role: text-input;
+            changed has-focus => { root.focused = self.has-focus; }
+            edited => { root.edited(self.text); }
+        }
+        if root.number: Typing {
+            colors: root.colors; label: root.label; room: parent.width;
+            text: root.value; read-only: root.busy; input-type: InputType.decimal;
+            accessible-role: spinbox;
+            accessible-action-increment => { if !root.busy { self.step(1); root.edited(self.text); } }
+            accessible-action-decrement => { if !root.busy { self.step(-1); root.edited(self.text); } }
+            changed has-focus => { root.focused = self.has-focus; }
+            edited => { root.edited(self.text); }
+            key-pressed(event) => {
+                if root.busy || (event.text != Key.UpArrow && event.text != Key.DownArrow) { return reject; }
+                self.step(event.text == Key.UpArrow ? 1 : -1);
+                root.edited(self.text);
+                return accept;
+            }
+        }
+    }
+}
+
+component Choice inherits Pressable {
+    in property <SurfaceColors> palette;
+    in property <string> label;
+    in property <[string]> options;
+    in property <int> selected;
+    callback chose(int);
+    colors: palette.base;
+    accessible-role: combobox; accessible-label: label;
+    accessible-value: options[selected];
+    accessible-expandable: true;
+    accessible-action-expand => { if root.enabled { menu.show(); } }
+    // Like a web select, wide enough for its longest choice.
+    preferred-width: widest.preferred-width + 48px; height: 38px;
+    activated => { menu.show(); }
+    key-pressed(event) => {
+        if !root.enabled { return reject; }
+        if event.text == Key.UpArrow && root.selected > 0 { root.chose(root.selected - 1); return accept; }
+        if event.text == Key.DownArrow && root.selected + 1 < root.options.length { root.chose(root.selected + 1); return accept; }
+        if event.text == Key.Return || event.text == Key.Space { menu.show(); return accept; }
+        return reject;
+    }
+    widest := VerticalLayout {
+        visible: false;
+        for option in root.options: Text { text: option; font-size: 14px; accessible-role: none; }
+    }
+    Rectangle {
+        background: root.palette.base.surface; border-radius: Theme.field-radius;
+        border-width: 1px; border-color: root.palette.base.border;
+        opacity: root.enabled ? 1 : 0.5;
+        shown := Text {
+            x: 12px; width: parent.width - 40px; text: root.options[root.selected];
+            font-size: 14px; color: root.palette.base.ink; vertical-alignment: center; overflow: elide;
+            accessible-role: none;
+        }
+        Path {
+            x: parent.width - 28px; width: 16px; height: 16px; viewbox-width: 24; viewbox-height: 24;
+            commands: "M6 9L12 15 18 9"; fill: transparent; stroke: root.palette.base.ink; stroke-width: 2px;
+        }
+    }
+    menu := PopupWindow {
+        y: root.height + 2px; width: root.width;
+        Rectangle {
+            background: root.palette.base.surface; border-radius: Theme.field-radius;
+            border-width: 1px; border-color: root.palette.base.border;
+            drop-shadow-blur: 8px; drop-shadow-color: #00000030;
+            accessible-role: list;
+            VerticalLayout {
+                padding: 4px;
+                for option[choice] in root.options: Pressable {
+                    height: 32px; colors: root.palette.base;
+                    accessible-role: list-item; accessible-label: option;
+                    accessible-item-selectable: true; accessible-item-selected: choice == root.selected;
+                    accessible-item-index: choice; accessible-item-count: root.options.length;
+                    activated => { root.chose(choice); menu.close(); }
+                    Rectangle {
+                        border-radius: Theme.chip-radius;
+                        background: choice == root.selected ? root.palette.base.tertiary
+                            : parent.hovered ? root.palette.base.secondary : transparent;
+                    }
+                    Text {
+                        x: 8px; text: option; font-size: 14px; color: root.palette.base.ink;
+                        vertical-alignment: center; accessible-role: none;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Every kind that is not a stack or a row.
+component Leaf inherits VerticalLayout {
+    in property <SurfaceNode> node;
+    in property <int> index;
+    in property <SurfaceColors> colors;
+    in property <bool> busy;
+    callback acted(int, SurfaceEvent);
+    private property <SurfaceKind> kind: node.kind;
+
+    // Toolkit text has no heading, status or alert role: headings read as text, and empty and
+    // error states announce themselves as polite and assertive live regions instead.
+    if kind == SurfaceKind.heading: Words {
+        size: SurfaceTheme.font-size(root.node.size, true);
+        text: root.node.text; font-weight: 600; color: SurfaceTheme.tone(root.colors, root.node.tone);
+    }
+    if kind == SurfaceKind.text || kind == SurfaceKind.empty-state || kind == SurfaceKind.error-state: Words {
+        size: SurfaceTheme.font-size(root.node.size, false);
+        text: root.node.text;
+        color: root.kind == SurfaceKind.error-state ? root.colors.error-text : SurfaceTheme.tone(root.colors, root.node.tone);
+        accessible-live-region: root.kind == SurfaceKind.error-state ? AccessibleLiveness.assertive
+            : root.kind == SurfaceKind.empty-state ? AccessibleLiveness.polite : AccessibleLiveness.off;
+    }
+    if kind == SurfaceKind.badge: Rectangle {
+        property <SurfaceTone> tone: root.node.tone;
+        border-radius: self.height / 2;
+        background: tone == SurfaceTone.accent ? root.colors.base.action.with-alpha(0.15)
+            : tone == SurfaceTone.positive ? root.colors.success.with-alpha(0.15)
+            : tone == SurfaceTone.warning ? root.colors.warning.with-alpha(0.15)
+            : tone == SurfaceTone.danger ? root.colors.error.with-alpha(0.15)
+            : root.colors.base.tertiary;
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 10px; padding-top: 2px; padding-bottom: 2px;
+            Words {
+                size: 12px; text: root.node.text; font-weight: 500;
+                color: tone == SurfaceTone.neutral ? root.colors.base.subdued : SurfaceTheme.tone(root.colors, tone);
+            }
+        }
+    }
+    if kind == SurfaceKind.metric: VerticalLayout {
+        spacing: 2px;
+        Words { size: 12px; text: root.node.text; color: root.colors.base.muted; }
+        Words {
+            size: 18px; text: root.node.value; font-weight: 600;
+            color: SurfaceTheme.tone(root.colors, root.node.tone);
+        }
+    }
+    if kind == SurfaceKind.progress: VerticalLayout {
+        property <int> percent: (root.node.progress / root.node.maximum * 100).round();
+        spacing: 4px; max-width: 448px;
+        if root.node.text != "": HorizontalLayout {
+            spacing: 8px;
+            Words { size: 12px; text: root.node.text; color: root.colors.base.muted; }
+            Words { size: 12px; text: "\{percent}%"; color: root.colors.base.muted; horizontal-alignment: right; horizontal-stretch: 0; }
+        }
+        Rectangle {
+            height: 6px; border-radius: 3px; clip: true; background: root.colors.base.tertiary;
+            accessible-role: progress-indicator;
+            accessible-label: root.node.text != "" ? root.node.text : "Progress";
+            accessible-value: root.node.progress;
+            accessible-value-minimum: 0; accessible-value-maximum: root.node.maximum;
+            Rectangle {
+                x: 0; width: parent.width * percent / 100; border-radius: 3px;
+                background: root.colors.base.action;
+            }
+        }
+    }
+    if kind == SurfaceKind.button: button := Pressable {
+        property <SurfaceTone> tone: root.node.tone;
+        property <bool> filled: tone == SurfaceTone.accent || tone == SurfaceTone.positive;
+        property <bool> lit: self.hovered && self.enabled;
+        colors: root.colors.base; enabled: !root.busy;
+        accessible-label: root.node.text;
+        preferred-width: label.preferred-width + 32px; min-width: self.preferred-width; height: 36px;
+        activated => { root.acted(root.index, { kind: SurfaceUse.pressed }); }
+        Rectangle {
+            border-radius: Theme.field-radius;
+            border-width: button.filled || button.tone == SurfaceTone.warning ? 0px : 1px;
+            border-color: button.tone == SurfaceTone.danger ? root.colors.error.with-alpha(0.4) : root.colors.base.border;
+            background: button.filled ? (button.lit ? root.colors.base.action-hover : root.colors.base.action)
+                : button.tone == SurfaceTone.warning ? root.colors.warning.with-alpha(button.lit ? 0.9 : 1)
+                : button.tone == SurfaceTone.danger ? root.colors.error.with-alpha(button.lit ? 0.15 : 0.1)
+                : button.lit ? root.colors.base.tertiary : root.colors.base.surface;
+            opacity: button.enabled ? 1 : 0.5;
+            label := Text {
+                text: root.node.text; font-size: 14px; font-weight: 500;
+                horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
+                color: button.filled ? root.colors.base.on-action
+                    : button.tone == SurfaceTone.warning ? root.colors.on-warning
+                    : button.tone == SurfaceTone.danger ? root.colors.error-text
+                    : root.colors.base.subdued;
+            }
+        }
+    }
+    if kind == SurfaceKind.text-input || kind == SurfaceKind.number-input: VerticalLayout {
+        spacing: 4px;
+        Words { size: 12px; text: root.node.text; font-weight: 500; color: root.colors.base.subdued; accessible-role: none; }
+        Field {
+            colors: root.colors; label: root.node.text; value: root.node.value; busy: root.busy;
+            number: root.kind == SurfaceKind.number-input;
+            edited(text) => { root.acted(root.index, { kind: SurfaceUse.typed, text: text }); }
+        }
+    }
+    if kind == SurfaceKind.select: VerticalLayout {
+        spacing: 4px;
+        Words { size: 12px; text: root.node.text; font-weight: 500; color: root.colors.base.subdued; accessible-role: none; }
+        Choice {
+            palette: root.colors; label: root.node.text; enabled: !root.busy;
+            options: root.node.options; selected: root.node.selected;
+            chose(choice) => { root.acted(root.index, { kind: SurfaceUse.chose, choice: choice }); }
+        }
+    }
+    if kind == SurfaceKind.toggle: toggle := Pressable {
+        colors: root.colors.base; enabled: !root.busy;
+        accessible-role: checkbox; accessible-label: root.node.text;
+        accessible-checkable: true; accessible-checked: root.node.checked;
+        activated => { root.acted(root.index, { kind: SurfaceUse.toggled, on: !root.node.checked }); }
+        Rectangle {
+            opacity: toggle.enabled ? 1 : 0.5;
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 16px; height: 16px; border-radius: 3px;
+                        border-width: root.node.checked ? 0px : 1px; border-color: root.colors.base.muted;
+                        background: root.node.checked ? root.colors.base.action : root.colors.base.surface;
+                        if root.node.checked: Path {
+                            width: 12px; height: 12px; viewbox-width: 24; viewbox-height: 24; fill: transparent;
+                            commands: "M5 12L10 17 19 7"; stroke: root.colors.base.on-action; stroke-width: 3px;
+                        }
+                    }
+                }
+                Words { size: 14px; text: root.node.text; color: root.colors.base.ink; accessible-role: none; }
+            }
+        }
+    }
+    if kind == SurfaceKind.task-list: Rectangle {
+        accessible-role: list;
+        VerticalLayout {
+            for id[place] in root.node.options: Rectangle {
+                accessible-role: list-item; accessible-label: id;
+                accessible-item-index: place; accessible-item-count: root.node.options.length;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Words { size: 12px; text: "•"; font-family: Theme.mono; color: root.colors.base.subdued; horizontal-stretch: 0; accessible-role: none; }
+                    Words { size: 12px; text: id; font-family: Theme.mono; color: root.colors.base.subdued; horizontal-stretch: 1; accessible-role: none; }
+                }
+            }
+        }
+    }
+    if kind == SurfaceKind.task-ref: Words {
+        size: 12px; text: root.node.text; font-family: Theme.mono; color: root.colors.base.subdued;
+    }
+    // An unsized rule, like the web's, takes no width unless its container stretches it.
+    if kind == SurfaceKind.divider: VerticalLayout {
+        padding-top: 8px; padding-bottom: 8px; preferred-width: 0px;
+        Rectangle { height: 1px; background: root.colors.base.border; }
+    }
+}
+
+// Stacks and rows follow the web's flex boxes: a stack is a column and a row wraps. As on the
+// web, stretch sets only the cross axis and leaves the main axis packed at the start. A stack is a
+// vertical layout rather than a column flex box, because only the vertical layout lets the
+// toolkit size wrapped text by its width without a layout loop.
+component Stack inherits VerticalLayout {
+    in property <SurfaceNode> node;
+    spacing: node.gap * 4px;
+    alignment: node.align == SurfaceAlign.center ? LayoutAlignment.center
+        : node.align == SurfaceAlign.end ? LayoutAlignment.end : LayoutAlignment.start;
+    cross-axis-alignment: node.align == SurfaceAlign.stretch ? CrossAxisAlignment.stretch
+        : node.align == SurfaceAlign.center ? CrossAxisAlignment.center
+        : node.align == SurfaceAlign.end ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+}
+
+component Row inherits FlexboxLayout {
+    in property <SurfaceNode> node;
+    flex-direction: row; flex-wrap: wrap;
+    spacing: node.gap * 4px;
+    alignment: node.align == SurfaceAlign.center ? LayoutAlignment.center
+        : node.align == SurfaceAlign.end ? LayoutAlignment.end : LayoutAlignment.start;
+    cross-axis-alignment: node.align == SurfaceAlign.stretch ? CrossAxisAlignment.stretch
+        : node.align == SurfaceAlign.center ? CrossAxisAlignment.center
+        : node.align == SurfaceAlign.end ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+}
+
+// Every level is at most `room` wide, the width its container has on the web, so long text wraps
+// there instead of widening the surface. The room comes down from the window, never up from the
+// content, so it never feeds back into the layout.
+
+// The deepest level: its children would be ninth-level nodes, which no valid surface has.
+component Level8 inherits VerticalLayout {
+    in property <[SurfaceNode]> nodes;
+    in property <int> index;
+    in property <bool> in-row;
+    in property <length> room;
+    in property <SurfaceColors> colors;
+    in property <bool> busy;
+    callback acted(int, SurfaceEvent);
+    private property <SurfaceNode> node: nodes[index];
+    max-width: room;
+    if node.kind != SurfaceKind.stack && node.kind != SurfaceKind.row: Leaf {
+        node: root.node; index: root.index; colors: root.colors; busy: root.busy;
+        acted(at, event) => { root.acted(at, event); }
+    }
+}
+
+component Level7 inherits VerticalLayout {
+    in property <[SurfaceNode]> nodes;
+    in property <int> index;
+    in property <bool> in-row;
+    in property <length> room;
+    in property <SurfaceColors> colors;
+    in property <bool> busy;
+    callback acted(int, SurfaceEvent);
+    private property <SurfaceNode> node: nodes[index];
+    max-width: room;
+    if node.kind == SurfaceKind.stack: Stack {
+        node: root.node;
+        for child in root.node.children: Level8 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: root.in-row;
+            // A progress bar is full width, as the web's w-full is under any alignment.
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    // A web row is as wide as its items side by side until its container is narrower, and then
+    // it wraps. The toolkit's wrapping box prefers a squarer block, so a hidden unwrapped copy of
+    // the items says how wide they want to be. The rectangle states that width and the wrapped
+    // height, because a layout's own preferred size is not passed on to the layout around it.
+    if node.kind == SurfaceKind.row && !root.in-row: Rectangle {
+        preferred-width: side-by-side.preferred-width;
+        min-width: wrapped.min-width;
+        preferred-height: wrapped.preferred-height;
+        side-by-side := HorizontalLayout {
+            visible: false; width: 0px; height: 0px; spacing: root.node.gap * 4px;
+            for child in root.node.children: Level8 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+        wrapped := Row {
+            width: parent.width; height: parent.height;
+            node: root.node;
+            for child in root.node.children: Level8 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+    }
+    // Inside another row, the toolkit's own wrapping suffices: sizing a row from a copy of itself
+    // would otherwise ask the outer row for the size it is deciding.
+    if node.kind == SurfaceKind.row && root.in-row: Row {
+        node: root.node;
+        for child in root.node.children: Level8 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    if node.kind != SurfaceKind.stack && node.kind != SurfaceKind.row: Leaf {
+        node: root.node; index: root.index; colors: root.colors; busy: root.busy;
+        acted(at, event) => { root.acted(at, event); }
+    }
+}
+
+component Level6 inherits VerticalLayout {
+    in property <[SurfaceNode]> nodes;
+    in property <int> index;
+    in property <bool> in-row;
+    in property <length> room;
+    in property <SurfaceColors> colors;
+    in property <bool> busy;
+    callback acted(int, SurfaceEvent);
+    private property <SurfaceNode> node: nodes[index];
+    max-width: room;
+    if node.kind == SurfaceKind.stack: Stack {
+        node: root.node;
+        for child in root.node.children: Level7 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: root.in-row;
+            // A progress bar is full width, as the web's w-full is under any alignment.
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    // A web row is as wide as its items side by side until its container is narrower, and then
+    // it wraps. The toolkit's wrapping box prefers a squarer block, so a hidden unwrapped copy of
+    // the items says how wide they want to be. The rectangle states that width and the wrapped
+    // height, because a layout's own preferred size is not passed on to the layout around it.
+    if node.kind == SurfaceKind.row && !root.in-row: Rectangle {
+        preferred-width: side-by-side.preferred-width;
+        min-width: wrapped.min-width;
+        preferred-height: wrapped.preferred-height;
+        side-by-side := HorizontalLayout {
+            visible: false; width: 0px; height: 0px; spacing: root.node.gap * 4px;
+            for child in root.node.children: Level7 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+        wrapped := Row {
+            width: parent.width; height: parent.height;
+            node: root.node;
+            for child in root.node.children: Level7 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+    }
+    // Inside another row, the toolkit's own wrapping suffices: sizing a row from a copy of itself
+    // would otherwise ask the outer row for the size it is deciding.
+    if node.kind == SurfaceKind.row && root.in-row: Row {
+        node: root.node;
+        for child in root.node.children: Level7 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    if node.kind != SurfaceKind.stack && node.kind != SurfaceKind.row: Leaf {
+        node: root.node; index: root.index; colors: root.colors; busy: root.busy;
+        acted(at, event) => { root.acted(at, event); }
+    }
+}
+
+component Level5 inherits VerticalLayout {
+    in property <[SurfaceNode]> nodes;
+    in property <int> index;
+    in property <bool> in-row;
+    in property <length> room;
+    in property <SurfaceColors> colors;
+    in property <bool> busy;
+    callback acted(int, SurfaceEvent);
+    private property <SurfaceNode> node: nodes[index];
+    max-width: room;
+    if node.kind == SurfaceKind.stack: Stack {
+        node: root.node;
+        for child in root.node.children: Level6 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: root.in-row;
+            // A progress bar is full width, as the web's w-full is under any alignment.
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    // A web row is as wide as its items side by side until its container is narrower, and then
+    // it wraps. The toolkit's wrapping box prefers a squarer block, so a hidden unwrapped copy of
+    // the items says how wide they want to be. The rectangle states that width and the wrapped
+    // height, because a layout's own preferred size is not passed on to the layout around it.
+    if node.kind == SurfaceKind.row && !root.in-row: Rectangle {
+        preferred-width: side-by-side.preferred-width;
+        min-width: wrapped.min-width;
+        preferred-height: wrapped.preferred-height;
+        side-by-side := HorizontalLayout {
+            visible: false; width: 0px; height: 0px; spacing: root.node.gap * 4px;
+            for child in root.node.children: Level6 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+        wrapped := Row {
+            width: parent.width; height: parent.height;
+            node: root.node;
+            for child in root.node.children: Level6 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+    }
+    // Inside another row, the toolkit's own wrapping suffices: sizing a row from a copy of itself
+    // would otherwise ask the outer row for the size it is deciding.
+    if node.kind == SurfaceKind.row && root.in-row: Row {
+        node: root.node;
+        for child in root.node.children: Level6 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    if node.kind != SurfaceKind.stack && node.kind != SurfaceKind.row: Leaf {
+        node: root.node; index: root.index; colors: root.colors; busy: root.busy;
+        acted(at, event) => { root.acted(at, event); }
+    }
+}
+
+component Level4 inherits VerticalLayout {
+    in property <[SurfaceNode]> nodes;
+    in property <int> index;
+    in property <bool> in-row;
+    in property <length> room;
+    in property <SurfaceColors> colors;
+    in property <bool> busy;
+    callback acted(int, SurfaceEvent);
+    private property <SurfaceNode> node: nodes[index];
+    max-width: room;
+    if node.kind == SurfaceKind.stack: Stack {
+        node: root.node;
+        for child in root.node.children: Level5 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: root.in-row;
+            // A progress bar is full width, as the web's w-full is under any alignment.
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    // A web row is as wide as its items side by side until its container is narrower, and then
+    // it wraps. The toolkit's wrapping box prefers a squarer block, so a hidden unwrapped copy of
+    // the items says how wide they want to be. The rectangle states that width and the wrapped
+    // height, because a layout's own preferred size is not passed on to the layout around it.
+    if node.kind == SurfaceKind.row && !root.in-row: Rectangle {
+        preferred-width: side-by-side.preferred-width;
+        min-width: wrapped.min-width;
+        preferred-height: wrapped.preferred-height;
+        side-by-side := HorizontalLayout {
+            visible: false; width: 0px; height: 0px; spacing: root.node.gap * 4px;
+            for child in root.node.children: Level5 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+        wrapped := Row {
+            width: parent.width; height: parent.height;
+            node: root.node;
+            for child in root.node.children: Level5 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+    }
+    // Inside another row, the toolkit's own wrapping suffices: sizing a row from a copy of itself
+    // would otherwise ask the outer row for the size it is deciding.
+    if node.kind == SurfaceKind.row && root.in-row: Row {
+        node: root.node;
+        for child in root.node.children: Level5 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    if node.kind != SurfaceKind.stack && node.kind != SurfaceKind.row: Leaf {
+        node: root.node; index: root.index; colors: root.colors; busy: root.busy;
+        acted(at, event) => { root.acted(at, event); }
+    }
+}
+
+component Level3 inherits VerticalLayout {
+    in property <[SurfaceNode]> nodes;
+    in property <int> index;
+    in property <bool> in-row;
+    in property <length> room;
+    in property <SurfaceColors> colors;
+    in property <bool> busy;
+    callback acted(int, SurfaceEvent);
+    private property <SurfaceNode> node: nodes[index];
+    max-width: room;
+    if node.kind == SurfaceKind.stack: Stack {
+        node: root.node;
+        for child in root.node.children: Level4 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: root.in-row;
+            // A progress bar is full width, as the web's w-full is under any alignment.
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    // A web row is as wide as its items side by side until its container is narrower, and then
+    // it wraps. The toolkit's wrapping box prefers a squarer block, so a hidden unwrapped copy of
+    // the items says how wide they want to be. The rectangle states that width and the wrapped
+    // height, because a layout's own preferred size is not passed on to the layout around it.
+    if node.kind == SurfaceKind.row && !root.in-row: Rectangle {
+        preferred-width: side-by-side.preferred-width;
+        min-width: wrapped.min-width;
+        preferred-height: wrapped.preferred-height;
+        side-by-side := HorizontalLayout {
+            visible: false; width: 0px; height: 0px; spacing: root.node.gap * 4px;
+            for child in root.node.children: Level4 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+        wrapped := Row {
+            width: parent.width; height: parent.height;
+            node: root.node;
+            for child in root.node.children: Level4 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+    }
+    // Inside another row, the toolkit's own wrapping suffices: sizing a row from a copy of itself
+    // would otherwise ask the outer row for the size it is deciding.
+    if node.kind == SurfaceKind.row && root.in-row: Row {
+        node: root.node;
+        for child in root.node.children: Level4 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    if node.kind != SurfaceKind.stack && node.kind != SurfaceKind.row: Leaf {
+        node: root.node; index: root.index; colors: root.colors; busy: root.busy;
+        acted(at, event) => { root.acted(at, event); }
+    }
+}
+
+component Level2 inherits VerticalLayout {
+    in property <[SurfaceNode]> nodes;
+    in property <int> index;
+    in property <bool> in-row;
+    in property <length> room;
+    in property <SurfaceColors> colors;
+    in property <bool> busy;
+    callback acted(int, SurfaceEvent);
+    private property <SurfaceNode> node: nodes[index];
+    max-width: room;
+    if node.kind == SurfaceKind.stack: Stack {
+        node: root.node;
+        for child in root.node.children: Level3 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: root.in-row;
+            // A progress bar is full width, as the web's w-full is under any alignment.
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    // A web row is as wide as its items side by side until its container is narrower, and then
+    // it wraps. The toolkit's wrapping box prefers a squarer block, so a hidden unwrapped copy of
+    // the items says how wide they want to be. The rectangle states that width and the wrapped
+    // height, because a layout's own preferred size is not passed on to the layout around it.
+    if node.kind == SurfaceKind.row && !root.in-row: Rectangle {
+        preferred-width: side-by-side.preferred-width;
+        min-width: wrapped.min-width;
+        preferred-height: wrapped.preferred-height;
+        side-by-side := HorizontalLayout {
+            visible: false; width: 0px; height: 0px; spacing: root.node.gap * 4px;
+            for child in root.node.children: Level3 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+        wrapped := Row {
+            width: parent.width; height: parent.height;
+            node: root.node;
+            for child in root.node.children: Level3 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+    }
+    // Inside another row, the toolkit's own wrapping suffices: sizing a row from a copy of itself
+    // would otherwise ask the outer row for the size it is deciding.
+    if node.kind == SurfaceKind.row && root.in-row: Row {
+        node: root.node;
+        for child in root.node.children: Level3 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    if node.kind != SurfaceKind.stack && node.kind != SurfaceKind.row: Leaf {
+        node: root.node; index: root.index; colors: root.colors; busy: root.busy;
+        acted(at, event) => { root.acted(at, event); }
+    }
+}
+
+// The surface's root node, with `index` set to the surface's root.
+export component PluginSurface inherits VerticalLayout {
+    in property <[SurfaceNode]> nodes;
+    in property <int> index;
+    in property <bool> in-row;
+    in property <length> room;
+    in property <SurfaceColors> colors;
+    in property <bool> busy;
+    callback acted(int, SurfaceEvent);
+    private property <SurfaceNode> node: nodes[index];
+    max-width: room;
+    if node.kind == SurfaceKind.stack: Stack {
+        node: root.node;
+        for child in root.node.children: Level2 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: root.in-row;
+            // A progress bar is full width, as the web's w-full is under any alignment.
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    // A web row is as wide as its items side by side until its container is narrower, and then
+    // it wraps. The toolkit's wrapping box prefers a squarer block, so a hidden unwrapped copy of
+    // the items says how wide they want to be. The rectangle states that width and the wrapped
+    // height, because a layout's own preferred size is not passed on to the layout around it.
+    if node.kind == SurfaceKind.row && !root.in-row: Rectangle {
+        preferred-width: side-by-side.preferred-width;
+        min-width: wrapped.min-width;
+        preferred-height: wrapped.preferred-height;
+        side-by-side := HorizontalLayout {
+            visible: false; width: 0px; height: 0px; spacing: root.node.gap * 4px;
+            for child in root.node.children: Level2 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+        wrapped := Row {
+            width: parent.width; height: parent.height;
+            node: root.node;
+            for child in root.node.children: Level2 {
+                nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+                cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+                acted(at, event) => { root.acted(at, event); }
+            }
+        }
+    }
+    // Inside another row, the toolkit's own wrapping suffices: sizing a row from a copy of itself
+    // would otherwise ask the outer row for the size it is deciding.
+    if node.kind == SurfaceKind.row && root.in-row: Row {
+        node: root.node;
+        for child in root.node.children: Level2 {
+            nodes: root.nodes; index: child; room: root.room; colors: root.colors; busy: root.busy; in-row: true;
+            cross-axis-self-alignment: root.nodes[child].kind == SurfaceKind.progress ? CrossAxisAlignment.stretch : CrossAxisAlignment.auto;
+            acted(at, event) => { root.acted(at, event); }
+        }
+    }
+    if node.kind != SurfaceKind.stack && node.kind != SurfaceKind.row: Leaf {
+        node: root.node; index: root.index; colors: root.colors; busy: root.busy;
+        acted(at, event) => { root.acted(at, event); }
+    }
+}

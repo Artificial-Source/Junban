@@ -1,0 +1,6 @@
+{
+  "limits": {
+    "native-disabled": true,
+    "web-disabled": true
+  }
+}

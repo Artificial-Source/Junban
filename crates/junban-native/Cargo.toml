@@ -7,11 +7,21 @@ rust-version.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# An unshipped preview of plugin surfaces; the pilot binary does not include it.
+plugin-surface-preview = ["dep:junban-plugin-sdk"]
+
+[[bin]]
+name = "plugin-surface-preview"
+path = "src/bin/plugin-surface-preview/main.rs"
+required-features = ["plugin-surface-preview"]
+
 [dependencies]
 clap.workspace = true
 global-hotkey = "0.8.0"
 jiff.workspace = true
 junban-cli = { path = "../junban-cli", version = "0.1.0" }
+junban-plugin-sdk = { path = "../junban-plugin-sdk", version = "0.1.0", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "unstable-winit-030", "renderer-software", "software-renderer-systemfonts", "accessibility"] }

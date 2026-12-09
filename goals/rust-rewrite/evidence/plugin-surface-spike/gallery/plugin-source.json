@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "surface-gallery",
+  "name": "Surface Gallery",
+  "description": "Shows every declarative surface element and echoes the values its form submits.",
+  "version": "0.1.0",
+  "publisher": { "id": "local-author", "name": "Local Author" },
+  "license": "MIT",
+  "junban_compatibility": "^0.1",
+  "wit": { "package": "junban:plugin", "world": "plugin", "version": "0.1.0" },
+  "runtime_profile": "rust",
+  "permissions": [
+    { "capability": "storage", "scope": {} },
+    { "capability": "ui:view", "scope": {} }
+  ],
+  "dependencies": [],
+  "commands": [],
+  "subscriptions": [],
+  "surfaces": [
+    {
+      "id": "form",
+      "kind": "view",
+      "title": "Surface form",
+      "icon": null,
+      "location": "tools",
+      "actions": ["approve", "clear", "keep", "remind", "save"]
+    },
+    {
+      "id": "kinds",
+      "kind": "view",
+      "title": "Surface gallery",
+      "icon": null,
+      "location": "tools",
+      "actions": []
+    }
+  ],
+  "settings": [],
+  "services": []
+}

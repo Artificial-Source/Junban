@@ -1,0 +1,587 @@
+{
+ "tree-timer": [
+  {
+   "role": "label",
+   "name": "Pomodoro timer",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Plugin view \u00b7 pomodoro",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Pomodoro",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Work",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "25:00",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Interval progress",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "0%",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "progress bar",
+   "name": "Interval progress",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": [
+    0.0,
+    0.0,
+    1500.0
+   ]
+  },
+  {
+   "role": "button",
+   "name": "Start",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Pause",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Reset",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Skip",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Work",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "25:00",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Start",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Pause",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  }
+ ],
+ "tree-form": [
+  {
+   "role": "label",
+   "name": "Surface form",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Plugin view \u00b7 surface-gallery",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Plan a task",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "unknown",
+   "name": "Title",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "entry",
+   "name": "Title",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "unknown",
+   "name": "Minutes",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "spin button",
+   "name": "Minutes",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": [
+    25.0,
+    -1.7976931348623157e+308,
+    1.7976931348623157e+308
+   ]
+  },
+  {
+   "role": "unknown",
+   "name": "Priority",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "combo box",
+   "name": "Priority",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "check box",
+   "name": "Remind me",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "unknown",
+   "name": "Remind me",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Save",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Approve",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Remind",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Keep",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "button",
+   "name": "Clear",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Last submitted",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Nothing submitted yet.",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  }
+ ],
+ "tree-kinds": [
+  {
+   "role": "label",
+   "name": "Surface gallery",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Plugin view \u00b7 surface-gallery",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Every element",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Text sizes and tones",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Small neutral text",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Medium positive text",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Large warning text",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "A longer danger sentence wraps onto a second line when the window is narrow, the way a paragraph does in the browser.",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Neutral",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Accent",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Positive",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Warning",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Danger",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Open",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "12",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Focus",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "25:00",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Overdue",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "3",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Weekly goal",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "63%",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "progress bar",
+   "name": "Weekly goal",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": [
+    5.0,
+    0.0,
+    8.0
+   ]
+  },
+  {
+   "role": "progress bar",
+   "name": "Progress",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": [
+    1.0,
+    0.0,
+    3.0
+   ]
+  },
+  {
+   "role": "list box",
+   "name": "",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "list item",
+   "name": "0197a5b2-6c1e-7d3f-9a40-1b2c3d4e5f60",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "unknown",
+   "name": "\u2022",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "unknown",
+   "name": "0197a5b2-6c1e-7d3f-9a40-1b2c3d4e5f60",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "list item",
+   "name": "0197a5b2-6c1e-7d3f-9a40-1b2c3d4e5f61",
+   "checked": false,
+   "focusable": true,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "unknown",
+   "name": "\u2022",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "unknown",
+   "name": "0197a5b2-6c1e-7d3f-9a40-1b2c3d4e5f61",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "0197a5b2-6c1e-7d3f-9a40-1b2c3d4e5f62",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Nothing scheduled.",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Sync failed. Try again.",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  },
+  {
+   "role": "label",
+   "name": "Eight levels deep",
+   "checked": false,
+   "focusable": false,
+   "enabled": true,
+   "value": null
+  }
+ ],
+ "interactions": {
+  "start-by-accessibility-action": true,
+  "pause-by-keyboard": true,
+  "native-echo": [
+   "action = save",
+   "title = \"Native value\" (string-value)",
+   "minutes = 8 (integer-value)",
+   "priority = high (option-id)",
+   "remind-me = true (boolean-value)"
+  ],
+  "native-echo-visible": true,
+  "web-echo": [
+   "action = save",
+   "title = \"Web value\" (string-value)",
+   "minutes = 8 (integer-value)",
+   "priority = high (option-id)",
+   "remind-me = true (boolean-value)"
+  ]
+ }
+}

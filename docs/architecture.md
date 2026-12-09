@@ -46,4 +46,14 @@ The [storage owner](../crates/junban-storage/src/lib.rs) takes `profile.lock` be
 3. The service supplies a task identity and timestamp to its repository. On the worker, [task creation](../crates/junban-storage/src/task_ops.rs) and the [transaction helpers](../crates/junban-storage/src/tx.rs) commit the write, receipt, activity, revision and event together. Exact replay returns the original result; reusing a key with different input conflicts.
 4. **After commit**, the worker notifies subscribers even if the original HTTP client disconnected. The submitter can learn the outcome from its receipt or the committed event. [WorkspaceContext](../src/ui/context/WorkspaceContext.tsx) coordinates view refresh and Undo. Other windows catch up through [SSE](../crates/junban-server/src/sse.rs); an event outside retained history requires a fresh snapshot. A dropped response is not proof the save failed.
 
+The desktop Quick Capture window has no preview, so it sends the typed text and one operation ID to `POST /api/v1/tasks/capture` instead. The owner reads the text and saves the task in a single transaction, using the same task creation as above:
+
+- **Dates** are relative to the owner's clock when the task is first saved. A caller can set `today_default` to put an otherwise unscheduled task on the owner's current day; Quick Capture does not.
+- **A project** is matched by name, ignoring case and surrounding spaces ([one rule](../crates/junban-storage/src/rows.rs) for capture, filters and imports). Capture must match exactly one project; an unknown or shared name is rejected with a sentence the window shows as written, and nothing is saved.
+- **A new tag** is created in the same transaction, so a rejected capture leaves no tag behind.
+- **A retry** with the same operation ID and text returns the original task and tags, even after midnight or a rename, because the receipt is checked before the text is read again. A definite rejection of that retry therefore proves nothing was saved, and the window unlocks the draft.
+- **Undo** removes the task. A tag created with it stays in the catalog.
+
+The main-window task input still previews, resolves names and creates tags in TypeScript before `POST /api/v1/tasks`.
+
 Continue with [the data model and change recipes](changing-junban.md), [testing and debugging](../CONTRIBUTING.md), or the [glossary](glossary.md).

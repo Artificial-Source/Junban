@@ -66,7 +66,7 @@ use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId, AiMessage,
     AiMessageContent, AiMessageId, AiMessageRole, AiMessageStatus, AiRunId, AiRunState,
     AiSecretKind, AiSecretMetadata, AiSession, AiSessionId, AiToolApproval, AiTurnId,
-    ClaimedReminder, Comment, CommentBody, CommentId, EntityName, OperationId, Project, ProjectId,
+    ClaimedReminder, Comment, CommentBody, CommentId, OperationId, Project, ProjectId,
     RelationKind, ReminderChannel, ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm,
     ReminderOccurrence, SavedFilterId, SectionId, Tag, TagId, TagName, Task, TaskActivity,
     TaskDraft, TaskId, TaskQuery, TaskRelation, TemplateId, TimeBlockDraft, TimeBlockId,
@@ -1794,6 +1794,24 @@ impl Repository for SqliteRepository {
         self.worker.commit_subscribers.subscribe(sink);
     }
 
+    fn capture_task(
+        &self,
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+    ) -> RepositoryFuture<'_, CommittedMutation> {
+        mut_cmd!(
+            self,
+            CaptureTask {
+                operation_id,
+                input,
+                today_default,
+                clock
+            }
+        )
+    }
+
     fn create_task(
         &self,
         operation_id: OperationId,
@@ -2016,9 +2034,6 @@ impl Repository for SqliteRepository {
         project_ids: Vec<ProjectId>,
     ) -> RepositoryFuture<'_, ProjectListPage> {
         mut_cmd!(self, GetProjectsByIds { project_ids })
-    }
-    fn get_project_by_name(&self, name: EntityName) -> RepositoryFuture<'_, Project> {
-        mut_cmd!(self, GetProjectByName { name })
     }
     fn resolve_tags_by_names(&self, names: Vec<TagName>) -> RepositoryFuture<'_, Vec<Tag>> {
         mut_cmd!(self, ResolveTagsByNames { names })
@@ -3351,6 +3366,13 @@ enum Command {
     PluginQuery {
         job: PluginQueryJob,
     },
+    CaptureTask {
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
     CreateTask {
         operation_id: OperationId,
         task_id: TaskId,
@@ -3458,10 +3480,6 @@ enum Command {
     GetProjectsByIds {
         project_ids: Vec<ProjectId>,
         reply: oneshot::Sender<Result<ProjectListPage, RepositoryError>>,
-    },
-    GetProjectByName {
-        name: EntityName,
-        reply: oneshot::Sender<Result<Project, RepositoryError>>,
     },
     ResolveTagsByNames {
         names: Vec<TagName>,
@@ -4069,6 +4087,21 @@ fn run_worker(
             Command::PluginQuery { job } => {
                 job(connection, &profile_dir, plugin_query_keys.as_mut());
             }
+            Command::CaptureTask {
+                operation_id,
+                input,
+                today_default,
+                clock,
+                reply,
+            } => {
+                let _ = reply.send(task_ops::capture_task(
+                    connection,
+                    operation_id,
+                    &input,
+                    today_default,
+                    &clock,
+                ));
+            }
             Command::CreateTask {
                 operation_id,
                 task_id,
@@ -4276,9 +4309,6 @@ fn run_worker(
             }
             Command::GetProjectsByIds { project_ids, reply } => {
                 let _ = reply.send(catalog_ops::get_projects_by_ids(connection, &project_ids));
-            }
-            Command::GetProjectByName { name, reply } => {
-                let _ = reply.send(catalog_ops::get_project_by_name(connection, &name));
             }
             Command::ResolveTagsByNames { names, reply } => {
                 let _ = reply.send(catalog_ops::resolve_tags_by_names(connection, &names));

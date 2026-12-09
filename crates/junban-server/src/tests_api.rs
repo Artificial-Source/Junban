@@ -534,6 +534,44 @@ async fn task_date_error_names_only_the_field_not_the_input() {
 }
 
 #[tokio::test]
+async fn capture_names_the_project_it_could_not_choose_and_saves_nothing() {
+    let context = TestContext::new();
+    let post = |uri: &str, body: Value| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let capture = |input: &str| post("/api/v1/tasks/capture", json!({ "input": input }));
+
+    let unknown = context.request(capture("Send invoice +Wrk")).await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let unknown = json(unknown).await;
+    assert_eq!(unknown["error"]["message"], "Unknown project \"Wrk\".");
+    assert_eq!(unknown["error"]["fields"]["project"], "matches nothing");
+
+    for name in ["Work", "work"] {
+        let project = post(
+            "/api/v1/projects",
+            json!({ "name": name, "color": "#112233" }),
+        );
+        assert_eq!(context.request(project).await.status(), StatusCode::CREATED);
+    }
+    let ambiguous = context.request(capture("Send invoice +WORK")).await;
+    assert_eq!(ambiguous.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let ambiguous = json(ambiguous).await;
+    assert_eq!(
+        ambiguous["error"]["message"],
+        "Ambiguous project name \"WORK\"."
+    );
+    assert_eq!(
+        ambiguous["error"]["fields"]["project"],
+        "matches more than one"
+    );
+    assert!(list_titles(&context, "").await.is_empty());
+}
+
+#[tokio::test]
 async fn parser_metadata_is_opt_in_and_uses_browser_offsets() {
     let context = TestContext::new();
     let input = "𝄞 rehearsal 2090-07-21 p2";
@@ -858,6 +896,12 @@ async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
         list_titles(&context, "view=today").await,
         ["Overdue", "Today"]
     );
+    // Only Today reports the day's progress. "Recent completed" was finished just now and
+    // has no priority: filters narrow the list, not the count.
+    let (_, today_page) = get_json(&context, "/api/v1/tasks?view=today&priority=1").await;
+    assert_eq!(today_page["completed_today"], 1);
+    let (_, inbox_page) = get_json(&context, "/api/v1/tasks?view=inbox").await;
+    assert!(inbox_page.get("completed_today").is_none());
     assert_eq!(
         list_titles(&context, "view=upcoming").await,
         ["Future", "Overdue"]

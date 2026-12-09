@@ -1508,6 +1508,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tasks/capture": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["capture_task"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tasks/extract-preview": {
     parameters: {
       query?: never;
@@ -2488,6 +2504,11 @@ export interface components {
     CaptureShortcutDto: {
       accelerator: string;
       enabled: boolean;
+    };
+    CaptureTaskRequest: {
+      input: string;
+      /** @description An otherwise unscheduled task created from Today belongs on the owner's current day. */
+      today_default?: boolean;
     };
     CatalogResponse: {
       /** @description Direct project totals (pending plus completed); absent projects have zero tasks. */
@@ -4221,6 +4242,12 @@ export interface components {
        * @description Current civil date sampled by the owner for this list.
        */
       as_of_date: string;
+      /**
+       * Format: int64
+       * @description Tasks completed on `as_of_date` in the owner's time zone, whatever their due
+       *     date. Present only for `view=today`; other filters and paging do not narrow it.
+       */
+      completed_today?: number | null;
       /** @description Continue with the same filters and sort. Absent when no pages remain. */
       next_cursor?: string | null;
       /** Format: int64 */
@@ -11753,6 +11780,79 @@ export interface operations {
     };
     responses: {
       200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MutationResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  capture_task: {
+    parameters: {
+      query?: never;
+      header: {
+        "Idempotency-Key": string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CaptureTaskRequest"];
+      };
+    };
+    responses: {
+      201: {
         headers: {
           [name: string]: unknown;
         };

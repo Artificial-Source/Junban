@@ -195,6 +195,24 @@ where
         Self { repository, events }
     }
 
+    /// Resolve a quick entry in the same transaction that records its task receipt.
+    pub async fn capture_task(
+        &self,
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+    ) -> Result<CommittedMutation, AppError> {
+        self.repository
+            .capture_task(
+                operation_id,
+                input,
+                today_default,
+                jiff::ZonedDateTime::now(),
+            )
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn create_task(
         &self,
         operation_id: OperationId,
@@ -471,17 +489,6 @@ where
         }
         self.repository
             .get_projects_by_ids(project_ids)
-            .await
-            .map_err(Into::into)
-    }
-
-    /// Exact project lookup by name.
-    pub async fn get_project_by_name(
-        &self,
-        name: junban_domain::EntityName,
-    ) -> Result<junban_domain::Project, AppError> {
-        self.repository
-            .get_project_by_name(name)
             .await
             .map_err(Into::into)
     }
@@ -2861,6 +2868,15 @@ mod tests {
             *self.commit_sink.lock().unwrap() = Some(sink);
         }
 
+        fn capture_task(
+            &self,
+            _: OperationId,
+            _: String,
+            _: bool,
+            _: jiff::ZonedDateTime,
+        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
+            self.response("capture")
+        }
         fn create_task(
             &self,
             _: OperationId,
@@ -2982,6 +2998,7 @@ mod tests {
                     tasks: Vec::new(),
                     revision: 0,
                     as_of_date: "2026-07-28".parse().unwrap(),
+                    completed_today: None,
                     next_cursor: None,
                 }))
             })
@@ -3009,6 +3026,7 @@ mod tests {
                     tasks: Vec::new(),
                     revision: 0,
                     as_of_date: "2026-07-28".parse().unwrap(),
+                    completed_today: None,
                     next_cursor: None,
                 }))
             })
@@ -3049,12 +3067,6 @@ mod tests {
             self.calls.lock().unwrap().push("get_projects_by_ids");
             let page = self.projects_by_ids.lock().unwrap().clone();
             Box::pin(async move { Ok(page) })
-        }
-        fn get_project_by_name(
-            &self,
-            _: junban_domain::EntityName,
-        ) -> crate::RepositoryFuture<'_, junban_domain::Project> {
-            unimplemented!()
         }
         fn resolve_tags_by_names(
             &self,
@@ -4312,6 +4324,7 @@ mod tests {
             tasks,
             revision,
             as_of_date: "2026-07-28".parse().unwrap(),
+            completed_today: None,
             next_cursor,
         }
     }

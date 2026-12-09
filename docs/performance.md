@@ -361,6 +361,8 @@ The desktop target is approximately **250,000,000 bytes** (238 MiB) of summed pr
 
 Measure five independent launches of the same installed, optimized Linux package with a fixed dataset, viewport, scale, compositor, WebKitGTK version and cache policy. Keep the driver and build jobs out of the measurement. Record monotonic time from process spawn to first authenticated render with initial data; validate that checkpoint with a working input. Record PSS there and after a deterministic task add/read and settle interval. For each checkpoint retain `/proc/<pid>/smaps_rollup` PSS and process identity for the desktop owner and all attributable WebKit content, network and GPU helpers, including reparented ones. Convert the reported KiB to bytes before summing. Record sample bytes, median and range; do not substitute summed RSS, tray-only memory, or a browser-free run. Capture stays unopened for both checkpoints.
 
+Launch time is split into three stages, each timed from spawn: the owner's runtime record, the mapped main frame and the first task row. After each of these first-ever (cold) launches Quits, a warm launch reopens the same profile with its WebKit caches and state, as a daily launch does, and records the same stages. Stages are stamped by native probes (2 ms) and accessibility events, not by a slow poll, so differences of a few milliseconds are visible. Compare startup changes per stage, cold and warm, with alternating launches of the two builds in one private session, and run a base-against-base control to see the noise.
+
 ## Matched product surface measurements
 
 The [measured base/product comparison](../goals/rust-rewrite/evidence/product-measurements/summary.md)

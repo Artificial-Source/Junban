@@ -66,7 +66,7 @@ use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId, AiMessage,
     AiMessageContent, AiMessageId, AiMessageRole, AiMessageStatus, AiRunId, AiRunState,
     AiSecretKind, AiSecretMetadata, AiSession, AiSessionId, AiToolApproval, AiTurnId,
-    ClaimedReminder, Comment, CommentBody, CommentId, EntityName, OperationId, Project, ProjectId,
+    ClaimedReminder, Comment, CommentBody, CommentId, OperationId, Project, ProjectId,
     RelationKind, ReminderChannel, ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm,
     ReminderOccurrence, SavedFilterId, SectionId, Tag, TagId, TagName, Task, TaskActivity,
     TaskDraft, TaskId, TaskQuery, TaskRelation, TemplateId, TimeBlockDraft, TimeBlockId,
@@ -92,8 +92,10 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(2_500);
 const WORKER_QUEUE_CAPACITY: usize = 8;
 /// How long a caller waits for a queue slot before giving up. A burst slows
 /// down instead of failing; a wedged worker still ends in a retryable error.
+/// The web app abandons a request after 8 s and a save that carries an event
+/// epoch waits for a slot twice, so each wait stays well under half of that.
 #[cfg(not(test))]
-const QUEUE_WAIT: Duration = Duration::from_secs(10);
+const QUEUE_WAIT: Duration = Duration::from_secs(3);
 #[cfg(test)]
 const QUEUE_WAIT: Duration = Duration::from_secs(1);
 
@@ -1110,12 +1112,28 @@ enum QueueError {
     Stopped,
 }
 
+tokio::task_local! {
+    static FAIL_FAST: ();
+}
+
+/// Runs `work` so that storage calls fail at once when the worker queue is
+/// full instead of waiting for a slot. Plugin callbacks have their own 1 s and
+/// 250 ms deadlines, and overrunning one counts as a plugin failure.
+pub async fn without_queue_wait<F: std::future::Future>(work: F) -> F::Output {
+    FAIL_FAST.scope((), work).await
+}
+
 /// Waits up to `QUEUE_WAIT` for a free worker queue slot. Dropping the caller
 /// abandons the wait, and slots are granted first come, first served.
 async fn reserve_slot(
     sender: &tokio::sync::mpsc::Sender<Command>,
 ) -> Result<tokio::sync::mpsc::Permit<'_, Command>, QueueError> {
-    match tokio::time::timeout(QUEUE_WAIT, sender.reserve()).await {
+    let wait = if FAIL_FAST.try_with(|()| ()).is_ok() {
+        Duration::ZERO
+    } else {
+        QUEUE_WAIT
+    };
+    match tokio::time::timeout(wait, sender.reserve()).await {
         Ok(Ok(slot)) => Ok(slot),
         Ok(Err(_)) => Err(QueueError::Stopped),
         Err(_) => Err(QueueError::Full),
@@ -1812,6 +1830,24 @@ impl Repository for SqliteRepository {
         self.worker.commit_subscribers.subscribe(sink);
     }
 
+    fn capture_task(
+        &self,
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+    ) -> RepositoryFuture<'_, CommittedMutation> {
+        mut_cmd!(
+            self,
+            CaptureTask {
+                operation_id,
+                input,
+                today_default,
+                clock
+            }
+        )
+    }
+
     fn create_task(
         &self,
         operation_id: OperationId,
@@ -2034,9 +2070,6 @@ impl Repository for SqliteRepository {
         project_ids: Vec<ProjectId>,
     ) -> RepositoryFuture<'_, ProjectListPage> {
         mut_cmd!(self, GetProjectsByIds { project_ids })
-    }
-    fn get_project_by_name(&self, name: EntityName) -> RepositoryFuture<'_, Project> {
-        mut_cmd!(self, GetProjectByName { name })
     }
     fn resolve_tags_by_names(&self, names: Vec<TagName>) -> RepositoryFuture<'_, Vec<Tag>> {
         mut_cmd!(self, ResolveTagsByNames { names })
@@ -3369,6 +3402,13 @@ enum Command {
     PluginQuery {
         job: PluginQueryJob,
     },
+    CaptureTask {
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
     CreateTask {
         operation_id: OperationId,
         task_id: TaskId,
@@ -3476,10 +3516,6 @@ enum Command {
     GetProjectsByIds {
         project_ids: Vec<ProjectId>,
         reply: oneshot::Sender<Result<ProjectListPage, RepositoryError>>,
-    },
-    GetProjectByName {
-        name: EntityName,
-        reply: oneshot::Sender<Result<Project, RepositoryError>>,
     },
     ResolveTagsByNames {
         names: Vec<TagName>,
@@ -4087,6 +4123,21 @@ fn run_worker(
             Command::PluginQuery { job } => {
                 job(connection, &profile_dir, plugin_query_keys.as_mut());
             }
+            Command::CaptureTask {
+                operation_id,
+                input,
+                today_default,
+                clock,
+                reply,
+            } => {
+                let _ = reply.send(task_ops::capture_task(
+                    connection,
+                    operation_id,
+                    &input,
+                    today_default,
+                    &clock,
+                ));
+            }
             Command::CreateTask {
                 operation_id,
                 task_id,
@@ -4294,9 +4345,6 @@ fn run_worker(
             }
             Command::GetProjectsByIds { project_ids, reply } => {
                 let _ = reply.send(catalog_ops::get_projects_by_ids(connection, &project_ids));
-            }
-            Command::GetProjectByName { name, reply } => {
-                let _ = reply.send(catalog_ops::get_project_by_name(connection, &name));
             }
             Command::ResolveTagsByNames { names, reply } => {
                 let _ = reply.send(catalog_ops::resolve_tags_by_names(connection, &names));

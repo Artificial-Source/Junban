@@ -79,6 +79,41 @@ async fn download_backup(context: &TestContext) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn backup_diagnostics_distinguish_prepared_response_from_refused_request() {
+    let context = TestContext::new();
+    let get = |path| {
+        authenticated(Method::GET, path)
+            .body(Body::empty())
+            .unwrap()
+    };
+    // The first body has not been read, so the second request cannot acquire its slot.
+    let prepared = context.request(get("/api/v1/backup")).await;
+    let refused = context.request(get("/api/v1/backup")).await;
+    assert_eq!(prepared.status(), StatusCode::OK);
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let diagnostics = json(context.request(get("/api/v1/diagnostics")).await).await;
+    for response in [&prepared, &refused] {
+        let id = response.headers()["x-request-id"].to_str().unwrap();
+        let entries: Vec<_> = diagnostics["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["request_id"] == id)
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["code"], "backup_requested");
+        assert_eq!(entries[1]["code"], "backup_response");
+        assert_eq!(
+            entries[1]["message"],
+            format!(
+                "Backup response headers ready: HTTP {}.",
+                response.status().as_u16()
+            )
+        );
+    }
+}
+
+#[tokio::test]
 async fn backup_validate_keeps_the_live_profile_and_stream_unchanged() {
     let donor = TestContext::new();
     let source = create_task_payload(&donor, json!({ "title": "In the backup only" })).await;

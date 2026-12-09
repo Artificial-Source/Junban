@@ -2,13 +2,13 @@
 
 Question: can the native Slint app be packaged and updated on all five shipped targets (Linux x64 deb, Windows x64 and ARM64 NSIS, macOS ARM and Intel dmg) without Tauri's bundler?
 
-Answer: **yes, with one product decision and three real risks.** cargo-packager (as a build tool only) plus a roughly 200-line signed updater in `junban-native` built, installed, updated A→B (0.1.90 → 0.1.91) and relaunched on the four hosted runners listed below with no Tauri code. INTEL_SENTENCE The three risks are Windows ARM64 NSIS, macOS Developer ID signing and notarisation (not exercised: no certificate), and Windows CJK fallback (a visible bug in the screenshots).
+Answer: **yes, with one product decision and three real risks.** cargo-packager (as a build tool only) plus a roughly 200-line signed updater in `junban-native` built, installed, updated A→B (0.1.90 → 0.1.91) and relaunched on the four hosted runners listed below with no Tauri code. The fifth target, macOS Intel, did not run to completion: its `macos-15-intel` job sat queued for over five hours behind the shared runner limit and was cancelled by a later push. [INFERENCE] It should behave like macOS ARM (same code path, same `.app` swap), and the first CI run built, scanned and installed its dmg before the harness bug below, but its A→B update is **unproven**. The three risks are Windows ARM64 NSIS, macOS Developer ID signing and notarisation (not exercised: no certificate), and Windows CJK fallback (a visible bug in the screenshots).
 
 Nothing here is released. Every package is built and installed on a disposable GitHub-hosted runner. Update signatures use a key that is generated for one run and deleted before the installed app ever sees an offer. No production key, release or tag was used or created.
 
 ## Per-target verdict
 
-CI run [48181284642](https://github.com/Artificial-Source/Junban/actions/runs/48181284642) (commit `b96fbed5`; the first run, `6c6d0b58`, failed only on test-harness bugs, listed under "What the first CI run found"). Machine-readable results are in the per-target folders next to this file (`update.json`, `package.json`, `fonts/`).
+CI run [48181284642](https://github.com/Artificial-Source/Junban/actions/runs/48181284642) (commit `b96fbed5`; later commits only merge `native-pilot-final` and `main`, and CI for them runs at merge time; the first run, `6c6d0b58`, failed only on test-harness bugs, listed under "What the first CI run found"). Machine-readable results are in the per-target folders next to this file (`update.json`, `package.json`, `fonts/`).
 
 | Target | Format | Runner | Package | Installed | Installs and starts | Update A→B | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -16,7 +16,7 @@ CI run [48181284642](https://github.com/Artificial-Source/Junban/actions/runs/48
 | x86_64-pc-windows-msvc | NSIS, per-user | windows-2025 | 17.7 MiB | 59.2 MiB | yes | **passed**: passive installer `/P /R`; B reopened, window visible | **Works.** Unsigned: SmartScreen warns |
 | aarch64-pc-windows-msvc | NSIS, per-user | windows-11-arm | 16.2 MiB | 53.4 MiB | yes, installed executable is a native `aarch64` PE | **passed**, same steps | **Works on the hosted runner, risk R1** |
 | aarch64-apple-darwin | dmg, ad hoc signed `.app` | macos-15 | 20.9 MiB | 48.6 MiB | yes | **passed**: `.app.tar.gz` swapped beside the bundle without administrator rights; B reopened, window visible | **Works, but only unsigned/ad hoc, risk R2** |
-| x86_64-apple-darwin | dmg, ad hoc signed `.app` | macos-15-intel | INTEL_ROW | | | | |
+| x86_64-apple-darwin | dmg, ad hoc signed `.app` | macos-15-intel | not run | | | | **Unproven.** Built and installed in the first run (`Desktop packages` also passed for it); the A→B job was queued 5 h and cancelled. Re-run `Native packages` to finish |
 
 Every target also passed: `cargo test -p junban-native` (signature, version and feed rules), the package scan, the SBOM and in-toto recomputation, and the three negative update cases (empty feed changes nothing; a tampered download is refused with A byte-identical; B's signature offered as 0.1.92 is refused with A byte-identical). The throwaway key was deleted before A saw the first offer. The SPDX SBOMs (about 300 KB each) are in the CI artifacts, not here.
 

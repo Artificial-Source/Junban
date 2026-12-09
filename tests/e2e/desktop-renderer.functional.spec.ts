@@ -713,6 +713,36 @@ test("Windows startup policy reports disabled login with OS remediation", async 
   await expect(page.getByRole("button", { name: "Copy token" })).toBeEnabled();
 });
 
+test("Linux desktop saves the smoother-scrolling choice; other systems do not offer it", async ({
+  page,
+  request,
+}) => {
+  const choice = "Smoother scrolling (uses more memory)";
+  await wireNativeBoundary(page, { platform: "linux" });
+  await page.goto(`${server.baseUrl}/#/settings/appearance`);
+  const toggle = page.getByRole("checkbox", { name: choice });
+  await expect(toggle).not.toBeChecked();
+  await toggle.press("Space");
+  await expect(toggle).toBeChecked();
+  await expect
+    .poll(async () => {
+      const response = await request.get(`${server.baseUrl}/api/v1/settings`, { headers: auth() });
+      return ((await response.json()) as AppSettingsResponse).smooth_scrolling;
+    })
+    .toBe(true);
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: choice })).toBeChecked();
+
+  for (const platform of ["windows", "macos"] as const) {
+    const other = await page.context().newPage();
+    await wireNativeBoundary(other, { platform });
+    await other.goto(`${server.baseUrl}/#/settings/appearance`);
+    await expect(other.getByRole("heading", { name: "Accessibility" })).toBeVisible();
+    await expect(other.getByRole("checkbox", { name: choice })).toHaveCount(0);
+    await other.close();
+  }
+});
+
 test("macOS leaves room for native traffic lights and login read failure does not gate other controls", async ({
   page,
 }) => {

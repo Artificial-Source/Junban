@@ -15017,6 +15017,7 @@
           "favorite_views",
           "visible_views",
           "frog_morning_only",
+          "smooth_scrolling",
           "planning",
           "keyboard_shortcuts"
         ],
@@ -15053,6 +15054,9 @@
           },
           "planning": {
             "$ref": "#/components/schemas/PlanningSettingsDto"
+          },
+          "smooth_scrolling": {
+            "type": "boolean"
           },
           "task_defaults": {
             "$ref": "#/components/schemas/TaskDefaultsDto"
@@ -17506,6 +17510,9 @@
                 "type": "null"
               }
             ]
+          },
+          "smooth_scrolling": {
+            "type": ["boolean", "null"]
           },
           "task_defaults": {
             "oneOf": [

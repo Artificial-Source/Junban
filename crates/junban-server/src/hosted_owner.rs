@@ -357,6 +357,17 @@ impl HostedOwner {
             .capture_shortcut)
     }
 
+    /// Read once at desktop start, before any webview exists.
+    pub async fn smooth_scrolling(&self) -> io::Result<bool> {
+        let (state, _admission) = self.desktop_state()?;
+        Ok(state
+            .service
+            .get_settings()
+            .await
+            .map_err(io::Error::other)?
+            .smooth_scrolling)
+    }
+
     /// Change only after successfully registering the new system binding.
     pub async fn set_capture_shortcut(&self, enabled: bool, accelerator: String) -> io::Result<()> {
         let patch = junban_domain::SettingsPatch {

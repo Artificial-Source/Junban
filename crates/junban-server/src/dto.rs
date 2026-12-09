@@ -3711,6 +3711,7 @@ pub struct AppSettingsResponse {
     pub favorite_views: Vec<String>,
     pub visible_views: Vec<String>,
     pub frog_morning_only: bool,
+    pub smooth_scrolling: bool,
     pub planning: PlanningSettingsDto,
     pub keyboard_shortcuts: Vec<KeyboardShortcutDto>,
 }
@@ -3732,6 +3733,7 @@ impl From<AppSettings> for AppSettingsResponse {
             favorite_views: value.favorite_views,
             visible_views: value.visible_views,
             frog_morning_only: value.frog_morning_only,
+            smooth_scrolling: value.smooth_scrolling,
             planning: value.planning.into(),
             keyboard_shortcuts: value
                 .keyboard_shortcuts
@@ -3795,6 +3797,7 @@ pub struct PatchSettingsRequest {
     /// Optional sidebar routes: calendar, completed, stats, someday, cancelled, matrix, dopamine-menu.
     pub visible_views: Option<Vec<String>>,
     pub frog_morning_only: Option<bool>,
+    pub smooth_scrolling: Option<bool>,
     #[serde(default)]
     pub planning: Option<PlanningSettingsDto>,
     #[serde(default)]
@@ -3929,6 +3932,7 @@ impl PatchSettingsRequest {
                 }),
             visible_views: self.visible_views,
             frog_morning_only: self.frog_morning_only,
+            smooth_scrolling: self.smooth_scrolling,
             planning,
             keyboard_shortcuts,
             // AI and voice configuration use their dedicated endpoints.

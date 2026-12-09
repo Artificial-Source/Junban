@@ -80,6 +80,7 @@ const baseSettings: AppSettingsResponse = {
   visible_views: ["calendar", "stats"],
   timeblocking: { columns: 1, grid_interval_minutes: 15, default_duration_minutes: 30 },
   frog_morning_only: false,
+  smooth_scrolling: false,
   planning: {
     capacity_minutes: 480,
     work_hours: null,

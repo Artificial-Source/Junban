@@ -37,6 +37,9 @@ struct Session {
     profile: PathBuf,
     origin: String,
     proof: String,
+    /// Read once at start: the setting applies to windows opened in this run.
+    #[cfg(target_os = "linux")]
+    smooth_scrolling: bool,
 }
 struct Desktop {
     session: std::sync::Arc<Mutex<Option<Session>>>,
@@ -132,12 +135,18 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
     if owner.mode == junban_server::OwnerMode::Normal {
         desktop.shortcut.lock().await.load(app, &owner).await;
     }
+    #[cfg(target_os = "linux")]
+    // A missing preference must not stop the desktop; the low-memory default applies.
+    let smooth_scrolling = owner.mode == junban_server::OwnerMode::Normal
+        && owner.smooth_scrolling().await.unwrap_or(false);
     let session = slot.insert(Session {
         origin: format!("http://{}", owner.address),
         restored: owner.restart_required_signal(),
         owner,
         profile,
         proof: uuid::Uuid::new_v4().to_string(),
+        #[cfg(target_os = "linux")]
+        smooth_scrolling,
     });
     if let Err(e) = views::grant(app, session)
         .and_then(|()| views::open(app, session, desktop.reachable(launch)))

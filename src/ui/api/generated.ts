@@ -2369,6 +2369,7 @@ export interface components {
       keyboard_shortcuts: components["schemas"]["KeyboardShortcutDto"][];
       notifications: components["schemas"]["NotificationSettingsDto"];
       planning: components["schemas"]["PlanningSettingsDto"];
+      smooth_scrolling: boolean;
       task_defaults: components["schemas"]["TaskDefaultsDto"];
       timeblocking: components["schemas"]["TimeblockingSettingsDto"];
       visible_views: string[];
@@ -3165,6 +3166,7 @@ export interface components {
       keyboard_shortcuts?: components["schemas"]["KeyboardShortcutDto"][] | null;
       notifications?: components["schemas"]["NotificationSettingsDto"] | null;
       planning?: components["schemas"]["PlanningSettingsDto"] | null;
+      smooth_scrolling?: boolean | null;
       task_defaults?: components["schemas"]["TaskDefaultsDto"] | null;
       timeblocking?: components["schemas"]["TimeblockingPatchDto"] | null;
       /** @description Optional sidebar routes: calendar, completed, stats, someday, cancelled, matrix, dopamine-menu. */

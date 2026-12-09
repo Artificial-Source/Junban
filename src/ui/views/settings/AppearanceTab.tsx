@@ -11,12 +11,14 @@ import {
   SettingsStatusBanner,
   SettingsToggle,
 } from "./settingsComponents";
+import { useDesktopStatus } from "../../desktop/DesktopStatus";
 import { ACCENT_SWATCHES } from "./settingsHelpers";
 import { useSettingsSave } from "./useSettingsSave";
 
 export function AppearanceTab() {
   const { settings, settingsLoading, settingsError, refreshSettings, savePatch, savingKey, error } =
     useSettingsSave();
+  const platform = useDesktopStatus()?.status?.platform;
 
   if (settingsLoading && !settings) {
     return <p className="text-sm text-on-surface-muted">Loading settings…</p>;
@@ -127,6 +129,24 @@ export function AppearanceTab() {
           />
         </SettingRow>
       </SettingsSection>
+
+      {platform === "linux" && (
+        <SettingsSection title="Performance">
+          <SettingRow
+            label="Smoother scrolling (uses more memory)"
+            description="Uses your graphics card to scroll long lists with less processor load. Applies the next time Junban starts."
+          >
+            <SettingsToggle
+              label="Smoother scrolling (uses more memory)"
+              enabled={settings.smooth_scrolling}
+              disabled={busy}
+              onToggle={() =>
+                void savePatch("smooth_scrolling", { smooth_scrolling: !settings.smooth_scrolling })
+              }
+            />
+          </SettingRow>
+        </SettingsSection>
+      )}
     </div>
   );
 }

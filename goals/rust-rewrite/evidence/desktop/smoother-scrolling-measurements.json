@@ -1,0 +1,72 @@
+{
+  "off": [
+    {
+      "label": "off-1",
+      "pss_mib_idle": 267.9,
+      "pss_mib_after_scroll": 292.5,
+      "cpu_seconds": 2.11,
+      "commits": 112,
+      "interval_ms_median": 17.1,
+      "interval_ms_max": 32.9,
+      "frames_over_20ms": 13,
+      "frames_over_33ms": 0
+    },
+    {
+      "label": "off-2",
+      "pss_mib_idle": 265.6,
+      "pss_mib_after_scroll": 292.7,
+      "cpu_seconds": 2.08,
+      "commits": 112,
+      "interval_ms_median": 17.0,
+      "interval_ms_max": 27.6,
+      "frames_over_20ms": 10,
+      "frames_over_33ms": 0
+    },
+    {
+      "label": "off-3",
+      "pss_mib_idle": 266.0,
+      "pss_mib_after_scroll": 292.9,
+      "cpu_seconds": 2.19,
+      "commits": 114,
+      "interval_ms_median": 17.0,
+      "interval_ms_max": 26.1,
+      "frames_over_20ms": 7,
+      "frames_over_33ms": 0
+    }
+  ],
+  "on": [
+    {
+      "label": "on-1",
+      "pss_mib_idle": 430.8,
+      "pss_mib_after_scroll": 446.3,
+      "cpu_seconds": 1.77,
+      "commits": 103,
+      "interval_ms_median": 16.2,
+      "interval_ms_max": 70.7,
+      "frames_over_20ms": 6,
+      "frames_over_33ms": 1
+    },
+    {
+      "label": "on-2",
+      "pss_mib_idle": 437.1,
+      "pss_mib_after_scroll": 447.3,
+      "cpu_seconds": 1.71,
+      "commits": 102,
+      "interval_ms_median": 16.4,
+      "interval_ms_max": 70.7,
+      "frames_over_20ms": 6,
+      "frames_over_33ms": 1
+    },
+    {
+      "label": "on-3",
+      "pss_mib_idle": 417.9,
+      "pss_mib_after_scroll": 428.2,
+      "cpu_seconds": 1.57,
+      "commits": 100,
+      "interval_ms_median": 16.3,
+      "interval_ms_max": 73.9,
+      "frames_over_20ms": 7,
+      "frames_over_33ms": 2
+    }
+  ]
+}

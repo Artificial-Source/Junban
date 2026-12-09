@@ -32,6 +32,7 @@ const baseSettings = (): AppSettingsResponse => ({
     "dopamine-menu",
   ],
   frog_morning_only: false,
+  smooth_scrolling: false,
   workflow: {
     sections_enabled: true,
     board_enabled: true,

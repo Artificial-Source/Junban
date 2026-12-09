@@ -335,10 +335,12 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
     }
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
+    let smooth_scrolling = session.smooth_scrolling;
+    #[cfg(target_os = "linux")]
     window.with_webview(move |platform| {
         use webkit2gtk::{WebViewExt, glib::prelude::ObjectExt};
         let view = platform.inner();
-        configure_workspace_view(&view, label == "main");
+        configure_workspace_view(&view, label == "main", smooth_scrolling);
         if label == "capture" {
             // Nonresizable GTK windows use a 200px natural height without this request.
             view.set_property("height-request", CAPTURE_HEIGHT);
@@ -349,14 +351,28 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
 }
 
 #[cfg(target_os = "linux")]
-fn configure_workspace_view(view: &webkit2gtk::WebView, main: bool) {
-    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+fn configure_workspace_view(view: &webkit2gtk::WebView, main: bool, smooth_scrolling: bool) {
+    use webkit2gtk::{SettingsExt, WebViewExt};
     if let Some(settings) = view.settings() {
-        // Neither task entry nor the task list needs dedicated GPU compositing surfaces.
-        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+        settings.set_hardware_acceleration_policy(acceleration_policy(main, smooth_scrolling));
         if main {
             settings.set_enable_media_stream(true);
         }
+    }
+}
+
+/// GPU compositing roughly halves the CPU used while scrolling a long list but costs about
+/// 70 MiB, so it is opt-in. Quick Capture never scrolls and always stays on the low-memory path.
+#[cfg(target_os = "linux")]
+fn acceleration_policy(
+    main: bool,
+    smooth_scrolling: bool,
+) -> webkit2gtk::HardwareAccelerationPolicy {
+    use webkit2gtk::HardwareAccelerationPolicy::{Never, OnDemand};
+    if main && smooth_scrolling {
+        OnDemand
+    } else {
+        Never
     }
 }
 
@@ -460,14 +476,26 @@ mod tests {
         };
 
         gtk::init().expect("use xvfb-run for native Linux tests");
-        let view = WebView::with_context(&WebContext::new_ephemeral());
-        configure_workspace_view(&view, true);
-        let settings = view.settings().expect("settings of the live WebKit view");
-        assert_eq!(
-            settings.hardware_acceleration_policy(),
-            HardwareAccelerationPolicy::Never
-        );
-        assert!(settings.enables_media_stream());
+        for (smooth_scrolling, expected) in [
+            (false, HardwareAccelerationPolicy::Never),
+            (true, HardwareAccelerationPolicy::OnDemand),
+        ] {
+            let view = WebView::with_context(&WebContext::new_ephemeral());
+            configure_workspace_view(&view, true, smooth_scrolling);
+            let settings = view.settings().expect("settings of the live WebKit view");
+            assert_eq!(settings.hardware_acceleration_policy(), expected);
+            assert!(settings.enables_media_stream());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn smooth_scrolling_is_opt_in_and_only_for_the_workspace() {
+        use webkit2gtk::HardwareAccelerationPolicy::{Never, OnDemand};
+
+        assert_eq!(acceleration_policy(true, false), Never);
+        assert_eq!(acceleration_policy(true, true), OnDemand);
+        assert_eq!(acceleration_policy(false, true), Never);
     }
 
     #[test]

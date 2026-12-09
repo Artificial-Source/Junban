@@ -302,6 +302,31 @@ async fn workflow_edits_preserve_other_switches_and_old_feature_clients() {
 }
 
 #[tokio::test]
+async fn smooth_scrolling_defaults_off_and_survives_other_edits() {
+    let context = TestContext::new();
+    assert_eq!(
+        get_json(&context, "/api/v1/settings").await.1["smooth_scrolling"],
+        false
+    );
+    assert_eq!(
+        patch(&context, json!({"smooth_scrolling": true}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        patch(&context, json!({"frog_morning_only": true}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        get_json(&context, "/api/v1/settings").await.1["smooth_scrolling"],
+        true
+    );
+}
+
+#[tokio::test]
 async fn pin_and_unpin_change_only_the_named_view() {
     let context = TestContext::new();
     for (view, favorite) in [

@@ -942,6 +942,10 @@ pub struct AppSettings {
     pub visible_views: Vec<String>,
     #[serde(default)]
     pub frog_morning_only: bool,
+    /// Linux desktop only: let WebKit use GPU compositing, trading memory for scrolling CPU.
+    /// Read when the desktop starts.
+    #[serde(default)]
+    pub smooth_scrolling: bool,
     pub planning: PlanningSettings,
     #[serde(default)]
     pub capture_shortcut: CaptureShortcut,
@@ -969,6 +973,7 @@ impl AppSettings {
             favorite_views: Vec::new(),
             visible_views: all_optional_views(),
             frog_morning_only: false,
+            smooth_scrolling: false,
             planning: PlanningSettings::default_settings(),
             keyboard_shortcuts: default_keyboard_shortcuts(),
             capture_shortcut: CaptureShortcut::default(),
@@ -1003,6 +1008,9 @@ impl AppSettings {
         }
         if let Some(morning_only) = patch.frog_morning_only {
             next.frog_morning_only = morning_only;
+        }
+        if let Some(smooth) = patch.smooth_scrolling {
+            next.smooth_scrolling = smooth;
         }
         if let Some(edits) = &patch.workflow {
             if let Some(value) = edits.sections_enabled {
@@ -1254,6 +1262,8 @@ pub struct SettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frog_morning_only: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth_scrolling: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planning: Option<PlanningSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyboard_shortcuts: Option<Vec<KeyboardShortcut>>,
@@ -1322,6 +1332,7 @@ impl SettingsPatch {
             && self.favorite_view.is_none()
             && self.visible_views.is_none()
             && self.frog_morning_only.is_none()
+            && self.smooth_scrolling.is_none()
             && self.planning.is_none()
             && self.keyboard_shortcuts.is_none()
             && self.capture_shortcut.is_none()

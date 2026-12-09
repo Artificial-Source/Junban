@@ -165,6 +165,7 @@ pub use crate::speech_runtime::{
     MAX_ACTIVE_CLOUD_SPEECH, SpeechActivityGuard, SpeechActivityKind, SpeechActivitySupervisor,
     SpeechRuntimeError,
 };
+pub use junban_domain::Theme;
 
 /// Phase 2 HTTP body ceiling (matches frozen transport plan).
 pub const MAX_BODY_BYTES: usize = 512 * 1024;

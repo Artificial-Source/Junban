@@ -12,7 +12,7 @@ mod tray;
 mod updates;
 mod views;
 
-use junban_server::{HostedConfig, HostedOwner, default_profile_dir};
+use junban_server::{HostedConfig, HostedOwner, Theme, default_profile_dir};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -37,6 +37,8 @@ struct Session {
     profile: PathBuf,
     origin: String,
     proof: String,
+    /// The saved appearance as of the last open, for the colours of a window that is still loading.
+    theme: Theme,
 }
 struct Desktop {
     session: std::sync::Arc<Mutex<Option<Session>>>,
@@ -102,13 +104,18 @@ fn intent(mut args: impl Iterator<Item = impl AsRef<std::ffi::OsStr>>) -> Launch
         _ => Launch::Main,
     }
 }
+// Recovery mode has no settings; System follows the operating system, as the renderer does.
+async fn saved_theme(owner: &HostedOwner) -> Theme {
+    owner.appearance_theme().await.unwrap_or(Theme::System)
+}
 async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
     let desktop = app.state::<Desktop>();
     let mut slot = desktop.session.lock().await;
     if !desktop.running() {
         return Err("Junban is stopping".into());
     }
-    if let Some(s) = slot.as_ref() {
+    if let Some(s) = slot.as_mut() {
+        s.theme = saved_theme(&s.owner).await;
         return views::open(app, s, desktop.reachable(launch)).map_err(err);
     }
     let profile = default_profile_dir();
@@ -135,6 +142,7 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
     let session = slot.insert(Session {
         origin: format!("http://{}", owner.address),
         restored: owner.restart_required_signal(),
+        theme: saved_theme(&owner).await,
         owner,
         profile,
         proof: uuid::Uuid::new_v4().to_string(),

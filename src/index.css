@@ -76,6 +76,19 @@
   }
 }
 
+/* Desktop startup placeholder (index.html). It covers the workspace area, never the window
+   controls, and dismissStartupPlaceholder removes it once the workspace or an error shows. */
+#startup-placeholder {
+  display: none;
+}
+html[data-startup] #startup-placeholder {
+  display: flex;
+  position: fixed;
+  inset: 2rem 0 0;
+  z-index: 60;
+  background-color: var(--color-surface);
+}
+
 /* A short, full-screen Settings dialog and its notifications share the available height. */
 @media (max-height: 30rem) {
   [data-settings-with-toasts] {

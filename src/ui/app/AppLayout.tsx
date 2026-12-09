@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, useCallback } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import { CalendarCheck, Moon, Sun } from "lucide-react";
 import type { NavigateTarget } from "../hooks/useRouting";
 import { parseRoute, useRouting } from "../hooks/useRouting";
@@ -70,6 +70,7 @@ import { shouldEnableAppShortcuts } from "./shortcutGate";
 import { isVisualFixture } from "../lib/visualFixture";
 import { shouldApplyStartupDefaultView, startScreenFromDefaultView } from "../lib/startupView";
 import { desktop, isDesktop } from "../desktop/bridge";
+import { dismissStartupPlaceholder } from "../desktop/startupPlaceholder";
 import { DesktopPluginWarning } from "../desktop/DesktopStatus";
 import { DesktopRestart } from "../desktop/DesktopRestart";
 import { shouldPlaySoundEvent, soundEventForTaskEvent } from "../lib/soundPolicy";
@@ -113,6 +114,11 @@ function TaskMenuNotice({ children, onClose }: { children: string; onClose: () =
 export function AppLayout() {
   const workspace = useWorkspace();
   const [opened, setOpened] = useState(false);
+  const failed = Boolean(workspace.settingsError);
+  // The placeholder would hide the error and its Retry button.
+  useEffect(() => {
+    if (failed) dismissStartupPlaceholder();
+  }, [failed]);
   if (!opened) {
     const { catalog, catalogError, settings, settingsError, refreshSettings } = workspace;
     if (!settings || (!catalog && !catalogError)) {
@@ -139,6 +145,8 @@ export function AppLayout() {
 
 function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
   const native = isDesktop();
+  // Before paint, so the placeholder gives way to the workspace in a single frame.
+  useLayoutEffect(dismissStartupPlaceholder, []);
   // Route-backed overlays replace the pathname and query. Pin explicit fixture
   // identity for this app mount so a visual scene cannot start background work
   // after opening Settings.

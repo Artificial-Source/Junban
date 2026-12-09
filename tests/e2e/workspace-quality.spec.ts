@@ -698,6 +698,8 @@ test("warning and error text have 4.5:1 contrast on actual light, dark and Nord 
       ).toBeGreaterThanOrEqual(4.5);
       // Keep the existing event stream: a cold navigation deliberately resyncs
       // the failing query and briefly replaces its first alert with a skeleton.
+      const more = page.getByRole("button", { name: "More views", exact: true });
+      if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
       await page.getByRole("link", { name: "Matrix", exact: true }).click();
       const error = main(page).getByRole("alert").filter({ hasText: "Read failed" });
       await expect(error).toBeVisible();
@@ -766,7 +768,8 @@ test("phone nudge never covers navigation and the touch drawer exposes five miss
     ]) {
       await nav.getByRole("button", { name: "Open navigation menu" }).tap();
       const drawer = page.getByRole("dialog");
-      await expect(drawer.getByText("More views")).toBeVisible();
+      const more = drawer.getByRole("button", { name: "More views", exact: true });
+      if ((await more.getAttribute("aria-expanded")) !== "true") await more.tap();
       await expect(drawer.getByRole("button", { name: "Collapse sidebar" })).toHaveCount(0);
       await drawer.getByRole("link", { name, exact: true }).tap();
       await expect(page).toHaveURL(`${server.baseUrl}${path}`);

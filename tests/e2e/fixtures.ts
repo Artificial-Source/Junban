@@ -53,9 +53,18 @@ async function stopServer(child: ChildProcess | undefined): Promise<void> {
 /**
  * Start the optimized Rust server with a private temp profile and deterministic token.
  * Seeds the five documented tasks via the real API before returning.
+ *
+ * Unless `newProfile` is set, the profile is one made before new profiles started
+ * on the Standard preset: every optional view, keyboard chord, filter and nudge is
+ * on. Most scenarios exercise those features rather than first-run defaults.
  */
 export async function startServer(
-  options: { artifact?: "production" | "qa"; seed?: boolean; heavyPersona?: string } = {},
+  options: {
+    artifact?: "production" | "qa";
+    seed?: boolean;
+    heavyPersona?: string;
+    newProfile?: boolean;
+  } = {},
 ): Promise<ServerContext> {
   const qa = options.artifact === "qa";
   const artifactDir = qa ? "target/qa-web" : "dist";
@@ -147,6 +156,12 @@ export async function startServer(
     }
     await writeFile(join(dataDir, "access-token"), `${TOKEN}\n`, { mode: 0o600 });
     baseUrl = await launch();
+    if (!options.heavyPersona && !options.newProfile) {
+      // Rewrite the closed profile so its catalog revision stays where a new one starts.
+      await stopServer(child);
+      enableEverything(join(dataDir, "junban.sqlite3"));
+      await launch();
+    }
     if (options.seed !== false) {
       await seedTasks(baseUrl, TOKEN);
     }
@@ -191,6 +206,23 @@ export async function startServer(
       await rm(dataDir, { recursive: true, force: true });
     },
   };
+}
+
+function enableEverything(database: string): void {
+  const script = [
+    "import json, sqlite3, sys",
+    "connection = sqlite3.connect(sys.argv[1])",
+    "select = \"SELECT value_json FROM app_settings WHERE key = 'settings_json'\"",
+    "settings = json.loads(connection.execute(select).fetchone()[0])",
+    "settings['visible_views'] = ['calendar', 'completed', 'stats', 'someday', 'cancelled', 'matrix', 'dopamine-menu']",
+    "settings['workflow'].update(chords_enabled=True, filters_enabled=True)",
+    "for rule in settings['planning']['nudge_rules']: rule['enabled'] = True",
+    "connection.execute(\"UPDATE app_settings SET value_json = ? WHERE key = 'settings_json'\", (json.dumps(settings),))",
+    "connection.commit()",
+    "connection.close()",
+  ].join("\n");
+  const result = spawnSync("python3", ["-c", script, database], { encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`Failed to enable every feature: ${result.stderr}`);
 }
 
 /** Seed tasks matching the visual baseline README via the real API. */

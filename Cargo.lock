@@ -2829,6 +2829,7 @@ dependencies = [
  "arboard",
  "futures-core",
  "gtk",
+ "junban-app",
  "junban-server",
  "junban-storage",
  "libc",

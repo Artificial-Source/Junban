@@ -8,4 +8,4 @@ pub mod server;
 mod temp_dir;
 pub mod tools;
 
-pub use server::{JunbanMcpServer, PrincipalDiscoveryHold, serve_stdio};
+pub use server::{JunbanMcpServer, serve_stdio};

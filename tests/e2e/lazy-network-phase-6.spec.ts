@@ -241,6 +241,22 @@ test.describe("Production artifact", () => {
     ).toBe(false);
   });
 
+  test("Extensions settings code loads only when Extensions opens", async ({ page }) => {
+    const probe = collectRequests(page);
+    const pluginsTabFetches = () =>
+      probe.urls().filter((url) => /\/PluginsTab-[\w-]+\.js$/.test(assetName(url)));
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/today"));
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    const extensions = page.getByRole("button", { name: "Extensions", exact: true });
+    await expect(extensions).toBeVisible();
+    expect(pluginsTabFetches()).toEqual([]);
+
+    await extensions.click();
+    await expect(page.getByRole("button", { name: "Browse Community Plugins" })).toBeVisible();
+    expect(pluginsTabFetches()).toHaveLength(1);
+    probe.stop();
+  });
+
   test("acceptance query is inert without exact allowlist value and does not load engines", async ({
     page,
   }) => {

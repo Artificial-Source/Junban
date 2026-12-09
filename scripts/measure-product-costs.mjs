@@ -325,9 +325,21 @@ async function frontend(browser, owner, { projectId, asOfDate }) {
 }
 
 async function mcp(context, owner, profile, credentialFile) {
+  // Writes are opt-in. A base checkout may predate the option.
+  const writes = command(".", context.mcp, "--help").includes("--allow-writes")
+    ? ["--allow-writes"]
+    : [];
   const child = spawn(
     context.mcp,
-    ["--data-dir", profile, "--server", owner.origin, "--credential-file", credentialFile],
+    [
+      "--data-dir",
+      profile,
+      "--server",
+      owner.origin,
+      "--credential-file",
+      credentialFile,
+      ...writes,
+    ],
     { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, TZ: "UTC", RUST_LOG: "warn" } },
   );
   await once(child, "spawn");

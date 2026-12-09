@@ -151,7 +151,7 @@ export const ChatInput = forwardRef<
           aria-label="Message"
           className={
             phase6
-              ? "min-w-0 flex-1 px-3 h-[22px] text-[13px] leading-none rounded-full bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none"
+              ? "min-w-0 flex-1 px-3 h-[22px] text-[0.8125rem] leading-none rounded-full bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none"
               : "min-w-0 flex-1 px-3 py-2.5 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
           }
           style={phase6 ? { border: "1px solid #1d1d1f", boxShadow: "none" } : undefined}

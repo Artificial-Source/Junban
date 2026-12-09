@@ -6,7 +6,7 @@
 
 **Give it a home.** Open the task title to add notes, subtasks, a project or tags. Choose **Save changes**. In a project, group related tasks in sections or use the Board. If you lose track of a task, search for a few words from its title. If a save is interrupted, use **Retry** beside the draft instead of adding it again.
 
-**Decide when to work.** Today includes unfinished overdue tasks. Upcoming shows work due later; Calendar shows it by date. A reminder is separate: snoozing it doesn't move the due date. For repeated work, choose a recurrence in task details and check the next dates.
+**Decide when to work.** Today includes unfinished overdue tasks. Its ring fills as you finish tasks that day, whatever their due date. Upcoming shows work due later; Calendar shows it by date. A reminder is separate: snoozing it doesn't move the due date. For repeated work, choose a recurrence in task details and check the next dates.
 
 **Reserve time.** Open **Timeblocking → Auto-schedule** to see which tasks fit in the free time on that day. No AI is needed. Check the proposed times, then choose **Apply schedule** to add the blocks or **Cancel** to leave the day alone. When a block is in progress, **Focus** shows its remaining time; stop it early or let it end with the block.
 

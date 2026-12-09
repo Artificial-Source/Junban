@@ -472,6 +472,10 @@ pub struct TaskListResponse {
     /// Current civil date sampled by the owner for this list.
     #[schema(value_type = String, format = Date)]
     pub as_of_date: Date,
+    /// Tasks completed on `as_of_date` in the owner's time zone, whatever their due
+    /// date. Present only for `view=today`; other filters and paging do not narrow it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_today: Option<u64>,
     /// Continue with the same filters and sort. Absent when no pages remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
@@ -487,6 +491,7 @@ impl TaskListResponse {
             tasks: page.tasks.into_iter().map(Into::into).collect(),
             revision: page.revision,
             as_of_date: page.as_of_date,
+            completed_today: page.completed_today,
             next_cursor,
         })
     }
@@ -2066,13 +2071,31 @@ impl From<ResyncScope> for ResyncScopeDto {
     }
 }
 
+/// Every event type this server emits in `CommittedEventDto.event_type`.
+pub struct CommittedEventTypeDto;
+
+impl utoipa::PartialSchema for CommittedEventTypeDto {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .enum_values(Some(junban_app::EventType::ALL.iter().copied()))
+            .description(Some(
+                "Every event type this server emits in `CommittedEventDto.event_type`.",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for CommittedEventTypeDto {}
+
 /// Full committed event envelope used by mutations and SSE.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CommittedEventDto {
     pub revision: u64,
     #[schema(value_type = String, format = Uuid)]
     pub operation_id: String,
-    /// Forward-compatible event type string.
+    /// Open string; `CommittedEventTypeDto` lists the types this server emits. A client
+    /// that meets a type it does not know resyncs instead of failing.
     pub event_type: String,
     #[schema(value_type = String, format = DateTime)]
     pub occurred_at: Timestamp,
@@ -2365,26 +2388,7 @@ impl QuickEntryDto {
         entry: QuickEntry,
         zone: &jiff::tz::TimeZone,
     ) -> Result<Self, ValidationError> {
-        let local_time = |time| -> Result<LocalDueTime, ValidationError> {
-            let name = zone.iana_name().ok_or(ValidationError::Invalid {
-                field: "time_zone",
-                reason: "timed capture requires an owner IANA timezone",
-            })?;
-            let name = TimeZoneName::new(name).or_else(|error| {
-                zone.primary_iana_name()
-                    .ok_or(error)
-                    .and_then(TimeZoneName::new)
-            })?;
-            Ok(LocalDueTime::new(time, name))
-        };
-        let due_time = entry.due_time.map(local_time).transpose()?;
-        let deadline = match entry.deadline_local {
-            Some(civil) => Some(junban_domain::resolve_due_instant(
-                civil.date(),
-                &local_time(civil.time())?,
-            )?),
-            None => entry.deadline,
-        };
+        let (due_time, deadline) = entry.resolved_times(zone)?;
         Ok(Self {
             title: entry.title.to_string(),
             due_date: entry.due_date,

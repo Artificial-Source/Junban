@@ -759,6 +759,10 @@ export async function createTask(
   return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
+export function captureTask(input: string, operationId: string): Promise<MutationResponse> {
+  return sendMutation("/api/v1/tasks/capture", { method: "POST", operationId, body: { input } });
+}
+
 export async function duplicateTask(
   taskId: string,
   body: DuplicateTaskRequest,

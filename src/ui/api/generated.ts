@@ -1540,6 +1540,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tasks/capture": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["capture_task"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tasks/extract-preview": {
     parameters: {
       query?: never;
@@ -2547,6 +2563,11 @@ export interface components {
       accelerator: string;
       enabled: boolean;
     };
+    CaptureTaskRequest: {
+      input: string;
+      /** @description An otherwise unscheduled task created from Today belongs on the owner's current day. */
+      today_default?: boolean;
+    };
     CatalogResponse: {
       /** @description Direct project totals (pending plus completed); absent projects have zero tasks. */
       project_progress: components["schemas"]["ProjectProgressDto"][];
@@ -2602,7 +2623,10 @@ export interface components {
     /** @description Full committed event envelope used by mutations and SSE. */
     CommittedEventDto: {
       affected: components["schemas"]["AffectedIdsDto"];
-      /** @description Forward-compatible event type string. */
+      /**
+       * @description Open string; `CommittedEventTypeDto` lists the types this server emits. A client
+       *     that meets a type it does not know resyncs instead of failing.
+       */
       event_type: string;
       /** Format: date-time */
       occurred_at: string;
@@ -2614,6 +2638,74 @@ export interface components {
       revision: number;
       snapshot?: components["schemas"]["ResourceSnapshotDto"] | null;
     };
+    /**
+     * @description Every event type this server emits in `CommittedEventDto.event_type`.
+     * @enum {string}
+     */
+    CommittedEventTypeDto:
+      | "task.created"
+      | "task.updated"
+      | "task.completed"
+      | "task.uncompleted"
+      | "task.cancelled"
+      | "task.reopened"
+      | "task.deleted"
+      | "task.moved"
+      | "task.reordered"
+      | "task.bulk"
+      | "task.restored"
+      | "project.created"
+      | "project.updated"
+      | "project.deleted"
+      | "section.created"
+      | "section.updated"
+      | "section.deleted"
+      | "tag.created"
+      | "tag.updated"
+      | "tag.deleted"
+      | "template.created"
+      | "template.updated"
+      | "template.deleted"
+      | "template.applied"
+      | "saved_filter.created"
+      | "saved_filter.updated"
+      | "saved_filter.deleted"
+      | "comment.created"
+      | "comment.updated"
+      | "comment.deleted"
+      | "relation.added"
+      | "relation.removed"
+      | "operation.undone"
+      | "time_block.created"
+      | "time_block.updated"
+      | "time_block.deleted"
+      | "time_block.replanned"
+      | "time_slot.created"
+      | "time_slot.updated"
+      | "time_slot.deleted"
+      | "time_slot.membership_updated"
+      | "settings.updated"
+      | "import.applied"
+      | "ai.session.changed"
+      | "ai.session.deleted"
+      | "ai.memory.changed"
+      | "ai.memory.deleted"
+      | "ai.approval.changed"
+      | "plugin.installed"
+      | "plugin.replaced"
+      | "plugin.uninstalled"
+      | "plugin.enabled"
+      | "plugin.disabled"
+      | "plugin.retry_requested"
+      | "plugin.publisher_trusted"
+      | "plugin.publisher_revoked"
+      | "plugin.community_policy_updated"
+      | "plugin.grants_replaced"
+      | "plugin.grants_revoked"
+      | "plugin.setting_updated"
+      | "plugin.setting_deleted"
+      | "plugin.health_changed"
+      | "sync.resync_required";
     CommunityPolicyBody: {
       enabled: boolean;
     };
@@ -4289,6 +4381,12 @@ export interface components {
        * @description Current civil date sampled by the owner for this list.
        */
       as_of_date: string;
+      /**
+       * Format: int64
+       * @description Tasks completed on `as_of_date` in the owner's time zone, whatever their due
+       *     date. Present only for `view=today`; other filters and paging do not narrow it.
+       */
+      completed_today?: number | null;
       /** @description Continue with the same filters and sort. Absent when no pages remain. */
       next_cursor?: string | null;
       /** Format: int64 */
@@ -12084,6 +12182,79 @@ export interface operations {
     };
     responses: {
       200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MutationResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  capture_task: {
+    parameters: {
+      query?: never;
+      header: {
+        "Idempotency-Key": string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CaptureTaskRequest"];
+      };
+    };
+    responses: {
+      201: {
         headers: {
           [name: string]: unknown;
         };

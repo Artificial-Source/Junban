@@ -183,7 +183,7 @@ it("gives an overdue row the same button for its own task", () => {
           ]}
           onToggleTask={async () => true}
           onSelectTask={onSelect}
-          onReschedule={() => {}}
+          today="2026-07-23"
           selectedTaskId={null}
         />
       </Shell>,

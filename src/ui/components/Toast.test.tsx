@@ -34,10 +34,50 @@ it("resumes the exact remaining time only once hover and focus both leave", () =
     act(() => vi.advanceTimersByTime(3000));
     expect(onDismiss).not.toHaveBeenCalled();
     act(() => undo.blur());
-    act(() => vi.advanceTimersByTime(2799));
+    act(() => vi.advanceTimersByTime(6799));
     expect(onDismiss).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(1));
     expect(onDismiss.mock.calls).toEqual([["timed"]]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps Undo twice as long as a plain toast, and an error until it is dismissed", () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onDismiss = vi.fn();
+  try {
+    act(() => {
+      root.render(
+        <ToastContainer
+          toasts={[
+            { id: "plain", kind: "info", message: "Task reopened" },
+            { id: "undoable", kind: "success", message: "Task completed", undoOperationId: "op" },
+            { id: "failed", kind: "error", message: "Complete task: Couldn’t save" },
+          ]}
+          onDismiss={onDismiss}
+          onUndo={() => {}}
+        />,
+      );
+    });
+    act(() => vi.advanceTimersByTime(4000));
+    expect(onDismiss.mock.calls).toEqual([["plain"]]);
+    act(() => vi.advanceTimersByTime(3999));
+    expect(onDismiss.mock.calls).toEqual([["plain"]]);
+    act(() => vi.advanceTimersByTime(1));
+    expect(onDismiss.mock.calls).toEqual([["plain"], ["undoable"]]);
+    act(() => vi.advanceTimersByTime(600_000));
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+    const dismissButtons = host.querySelectorAll<HTMLElement>(
+      'button[aria-label="Dismiss notification"]',
+    );
+    act(() => dismissButtons[2].click());
+    expect(onDismiss).toHaveBeenLastCalledWith("failed");
   } finally {
     act(() => root.unmount());
     host.remove();

@@ -472,6 +472,10 @@ pub struct TaskListResponse {
     /// Current civil date sampled by the owner for this list.
     #[schema(value_type = String, format = Date)]
     pub as_of_date: Date,
+    /// Tasks completed on `as_of_date` in the owner's time zone, whatever their due
+    /// date. Present only for `view=today`; other filters and paging do not narrow it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_today: Option<u64>,
     /// Continue with the same filters and sort. Absent when no pages remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
@@ -487,6 +491,7 @@ impl TaskListResponse {
             tasks: page.tasks.into_iter().map(Into::into).collect(),
             revision: page.revision,
             as_of_date: page.as_of_date,
+            completed_today: page.completed_today,
             next_cursor,
         })
     }
@@ -2066,13 +2071,31 @@ impl From<ResyncScope> for ResyncScopeDto {
     }
 }
 
+/// Every event type this server emits in `CommittedEventDto.event_type`.
+pub struct CommittedEventTypeDto;
+
+impl utoipa::PartialSchema for CommittedEventTypeDto {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .enum_values(Some(junban_app::EventType::ALL.iter().copied()))
+            .description(Some(
+                "Every event type this server emits in `CommittedEventDto.event_type`.",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for CommittedEventTypeDto {}
+
 /// Full committed event envelope used by mutations and SSE.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CommittedEventDto {
     pub revision: u64,
     #[schema(value_type = String, format = Uuid)]
     pub operation_id: String,
-    /// Forward-compatible event type string.
+    /// Open string; `CommittedEventTypeDto` lists the types this server emits. A client
+    /// that meets a type it does not know resyncs instead of failing.
     pub event_type: String,
     #[schema(value_type = String, format = DateTime)]
     pub occurred_at: Timestamp,

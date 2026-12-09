@@ -543,7 +543,7 @@ export function Sidebar({
               <span className="flex-1 text-left">Search</span>
               <kbd
                 aria-hidden="true"
-                className="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-tertiary text-on-surface-muted border border-border/50"
+                className="hidden sm:inline text-[0.625rem] font-mono px-1.5 py-0.5 rounded bg-surface-tertiary text-on-surface-muted border border-border/50"
               >
                 {formatShortcutBinding(searchBinding)}
               </kbd>
@@ -561,7 +561,7 @@ export function Sidebar({
 
           {phase3VisualFixture && !collapsed && (
             <div className="mt-5 md:hidden">
-              <h3 className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+              <h3 className="mb-1 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-on-surface-muted">
                 More views
               </h3>
               <ul className="space-y-0.5">
@@ -574,7 +574,7 @@ export function Sidebar({
 
           {!collapsed && favoriteViews.length > 0 && (
             <section aria-label="Favorite views" className="mt-5">
-              <h3 className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+              <h3 className="mb-1 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-on-surface-muted">
                 Favorite views
               </h3>
               {favoriteViews.map((item) => renderNavItem(item, mobile, true))}
@@ -582,7 +582,7 @@ export function Sidebar({
           )}
           {!collapsed && favoriteProjects.length > 0 && (
             <section aria-label="Favorite projects" className="mt-5">
-              <h3 className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+              <h3 className="mb-1 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-on-surface-muted">
                 Favorites
               </h3>
               <ul>{favoriteProjects.map((p) => renderProjectNode(p, 0, true))}</ul>
@@ -598,7 +598,7 @@ export function Sidebar({
                   onClick={() => setProjectsExpanded(!projectsExpanded)}
                   aria-expanded={projectsExpanded}
                   aria-controls={projectsId}
-                  className={`flex items-center gap-1 text-[11px] font-semibold text-on-surface-muted uppercase tracking-wider text-left hover:text-on-surface-secondary transition-colors flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
+                  className={`flex items-center gap-1 text-[0.6875rem] font-semibold text-on-surface-muted uppercase tracking-wider text-left hover:text-on-surface-secondary transition-colors flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
                     phase3VisualFixture ? "pl-[22px]" : ""
                   } ${mobile ? "min-h-11" : "min-h-6"}`}
                 >
@@ -733,7 +733,7 @@ export function Sidebar({
                   onClick={() => setFiltersExpanded(!filtersExpanded)}
                   aria-expanded={filtersExpanded}
                   aria-controls={filtersId}
-                  className="flex min-h-6 items-center gap-1 text-[11px] font-semibold text-on-surface-muted uppercase tracking-wider text-left hover:text-on-surface-secondary transition-colors flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  className="flex min-h-6 items-center gap-1 text-[0.6875rem] font-semibold text-on-surface-muted uppercase tracking-wider text-left hover:text-on-surface-secondary transition-colors flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
                   {filtersExpanded ? (
                     <ChevronDown size={12} aria-hidden="true" />
@@ -784,7 +784,7 @@ export function Sidebar({
             className={`shrink-0 border-t border-border/60 ${collapsed ? "pt-2 pb-3" : "pt-3 pb-3"}`}
           >
             {!collapsed && (
-              <h3 className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">
+              <h3 className="mb-1 px-3 text-[0.6875rem] font-semibold uppercase tracking-wider text-on-surface-muted">
                 Workspace
               </h3>
             )}

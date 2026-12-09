@@ -11,6 +11,7 @@ import { useViewTasks } from "../hooks/useViewTasks";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { formatTimestampTime } from "../lib/dates";
 import { groupCompletedHistory, historyTimestamp } from "./completedHistory";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface CompletedProps {
   onSelectTask: (id: string) => void;
@@ -54,7 +55,9 @@ export function Completed({ onSelectTask }: CompletedProps) {
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <CheckCircle2 size={24} className="text-success" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Completed</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Completed
+        </h1>
       </div>
 
       <div className="mb-4">

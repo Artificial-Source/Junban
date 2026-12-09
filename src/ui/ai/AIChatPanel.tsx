@@ -17,6 +17,7 @@ import { AiOnboarding } from "./AiOnboarding";
 import { dismissAiOnboarding, isAiOnboardingDismissed } from "./onboarding-dismissal";
 import { useAiConversation, type UseAiConversationOptions } from "./useAiConversation";
 import type { ChatMessageView, ChatSessionView } from "./message-view";
+import { ReplyAnnouncer } from "./chat/ReplyAnnouncer";
 import type { VoiceSettingsDto } from "./types";
 import {
   VoiceCallOverlay,
@@ -167,7 +168,9 @@ export function AIChatPanel({
     }
     // Follow only the transcript, without scrolling the rest of the page or moving focus.
     const smooth =
-      !isStreaming && window.matchMedia?.("(prefers-reduced-motion: no-preference)")?.matches;
+      !isStreaming &&
+      !document.documentElement.classList.contains("reduce-motion") &&
+      window.matchMedia?.("(prefers-reduced-motion: no-preference)")?.matches;
     transcript.scrollTo?.({
       top: transcript.scrollHeight,
       behavior: smooth ? "smooth" : "instant",
@@ -205,6 +208,12 @@ export function AIChatPanel({
       }`}
       aria-label="AI chat"
     >
+      <ReplyAnnouncer
+        messages={messages}
+        isStreaming={isStreaming}
+        sessionId={activeSessionId}
+        transcriptRef={transcriptRef}
+      />
       {showHistory && sessions.length > 0 && (
         <ChatHistory
           sessions={sessions}

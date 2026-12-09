@@ -49,7 +49,7 @@ function ScheduleBlockItem({ block, index }: { block: unknown; index: number }) 
     return (
       <li className="rounded-md border border-border/40 px-2 py-1.5">
         <p className="text-on-surface-muted">Block {index + 1} could not be read</p>
-        <pre className="mt-1 font-mono whitespace-pre-wrap break-words text-[10px] text-on-surface-secondary">
+        <pre className="mt-1 font-mono whitespace-pre-wrap break-words text-[0.625rem] text-on-surface-secondary">
           {formatStructuredPlain(block, 500)}
         </pre>
       </li>
@@ -80,7 +80,7 @@ function ScheduleBlockItem({ block, index }: { block: unknown; index: number }) 
         <span className="text-on-surface-muted">Estimate </span>
         {estimate !== null ? `${estimate} min` : "—"}
       </p>
-      <p className="mt-0.5 font-mono text-[10px] text-on-surface-muted break-all">
+      <p className="mt-0.5 font-mono text-[0.625rem] text-on-surface-muted break-all">
         <span className="text-on-surface-muted">Task </span>
         {taskId ?? "Task ID missing"}
       </p>
@@ -168,7 +168,7 @@ export const ToolProposalCard = memo(function ToolProposalCard({
         </div>
         <span className="text-xs font-medium text-on-surface-secondary">Approve {headerLabel}</span>
         {!pending && (
-          <span className="ml-auto text-[10px] uppercase tracking-wide text-on-surface-muted">
+          <span className="ml-auto text-[0.625rem] uppercase tracking-wide text-on-surface-muted">
             {proposal.decision}
           </span>
         )}

@@ -43,6 +43,35 @@ def walk(root=None):
             continue
 
 
+def on_screen(node):
+    rect = node.get_extents(Atspi.CoordType.SCREEN)
+    return (rect.width > 0 and rect.height > 0 and 0 <= rect.x + rect.width // 2 < 1440
+            and 0 <= rect.y + rect.height // 2 < 1000 and node.get_state_set().contains(Atspi.StateType.SHOWING))
+
+
+def announced(stage, label, visible=on_screen):
+    """An event source for stages.observe: stamp `stage` when AT-SPI announces the control `label` as visible."""
+    kinds = ('object:children-changed:add', 'object:state-changed:showing')
+
+    def listen(mark):
+        def heard(event):
+            try:
+                node = event.any_data if event.type.startswith('object:children-changed') else event.source
+                if isinstance(node, Atspi.Accessible) and node.get_name() == label and visible(node):
+                    mark(stage, node)
+            except GLib.Error:
+                pass  # The node went away while it was read; a later event or the backstop sees it.
+        listener = Atspi.EventListener.new(heard)
+        for kind in kinds:
+            listener.register(kind)
+
+        def stop():
+            for kind in kinds:
+                listener.deregister(kind)
+        return stop
+    return listen
+
+
 def find(name=None, role=None, prefix=False, onscreen=True, root=None):
     # at-spi2 2.60 renamed the English role from "push button" to "button".
     if role in ('push button', 'button'):
@@ -67,11 +96,8 @@ def find(name=None, role=None, prefix=False, onscreen=True, root=None):
                     ancestor = ancestor.get_parent()
                 if ancestor is None:
                     continue
-            if onscreen:
-                rect = node.get_extents(Atspi.CoordType.SCREEN)
-                if not (rect.width > 0 and rect.height > 0 and 0 <= rect.x + rect.width // 2 < 1440
-                        and 0 <= rect.y + rect.height // 2 < 1000 and node.get_state_set().contains(Atspi.StateType.SHOWING)):
-                    continue
+            if onscreen and not on_screen(node):
+                continue
             return node
         except GLib.Error:
             continue

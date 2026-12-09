@@ -32,6 +32,11 @@ pub(super) fn clear(profile: &Path) -> io::Result<()> {
     }
 }
 
+fn write(profile: &Path, text: String) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&SavedDraft { text })?;
+    junban_storage::atomic_replace_private_file(&profile.join(FILE), &bytes)
+}
+
 pub(super) async fn preserve(app: &AppHandle, session: &Session) -> Result<(), String> {
     let Some(window) = app.get_webview_window("capture") else {
         return Ok(());
@@ -55,16 +60,54 @@ pub(super) async fn preserve(app: &AppHandle, session: &Session) -> Result<(), S
     if let Some(text) = serde_json::from_str::<Option<String>>(&reply).map_err(err)?
         && !text.is_empty()
     {
-        let path = session.profile.join(FILE);
-        tokio::task::spawn_blocking(move || {
-            let bytes = serde_json::to_vec(&SavedDraft { text })?;
-            junban_storage::atomic_replace_private_file(&path, &bytes)
-        })
-        .await
-        .map_err(err)?
-        .map_err(|e| {
-            format!("Could not preserve Quick Capture text. Its window was not closed: {e}")
-        })?;
+        let profile = session.profile.clone();
+        tokio::task::spawn_blocking(move || write(&profile, text))
+            .await
+            .map_err(err)?
+            .map_err(|e| {
+                format!("Could not preserve Quick Capture text. Its window was not closed: {e}")
+            })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserved_text_survives_until_cleared() {
+        let profile = tempfile::tempdir().unwrap();
+        assert_eq!(read(profile.path()).unwrap(), None);
+        let text = "Buy milk\n\"tomorrow\" 🥛";
+        write(profile.path(), text.into()).unwrap();
+        assert_eq!(read(profile.path()).unwrap().as_deref(), Some(text));
+        write(profile.path(), "Buy bread".into()).unwrap();
+        assert_eq!(read(profile.path()).unwrap().as_deref(), Some("Buy bread"));
+        clear(profile.path()).unwrap();
+        assert_eq!(read(profile.path()).unwrap(), None);
+        // A second restore with nothing to recover must not fail.
+        clear(profile.path()).unwrap();
+    }
+
+    #[test]
+    fn a_saved_draft_carrying_more_than_text_is_rejected() {
+        let profile = tempfile::tempdir().unwrap();
+        std::fs::write(
+            profile.path().join(FILE),
+            r#"{"text":"Buy milk","submission_id":"0190a0b0-0000-7000-8000-000000000000"}"#,
+        )
+        .unwrap();
+        assert!(read(profile.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_draft_is_never_followed() {
+        let profile = tempfile::tempdir().unwrap();
+        let elsewhere = profile.path().join("elsewhere.json");
+        std::fs::write(&elsewhere, r#"{"text":"planted"}"#).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, profile.path().join(FILE)).unwrap();
+        assert!(read(profile.path()).is_err());
+    }
 }

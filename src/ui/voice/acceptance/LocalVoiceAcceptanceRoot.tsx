@@ -95,7 +95,7 @@ export function LocalVoiceAcceptanceRoot() {
           className="rounded-lg border border-border bg-surface-secondary p-4"
         >
           <h2 className="mb-2 text-sm font-semibold">Report: {report.status}</h2>
-          <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-on-surface-secondary">
+          <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words font-mono text-[0.6875rem] text-on-surface-secondary">
             {JSON.stringify(report, null, 2)}
           </pre>
         </section>

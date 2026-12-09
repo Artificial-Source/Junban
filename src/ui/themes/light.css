@@ -4,6 +4,8 @@
   --color-surface: #ffffff;
   --color-surface-secondary: #f5f5f7;
   --color-surface-tertiary: #e8e8ed;
+  /* Resolves per theme because the theme class sits on the same root element. */
+  --color-surface-hover: var(--color-surface-secondary);
   --color-on-surface: #1d1d1f;
   --color-on-surface-secondary: #515154;
   --color-on-surface-muted: #5f5f64;
@@ -21,10 +23,12 @@
   --color-warning: #e6a817;
   --color-on-warning: #1d1d1f;
   --color-error: #dc3545;
+  --color-info: #007aff;
   /* The text-* utilities use these rather than the fills used by bg-* and border-*. */
   --text-color-success: #125323;
   --text-color-warning: #674300;
   --text-color-error: #981d2a;
+  --text-color-info: #0058b8;
   --color-priority-1: #dc3545;
   --color-priority-2: #e6a817;
   --color-priority-3: #bf5af2;

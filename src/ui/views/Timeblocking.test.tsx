@@ -830,4 +830,69 @@ describe("Timeblocking view", () => {
     expect(container.textContent).toContain("Start earlier");
     expect(container.textContent).toContain("End later");
   });
+
+  it("acts on single-key shortcuts only while the schedule has focus", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+    const press = async (target: Element, key: string) => {
+      await act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    };
+
+    await press(document.body, "3");
+    expect(container.querySelectorAll("[data-timeline-date]")).toHaveLength(1);
+
+    const card = container.querySelector<HTMLElement>('[data-block-id="block-1"]')!;
+    await act(async () => card.focus());
+    // Backspace on a toolbar button must never delete the selected block.
+    await press(
+      container.querySelector('[data-testid="selection-keyboard-bar"] button')!,
+      "Backspace",
+    );
+    expect(deleteTimeBlock).not.toHaveBeenCalled();
+    await press(card, "Delete");
+    expect(deleteTimeBlock).toHaveBeenCalledWith("block-1", "op-test");
+
+    const timeline = container.querySelector<HTMLElement>('[data-testid="timeblocking-timeline"]')!;
+    expect(timeline.tabIndex).toBe(0);
+    await press(timeline, "3");
+    expect(container.querySelectorAll("[data-timeline-date]")).toHaveLength(3);
+  });
+
+  it("names the schedule, its days and its blocks for assistive technology", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+
+    expect(container.querySelector("h1")?.textContent).toBe("Timeblocking");
+    const column = container.querySelector('[data-timeline-date="2026-07-23"]')!;
+    expect(column.getAttribute("role")).toBe("group");
+    expect(column.getAttribute("aria-label")).toBe("Thursday, July 23, 2026");
+    const hours = container.querySelector('[role="list"][aria-label="Hours"]')!;
+    expect(hours.closest('[aria-hidden="true"]')).toBeNull();
+    expect(hours.querySelectorAll('[role="listitem"]').length).toBeGreaterThan(0);
+    expect(
+      container.querySelector('[data-block-id="block-1"]')?.getAttribute("aria-label"),
+    ).toContain("Deep work, Thursday, July 23, 2026, ");
+  });
+
+  it("marks the invalid editor field and moves focus to it", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+    await click(container.querySelector<HTMLButtonElement>('[data-testid="add-block-btn"]')!);
+    const title = container.querySelector<HTMLInputElement>('[data-testid="editor-title"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(title, "");
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(container.querySelector<HTMLButtonElement>('[data-testid="editor-save"]')!);
+
+    const dialog = container.querySelector('[data-testid="timeblocking-editor-dialog"]')!;
+    const error = dialog.querySelector('[role="alert"]')!;
+    expect(error.textContent).toBe("Title is required.");
+    expect(title.getAttribute("aria-invalid")).toBe("true");
+    expect(title.getAttribute("aria-describedby")).toBe(error.id);
+    expect(document.activeElement).toBe(title);
+    expect(createTimeBlock).not.toHaveBeenCalled();
+  });
 });

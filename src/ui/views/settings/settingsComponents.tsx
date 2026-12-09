@@ -3,6 +3,7 @@
  */
 import { createContext, useContext, useId, type ReactNode } from "react";
 import { Check } from "lucide-react";
+import { colorName } from "../../lib/colorNames";
 
 interface SettingRowContextValue {
   controlId: string;
@@ -94,7 +95,7 @@ export function ColorSwatchPicker({
                 name={generatedName}
                 value={color}
                 checked={value.toLowerCase() === color.toLowerCase()}
-                aria-label={`${label} ${color}`}
+                aria-label={`${label} ${colorName(color)}`}
                 onChange={() => onChange(color)}
                 className="peer sr-only"
               />

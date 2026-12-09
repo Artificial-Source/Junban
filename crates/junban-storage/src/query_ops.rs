@@ -8,12 +8,13 @@ use junban_domain::{
     MAX_ANALYSIS_TASK_READ, MAX_QUERY_PAGE_LIMIT, MAX_TASK_TITLE_CHARS, Priority, ProjectId, TagId,
     Task, TaskCursor, TaskQuery, TaskSort, TaskViewPreset, ValidationError,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use crate::helpers::validation;
 use crate::ops_types::status_name;
 use crate::rows::{
-    TASK_COLUMNS, invalid_sql, parse_sql, resolve_tag_names, storage_error, task_from_row,
+    TASK_COLUMNS, invalid_sql, parse_sql, project_ids_named, resolve_tag_names, storage_error,
+    task_from_row,
 };
 use crate::tx::global_revision;
 
@@ -36,18 +37,9 @@ fn resolve_query_names(
     query: &mut TaskQuery,
 ) -> Result<(), RepositoryError> {
     if let Some(name) = query.filter.project_name.take() {
-        let id: Option<String> = tx
-            .query_row(
-                "SELECT id FROM projects WHERE lower(name) = lower(?1) LIMIT 1",
-                [name.as_str()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(storage_error)?;
-        query.filter.project_id = Some(match id {
-            Some(id) => Some(ProjectId::parse(&id).map_err(storage_error)?),
-            None => Some(ProjectId::new()),
-        });
+        // A filter is a read: an unknown name matches nothing instead of failing the list.
+        let id = project_ids_named(tx, name.as_str())?.first().copied();
+        query.filter.project_id = Some(Some(id.unwrap_or_else(ProjectId::new)));
     }
     if !query.filter.tag_names.is_empty() {
         let mut ids = resolve_tag_names(tx, &query.filter.tag_names)?;

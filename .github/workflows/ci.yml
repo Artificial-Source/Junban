@@ -189,7 +189,7 @@ jobs:
           done
 
       # The retained TypeScript guest has a separate, exact toolchain.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.13.1
           package-manager-cache: false
@@ -202,12 +202,29 @@ jobs:
           python -c "import os; print('JUNBAN_REFERENCE_JS_PATH=' + os.environ['PATH'])" >> "$GITHUB_ENV"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      # The committed SDK consumer components must rebuild byte-for-byte from their locks.
+      # Cross-host bytes are not required, so only the canonical Linux host checks them.
+      - name: Rebuild SDK Rust consumers byte-for-byte
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          rustup toolchain install 1.93.0 --profile minimal --target wasm32-wasip2
+          consumers=crates/junban-plugin-sdk/consumers
+          cargo +1.93.0 build --manifest-path "$consumers/rust/Cargo.toml" \
+            --locked --release --target wasm32-wasip2
+          cmp "$consumers/rust/rust-consumer.wasm" \
+            "$consumers/rust/target/wasm32-wasip2/release/junban_plugin_sdk_rust_consumer.wasm"
+          cargo +1.93.0 build --manifest-path "$consumers/slice2e-rust/Cargo.toml" \
+            --locked --release --target wasm32-wasip2
+          cmp "$consumers/slice2e-rust/slice2e-consumer.wasm" \
+            "$consumers/slice2e-rust/target/wasm32-wasip2/release/junban_plugin_sdk_slice2e_consumer.wasm"
 
       - name: Build and exercise exact references through optimized product APIs
         id: references
@@ -238,7 +255,7 @@ jobs:
           toolchain: "1.100.0"
 
       - name: Install pinned supply-chain tools
-        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-audit@0.23.0,cargo-deny@0.22.1
           checksum: "true"
@@ -267,7 +284,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -304,7 +321,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: pnpm

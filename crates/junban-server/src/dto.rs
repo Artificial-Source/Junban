@@ -2370,26 +2370,7 @@ impl QuickEntryDto {
         entry: QuickEntry,
         zone: &jiff::tz::TimeZone,
     ) -> Result<Self, ValidationError> {
-        let local_time = |time| -> Result<LocalDueTime, ValidationError> {
-            let name = zone.iana_name().ok_or(ValidationError::Invalid {
-                field: "time_zone",
-                reason: "timed capture requires an owner IANA timezone",
-            })?;
-            let name = TimeZoneName::new(name).or_else(|error| {
-                zone.primary_iana_name()
-                    .ok_or(error)
-                    .and_then(TimeZoneName::new)
-            })?;
-            Ok(LocalDueTime::new(time, name))
-        };
-        let due_time = entry.due_time.map(local_time).transpose()?;
-        let deadline = match entry.deadline_local {
-            Some(civil) => Some(junban_domain::resolve_due_instant(
-                civil.date(),
-                &local_time(civil.time())?,
-            )?),
-            None => entry.deadline,
-        };
+        let (due_time, deadline) = entry.resolved_times(zone)?;
         Ok(Self {
             title: entry.title.to_string(),
             due_date: entry.due_date,

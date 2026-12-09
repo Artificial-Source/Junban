@@ -93,6 +93,121 @@ async fn view_titles(
 }
 
 #[tokio::test]
+async fn capture_replays_original_task_and_tag_after_midnight_and_can_undo() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let op = operation();
+    let before = now().to_zoned_datetime(TimeZone::UTC);
+    let after = "2026-07-29T10:00:00Z"
+        .parse::<Timestamp>()
+        .unwrap()
+        .to_zoned_datetime(TimeZone::UTC);
+    let input = "Review proposal #followup today";
+    let first = repo
+        .capture_task(op, input.into(), false, before)
+        .await
+        .unwrap();
+    let tag = first.task().unwrap().tag_ids[0];
+    repo.patch_tag(
+        operation(),
+        tag,
+        junban_app::TagPatch {
+            name: Some(TagName::new("renamed").unwrap()),
+            ..Default::default()
+        },
+        after.timestamp(),
+    )
+    .await
+    .unwrap();
+    let replay = repo
+        .capture_task(op, input.into(), false, after.clone())
+        .await
+        .unwrap();
+    assert_eq!(first, replay);
+    let task = replay.task().unwrap();
+    assert_eq!(task.due_date.unwrap().to_string(), "2026-07-28");
+    assert_eq!(repo.list_catalog().await.unwrap().tags.len(), 1);
+    assert_eq!(
+        repo.capture_task(op, "Different".into(), false, after.clone())
+            .await
+            .unwrap_err(),
+        RepositoryError::IdempotencyMismatch
+    );
+    repo.undo(op, operation(), after.timestamp()).await.unwrap();
+    assert!(matches!(
+        repo.get_task(task.id).await,
+        Err(RepositoryError::NotFound)
+    ));
+    assert!(
+        view_titles(&repo, TaskViewPreset::Today, after.date())
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn rejected_capture_does_not_leave_a_tag_or_poison_the_receipt() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let clock = now().to_zoned_datetime(TimeZone::UTC);
+    let db = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_task BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT,'injected task failure'); END").unwrap();
+    let op = operation();
+    let input = "Add indexes #storage";
+    assert!(
+        repo.capture_task(op, input.into(), true, clock.clone())
+            .await
+            .is_err()
+    );
+    assert!(repo.list_catalog().await.unwrap().tags.is_empty());
+    db.execute_batch("DROP TRIGGER reject_task").unwrap();
+    let saved = repo
+        .capture_task(op, input.into(), true, clock.clone())
+        .await
+        .unwrap();
+    assert_eq!(saved.task().unwrap().due_date, Some(clock.date()));
+    assert_eq!(saved.task().unwrap().tag_ids.len(), 1);
+}
+
+#[tokio::test]
+async fn capture_matches_one_project_ignoring_case_and_rejects_a_shared_or_missing_name() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let clock = now().to_zoned_datetime(TimeZone::UTC);
+    let mut ids = Vec::new();
+    for name in [" École ", "Work", "work"] {
+        let id = ProjectId::new();
+        repo.create_project(operation(), id, project_draft(name), now())
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let capture = |input: &str| repo.capture_task(operation(), input.into(), false, clock.clone());
+
+    let saved = capture("Lire +éCOLE").await.unwrap();
+    assert_eq!(saved.task().unwrap().project_id, Some(ids[0]));
+    let name_error = |error: ValidationError| Err(RepositoryError::Validation(error));
+    assert_eq!(
+        capture("Plan +WORK").await,
+        name_error(ValidationError::AmbiguousName {
+            field: "project",
+            name: "WORK".into()
+        })
+    );
+    assert_eq!(
+        capture("Plan +Wrk #orphan").await,
+        name_error(ValidationError::UnknownName {
+            field: "project",
+            name: "Wrk".into()
+        })
+    );
+    assert!(repo.list_catalog().await.unwrap().tags.is_empty());
+}
+
+#[tokio::test]
 async fn analysis_snapshot_hydrates_tasks_tags_and_current_revision() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
@@ -7324,13 +7439,9 @@ async fn bounded_catalog_reads_do_not_require_full_snapshot() {
     assert_eq!(tags.tags.len(), 2);
     assert!(tags.truncated);
 
-    let by_name = repo
-        .get_project_by_name(EntityName::new("Project 3").unwrap())
-        .await
-        .unwrap();
-    assert_eq!(by_name.name.as_str(), "Project 3");
-    let by_id = repo.get_project(by_name.id).await.unwrap();
-    assert_eq!(by_id.id, by_name.id);
+    let first = &projects.projects[0];
+    let by_id = repo.get_project(first.id).await.unwrap();
+    assert_eq!(by_id.id, first.id);
 
     let multi = repo
         .get_projects_by_ids(vec![

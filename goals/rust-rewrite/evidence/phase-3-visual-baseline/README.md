@@ -121,3 +121,9 @@ Images contain only synthetic open-source demo copy (Website Redesign,
 Documentation, Community, plugin/docs tasks). No real tokens, usernames, machine
 paths, emails, or personal data. Inspected at full size after capture; PNG
 dimensions and a token privacy scan are enforced by the capture harness.
+
+## Font refresh
+
+Junban now ships the Outfit design font. Scenes whose text no longer matched the original
+Noto Sans fallback were recaptured from the release server in CI's pinned environment.
+Recaptured: calendar-week-desktop-dark, matrix-desktop-nord, task-reminder-recurrence-desktop-light, timeblocking-day-slots-desktop-light.

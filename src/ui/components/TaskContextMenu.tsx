@@ -89,7 +89,8 @@ export function TaskContextMenu({
     const dialog = panel.current!;
     const place = () => {
       const { width, height } = dialog.getBoundingClientRect();
-      dialog.style.left = `${Math.max(8, Math.min(target.x, window.innerWidth - width - 8))}px`;
+      const left = target.align === "end" ? target.x - width : target.x;
+      dialog.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
       dialog.style.top = `${Math.max(8, Math.min(target.y, window.innerHeight - height - 8))}px`;
     };
     place();

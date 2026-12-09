@@ -66,6 +66,9 @@ jobs:
       - name: Reject prohibited package fixtures
         if: runner.os == 'Linux'
         run: python3 -B -m unittest discover -s scripts/desktop-package -p 'test_*.py'
+      - name: Test the desktop QA harness
+        if: runner.os == 'Linux'
+        run: python3 -B -m unittest discover -s tests/desktop
       - name: Verify platform install-trust rules
         run: cargo test --locked --release -p junban-server --lib plugin_host_process::install_trust
       - run: pnpm desktop build --bundles ${{ matrix.bundle }} -- --locked

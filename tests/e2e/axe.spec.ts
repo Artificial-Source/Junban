@@ -70,7 +70,7 @@ test("axe: Today desktop has no serious/critical violations", async ({ page }) =
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/today");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Review accessibility audit findings")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -86,7 +86,7 @@ test("axe: Inbox desktop has no serious/critical violations", async ({ page }) =
   await page.setViewportSize({ width: 1440, height: 900 });
   await authenticate(page, "/inbox");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Buy milk")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -102,7 +102,7 @@ test("axe: Today mobile has no serious/critical violations", async ({ page }) =>
   await page.setViewportSize({ width: 390, height: 844 });
   await authenticate(page, "/today");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Review accessibility audit findings")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -118,7 +118,7 @@ test("axe: Inbox mobile has no serious/critical violations", async ({ page }) =>
   await page.setViewportSize({ width: 390, height: 844 });
   await authenticate(page, "/inbox");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Buy milk")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -134,7 +134,7 @@ test("axe: 320x240 representative check has no serious/critical violations", asy
   await page.setViewportSize({ width: 320, height: 240 });
   await authenticate(page, "/today");
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Review accessibility audit findings")).toBeVisible();
 
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -327,7 +327,16 @@ async function enableFocusMode(page: import("@playwright/test").Page) {
 
 async function expectNoSeriousAxe(page: import("@playwright/test").Page) {
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(300);
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  // Colors are measured mid-fade otherwise; looping animations such as spinners never finish.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished),
+    ),
+  );
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .analyze();

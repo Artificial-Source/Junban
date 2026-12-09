@@ -1,0 +1,6 @@
+package junban:surface-gallery@0.1.0;
+
+world surface-gallery {
+  include junban:plugin/plugin@0.1.0;
+  import junban:plugin/host-storage@0.1.0;
+}

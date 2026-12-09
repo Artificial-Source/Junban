@@ -4167,6 +4167,7 @@ dependencies = [
  "global-hotkey",
  "jiff 1.0.3",
  "junban-cli",
+ "junban-plugin-sdk",
  "rusqlite",
  "serde",
  "serde_json",

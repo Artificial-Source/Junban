@@ -140,7 +140,7 @@ fn create_draft_effect(
     now: Timestamp,
     revision: u64,
 ) -> Result<MutationEffect, RepositoryError> {
-    let settings = crate::settings_ops::load_settings_tx(tx)?;
+    let settings = crate::settings_ops::get_settings(tx)?;
     if draft.priority.is_none() {
         draft.priority = settings.task_defaults.default_priority;
     }
@@ -458,8 +458,6 @@ struct CompletePendingResult {
     generated_ids: Vec<TaskId>,
     post_tasks: Vec<Task>,
     activity: Vec<junban_domain::TaskActivity>,
-    #[allow(dead_code)]
-    seq: u32,
 }
 
 fn complete_pending_set(
@@ -544,7 +542,6 @@ fn complete_pending_set(
         generated_ids,
         post_tasks,
         activity,
-        seq,
     })
 }
 

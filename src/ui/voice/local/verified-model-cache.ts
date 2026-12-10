@@ -10,26 +10,6 @@ import { getLocalVoicePackage, LOCAL_VOICE_MANIFEST } from "./manifest.ts";
 import { openVerifiedFile } from "./opfs-store.ts";
 import type { LocalVoiceManifest, LocalVoicePackage } from "./types.ts";
 
-export type VerifiedCacheLookup = {
-  packageId: string;
-  filePath: string;
-};
-
-/**
- * Map a request URL to a verified package file when the URL matches a
- * committed manifest entry.
- */
-export function matchManifestUrl(
-  requestUrl: string,
-  manifest: LocalVoiceManifest = LOCAL_VOICE_MANIFEST,
-): VerifiedCacheLookup | null {
-  for (const pkg of manifest.packages) {
-    const path = matchPackageFileUrl(pkg, requestUrl);
-    if (path) return { packageId: pkg.id, filePath: path };
-  }
-  return null;
-}
-
 /**
  * Build a Transformers.js-compatible custom cache that only returns verified
  * OPFS objects. put() is a no-op so engines cannot admit unverified bytes.

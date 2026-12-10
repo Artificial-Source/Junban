@@ -35,4 +35,4 @@ Junban preserves the approved interface, including its accessibility behavior. A
 
 ## Ownership
 
-Frontend changes that affect behavior, semantics, or visuals need the frontend/accessibility review checkpoint described in [`../PLANS.md`](../PLANS.md).
+Frontend changes that affect behavior, semantics, or visuals need the frontend/accessibility review checkpoint described in [planning and review](planning-and-review.md).

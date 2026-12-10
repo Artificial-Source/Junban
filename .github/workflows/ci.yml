@@ -28,6 +28,9 @@ jobs:
           toolchain: "1.100.0"
           components: rustfmt, clippy
 
+      - name: Restore missing Ubuntu APT sources
+        run: bash .github/restore-ubuntu-apt-sources.sh
+
       - name: Install ACL fixture prerequisite
         run: sudo apt-get update && sudo apt-get install -y acl
 
@@ -355,6 +358,9 @@ jobs:
             --mcp target/release/junban-mcp \
             --web-dir dist \
             --scratch "$RUNNER_TEMP/owner-recovery"
+
+      - name: Restore missing Ubuntu APT sources
+        run: bash .github/restore-ubuntu-apt-sources.sh
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps

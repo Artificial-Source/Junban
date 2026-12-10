@@ -83,7 +83,7 @@ const status = run(
     "playwright",
     "test",
     "-c",
-    "playwright.local-voice-acceptance.config.ts",
+    "tests/e2e/local-voice-acceptance.config.ts",
     "--output",
     playwrightOutput,
   ],

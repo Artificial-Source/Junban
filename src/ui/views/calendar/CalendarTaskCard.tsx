@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { Circle, CheckCircle2, XCircle } from "lucide-react";
 import type { ProjectDto, TagDto, TaskDto } from "../../api/client";
 import { TaskMutationFeedback } from "../../components/TaskMutationFeedback";
+import { prioritySuffix } from "../../lib/priorityLabel";
 
 interface CalendarTaskCardProps {
   task: TaskDto;
@@ -29,8 +30,8 @@ const PRIORITY_LABELS: Record<number, string> = {
 };
 
 const PRIORITY_TAG_COLORS: Record<number, string> = {
-  1: "bg-red-500/10 text-red-500",
-  2: "bg-amber-500/10 text-amber-500",
+  1: "bg-priority-1/10 text-priority-1",
+  2: "bg-priority-2/10 text-priority-2",
   3: "bg-blue-500/10 text-accent-foreground",
   4: "bg-surface-tertiary text-on-surface-muted",
 };
@@ -64,7 +65,7 @@ export function CalendarTaskCard({
   const completionLabel = isCompleted
     ? `Mark task incomplete: ${task.title}`
     : `Complete task: ${task.title}`;
-  const openLabel = `Open task: ${task.title}`;
+  const openLabel = `Open task: ${task.title}${prioritySuffix(priority)}`;
   const isDay = size === "day";
 
   const handleToggle = async () => {
@@ -140,7 +141,7 @@ export function CalendarTaskCard({
           } ${
             isDay
               ? "rounded-r-lg px-3 py-2.5 text-sm"
-              : "min-h-[44px] rounded-r-md px-2 py-2.5 text-sm leading-tight md:min-h-0 md:px-1.5 md:py-1.5 md:text-[11px]"
+              : "min-h-[44px] rounded-r-md px-2 py-2.5 text-sm leading-tight md:min-h-0 md:px-1.5 md:py-1.5 md:text-[0.6875rem]"
           }`}
         >
           <span
@@ -171,7 +172,7 @@ export function CalendarTaskCard({
               )}
               {isPending && priority && (
                 <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                  className={`rounded px-1.5 py-0.5 text-[0.625rem] font-medium ${
                     PRIORITY_TAG_COLORS[priority] ?? ""
                   }`}
                 >
@@ -192,7 +193,9 @@ export function CalendarTaskCard({
                   style={{ backgroundColor: project.color }}
                   aria-hidden="true"
                 />
-                <span className="truncate text-[10px] text-on-surface-muted">{project.name}</span>
+                <span className="truncate text-[0.625rem] text-on-surface-muted">
+                  {project.name}
+                </span>
               </span>
             )
           )}

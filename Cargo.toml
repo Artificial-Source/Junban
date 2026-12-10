@@ -50,6 +50,44 @@ codegen-units = 1
 lto = "thin"
 strip = "symbols"
 
+# The plugin host tests compile and run WebAssembly components. Unoptimized wasmtime made one test
+# file take about 160 s; optimizing only the compiler and runtime crates brings it to about 20 s.
+[profile.dev.package.cranelift-codegen]
+opt-level = 2
+
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 2
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 2
+
+[profile.dev.package.cranelift-entity]
+opt-level = 2
+
+[profile.dev.package.cranelift-bforest]
+opt-level = 2
+
+[profile.dev.package.cranelift-bitset]
+opt-level = 2
+
+[profile.dev.package.cranelift-control]
+opt-level = 2
+
+[profile.dev.package.regalloc2]
+opt-level = 2
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 2
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 2
+
+[profile.dev.package.wasmparser]
+opt-level = 2
+
+[profile.dev.package.wasmtime]
+opt-level = 2
+
 [workspace.lints.rust]
 # Unsafe code needs an explicit, reviewed exception rather than an irreversible workspace ban.
 unsafe_code = "deny"

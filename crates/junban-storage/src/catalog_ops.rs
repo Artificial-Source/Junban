@@ -18,10 +18,11 @@ use serde::Serialize;
 use crate::helpers::{constraint_conflict, validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
-    ensure_project_exists, field_activity, insert_new_task, load_project,
-    load_project_parent_edges, load_saved_filter, load_section, load_tag, load_task, load_template,
-    normalize_tag_name, parse_sql, reserve_task_sort_order, resolve_tag_names, storage_error,
-    update_task_row, view_style_str,
+    PROJECT_COLUMNS, TAG_COLUMNS, collect_rows, ensure_project_exists, field_activity,
+    insert_new_task, list_projects, list_saved_filters, list_sections, list_tags, list_templates,
+    load_project, load_project_parent_edges, load_saved_filter, load_section, load_tag, load_task,
+    load_template, normalize_tag_name, parse_sql, project_from_row, reserve_task_sort_order,
+    resolve_tag_names, storage_error, tag_from_row, update_task_row, view_style_str,
 };
 use crate::tx::{MutationEffect, canonical_json, global_revision, mutate};
 
@@ -109,45 +110,11 @@ fn catalog_effect(
 pub(crate) fn list_catalog(connection: &Connection) -> Result<CatalogSnapshot, RepositoryError> {
     let revision = global_revision(connection)?;
     let tx = connection.unchecked_transaction().map_err(storage_error)?;
-    let load_ids = |sql: &str| -> Result<Vec<String>, RepositoryError> {
-        let mut statement = tx.prepare(sql).map_err(storage_error)?;
-        let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(storage_error)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)
-    };
-    let mut projects = Vec::new();
-    for id in load_ids("SELECT id FROM projects ORDER BY sort_order, id")? {
-        projects.push(load_project(
-            &tx,
-            ProjectId::parse(&id).map_err(storage_error)?,
-        )?);
-    }
-    let mut sections = Vec::new();
-    for id in load_ids("SELECT id FROM sections ORDER BY sort_order, id")? {
-        sections.push(load_section(
-            &tx,
-            SectionId::parse(&id).map_err(storage_error)?,
-        )?);
-    }
-    let mut tags = Vec::new();
-    for id in load_ids("SELECT id FROM tags ORDER BY name_normalized")? {
-        tags.push(load_tag(&tx, TagId::parse(&id).map_err(storage_error)?)?);
-    }
-    let mut templates = Vec::new();
-    for id in load_ids("SELECT id FROM templates ORDER BY sort_order, id")? {
-        templates.push(load_template(
-            &tx,
-            TemplateId::parse(&id).map_err(storage_error)?,
-        )?);
-    }
-    let mut saved_filters = Vec::new();
-    for id in load_ids("SELECT id FROM saved_filters ORDER BY sort_order, id")? {
-        saved_filters.push(load_saved_filter(
-            &tx,
-            SavedFilterId::parse(&id).map_err(storage_error)?,
-        )?);
-    }
+    let (projects, _) = list_projects(&tx, None)?;
+    let sections = list_sections(&tx)?;
+    let (tags, _) = list_tags(&tx, None)?;
+    let templates = list_templates(&tx)?;
+    let saved_filters = list_saved_filters(&tx)?;
     // At most one count row per project. Do not materialize any task contents.
     let mut statement = tx.prepare(
         "SELECT project_id, SUM(status = 'completed'), COUNT(*) FROM tasks
@@ -182,25 +149,7 @@ pub(crate) fn list_projects_bounded(
     let limit = (limit as usize).clamp(1, MAX_BULK_IDS);
     let revision = global_revision(connection)?;
     let tx = connection.unchecked_transaction().map_err(storage_error)?;
-    let fetch = limit + 1;
-    let mut statement = tx
-        .prepare("SELECT id FROM projects ORDER BY sort_order, id LIMIT ?1")
-        .map_err(storage_error)?;
-    let rows = statement
-        .query_map([fetch as i64], |row| row.get::<_, String>(0))
-        .map_err(storage_error)?;
-    let mut ids = rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
-    let truncated = ids.len() > limit;
-    if truncated {
-        ids.truncate(limit);
-    }
-    let mut projects = Vec::with_capacity(ids.len());
-    for id in ids {
-        projects.push(load_project(
-            &tx,
-            ProjectId::parse(&id).map_err(storage_error)?,
-        )?);
-    }
+    let (projects, truncated) = list_projects(&tx, Some(limit))?;
     Ok(ProjectListPage {
         projects,
         revision,
@@ -215,22 +164,7 @@ pub(crate) fn list_tags_bounded(
     let limit = (limit as usize).clamp(1, MAX_BULK_IDS);
     let revision = global_revision(connection)?;
     let tx = connection.unchecked_transaction().map_err(storage_error)?;
-    let fetch = limit + 1;
-    let mut statement = tx
-        .prepare("SELECT id FROM tags ORDER BY name_normalized LIMIT ?1")
-        .map_err(storage_error)?;
-    let rows = statement
-        .query_map([fetch as i64], |row| row.get::<_, String>(0))
-        .map_err(storage_error)?;
-    let mut ids = rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
-    let truncated = ids.len() > limit;
-    if truncated {
-        ids.truncate(limit);
-    }
-    let mut tags = Vec::with_capacity(ids.len());
-    for id in ids {
-        tags.push(load_tag(&tx, TagId::parse(&id).map_err(storage_error)?)?);
-    }
+    let (tags, truncated) = list_tags(&tx, Some(limit))?;
     Ok(TagListPage {
         tags,
         revision,
@@ -275,29 +209,22 @@ pub(crate) fn get_projects_by_ids(
     }
 
     let tx = connection.unchecked_transaction().map_err(storage_error)?;
-    let placeholders = unique
-        .iter()
-        .enumerate()
-        .map(|(index, _)| format!("?{}", index + 1))
+    let placeholders = (1..=unique.len())
+        .map(|index| format!("?{index}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let sql =
-        format!("SELECT id FROM projects WHERE id IN ({placeholders}) ORDER BY sort_order, id");
-    let binds = unique.iter().map(|id| id.to_string()).collect::<Vec<_>>();
-    let mut statement = tx.prepare(&sql).map_err(storage_error)?;
-    let rows = statement
-        .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
-            row.get::<_, String>(0)
-        })
+    let mut statement = tx
+        .prepare(&format!(
+            "SELECT {PROJECT_COLUMNS} FROM projects WHERE id IN ({placeholders})
+             ORDER BY sort_order, id"
+        ))
         .map_err(storage_error)?;
-    let ids = rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
-    let mut projects = Vec::with_capacity(ids.len());
-    for id in ids {
-        projects.push(load_project(
-            &tx,
-            ProjectId::parse(&id).map_err(storage_error)?,
-        )?);
-    }
+    let (projects, _) = collect_rows(
+        &mut statement,
+        rusqlite::params_from_iter(unique.iter().map(ToString::to_string)),
+        None,
+        project_from_row,
+    )?;
     Ok(ProjectListPage {
         projects,
         revision,
@@ -316,20 +243,40 @@ pub(crate) fn resolve_tags_by_names(
             max: MAX_TAGS_PER_TASK,
         }));
     }
-    let tx = connection.unchecked_transaction().map_err(storage_error)?;
     let mut tags = Vec::with_capacity(names.len());
-    let mut seen = std::collections::BTreeSet::new();
-    for name in names {
-        let id: String = tx
-            .query_row(
-                "SELECT id FROM tags WHERE name_normalized = ?1",
-                [normalize_tag_name(name.as_str())],
-                |row| row.get(0),
-            )
-            .map_err(crate::rows::map_not_found)?;
-        let tag_id = parse_sql(id, TagId::parse).map_err(storage_error)?;
-        if seen.insert(tag_id) {
-            tags.push(load_tag(&tx, tag_id)?);
+    if names.is_empty() {
+        return Ok(tags);
+    }
+    let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    let normalized = names
+        .iter()
+        .map(|name| normalize_tag_name(name.as_str()))
+        .collect::<Vec<_>>();
+    let placeholders = (1..=normalized.len())
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut statement = tx
+        .prepare(&format!(
+            "SELECT {TAG_COLUMNS}, name_normalized FROM tags
+             WHERE name_normalized IN ({placeholders})"
+        ))
+        .map_err(storage_error)?;
+    // A stored row that fails to decode is reported only when a requested name reaches it, so
+    // an unknown name earlier in the request still wins with `NotFound`.
+    let mut found = std::collections::HashMap::new();
+    let mut rows = statement
+        .query(rusqlite::params_from_iter(&normalized))
+        .map_err(storage_error)?;
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        let key: String = row.get(5).map_err(storage_error)?;
+        found.insert(key, tag_from_row(row));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for key in &normalized {
+        if seen.insert(key) {
+            let tag = found.remove(key).ok_or(RepositoryError::NotFound)?;
+            tags.push(tag.map_err(storage_error)?);
         }
     }
     Ok(tags)

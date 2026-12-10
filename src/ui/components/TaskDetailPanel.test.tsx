@@ -28,6 +28,19 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+/** Type into a task search and let exactly its 200 ms debounce elapse. */
+async function typeSearch(el: HTMLInputElement, value: string) {
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      setInputValue(el, value);
+      await vi.advanceTimersByTimeAsync(200);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 const patchTask =
   vi.fn<
     (taskId: string, body: unknown, operationId: string, epoch: string) => Promise<MutationResponse>
@@ -983,6 +996,19 @@ describe("TaskDetailPanel", () => {
     expect(container.querySelector('button[aria-label="Ask AI"]')).toBeNull();
   });
 
+  it("names the cancel action for what it does and shows a to-do status in plain words", async () => {
+    render(createElement(Host, { task: makeTask() }));
+
+    // A bare "Cancel" reads as "discard my edits" beside Save changes.
+    expect(
+      Array.from(container.querySelectorAll("button"), (entry) => entry.textContent),
+    ).not.toContain("Cancel");
+    const cancel = button("Mark as cancelled");
+    expect(cancel.parentElement!.lastElementChild!.textContent).toBe("To do");
+    await act(async () => cancel.click());
+    expect(cancelTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
+  });
+
   it("asks for in-product confirmation before deleting", async () => {
     render(createElement(Host, { task: makeTask() }));
 
@@ -1039,10 +1065,7 @@ describe("TaskDetailPanel", () => {
     });
 
     const search = container.querySelector("#parent-search") as HTMLInputElement;
-    await act(async () => {
-      setInputValue(search, "Chosen");
-      await new Promise((r) => setTimeout(r, 250));
-    });
+    await typeSearch(search, "Chosen");
 
     const option = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
       el.textContent?.includes("Chosen parent"),
@@ -1131,10 +1154,7 @@ describe("TaskDetailPanel", () => {
     });
 
     const search = container.querySelector("#relation-search") as HTMLInputElement;
-    await act(async () => {
-      setInputValue(search, "New");
-      await new Promise((r) => setTimeout(r, 250));
-    });
+    await typeSearch(search, "New");
 
     const option = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
       el.textContent?.includes("New blocker"),
@@ -1185,12 +1205,14 @@ describe("TaskDetailPanel", () => {
     ).toBe("Unsaved draft title");
 
     reloadActivity.mockClear();
-    const activityTab = Array.from(container.querySelectorAll('[role="tab"]')).find(
-      (el) => el.textContent?.trim() === "Activity",
-    ) as HTMLButtonElement;
+    const activityTab = Array.from(
+      container.querySelectorAll('[role="group"][aria-label="Comments and activity"] button'),
+    ).find((el) => el.textContent?.trim() === "Activity") as HTMLButtonElement;
+    expect(activityTab.getAttribute("aria-pressed")).toBe("false");
     await act(async () => {
       activityTab.click();
     });
+    expect(activityTab.getAttribute("aria-pressed")).toBe("true");
     expect(reloadActivity).toHaveBeenCalled();
     expect(
       (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,

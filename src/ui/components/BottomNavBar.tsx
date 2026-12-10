@@ -80,15 +80,15 @@ export function BottomNavBar({
         <span className="relative">
           <Icon size={20} strokeWidth={isActive ? 2.25 : 1.75} aria-hidden="true" />
           {!phase6Fixture && typeof count === "number" && count > 0 && (
-            <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold bg-accent-action text-on-accent-action rounded-full">
+            <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 flex items-center justify-center text-[0.625rem] font-bold bg-accent-action text-on-accent-action rounded-full">
               {count > 99 ? "99+" : count}
             </span>
           )}
         </span>
         {phase6Fixture && typeof count === "number" && count > 0 ? (
-          <span className="text-[10px] font-medium leading-none">{count}</span>
+          <span className="text-[0.625rem] font-medium leading-none">{count}</span>
         ) : null}
-        <span className={`text-[10px] ${isActive ? "font-bold" : "font-medium"}`}>
+        <span className={`text-[0.625rem] ${isActive ? "font-bold" : "font-medium"}`}>
           {item.label}
         </span>
       </a>
@@ -145,7 +145,7 @@ export function BottomNavBar({
           className="flex min-h-[44px] flex-1 touch-manipulation flex-col items-center justify-center gap-0.5 text-on-surface-muted transition-colors hover:text-on-surface focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
         >
           <Menu size={20} strokeWidth={1.75} aria-hidden="true" />
-          <span className="text-[10px] font-medium">Menu</span>
+          <span className="text-[0.625rem] font-medium">Menu</span>
         </button>
       </div>
     </nav>

@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use junban_domain::SettingsPatch;
-use junban_storage::{delete_automatic_backups as delete_kept_backups, list_automatic_backups};
+use junban_storage::{AutomaticBackupRemoval, list_automatic_backups};
 
 use super::{recovery, staged_artifact_permit};
 use crate::dto::{
@@ -95,13 +95,22 @@ pub async fn delete_automatic_backups(
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Json<AutomaticBackupsResponse>, ApiError> {
     // Never while a backup is being made or kept: the staging slot is how they exclude each other.
-    let _staging = staged_artifact_permit(&state, &request_id).await?;
-    let profile_dir = state.profile_dir.clone();
-    tokio::task::spawn_blocking(move || delete_kept_backups(&profile_dir))
+    let staging = staged_artifact_permit(&state, &request_id).await?;
+    let owner = state.clone();
+    tokio::task::spawn_blocking(move || {
+        // The HTTP waiter can disappear. Keep both the transfer lease and the
+        // repository (which owns the profile lock) with the actual filesystem work.
+        let _staging = staging;
+        let _profile_lock = owner.service;
+        let Some(files) = AutomaticBackupRemoval::collect(&owner.profile_dir)? else { return Ok(0) };
+        #[cfg(test)]
+        if let Some(pause) = owner.test_hooks.backups_enumerated.lock().unwrap().take() {pause()}
+        files.remove_all()
+    })
         .await
         .map_err(std::io::Error::other)
         .and_then(|deleted| deleted)
-        .map_err(|_| storage_error(&request_id, "could not delete the automatic backups"))?;
+        .map_err(|_| storage_error(&request_id, "could not confirm deletion of all automatic backups; some may already have been removed"))?;
     status(&state, &request_id).await.map(Json)
 }
 

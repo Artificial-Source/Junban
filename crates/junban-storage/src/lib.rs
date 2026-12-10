@@ -30,9 +30,10 @@ mod undo_ops;
 
 pub use ai_secrets::{AiSecretStore, AiSecretStoreError};
 pub use automatic_backups::{
-    AUTOMATIC_BACKUPS_DIR, AUTOMATIC_BACKUPS_KEPT, AutomaticBackup,
-    copy_automatic_backup_for_restore, delete_automatic_backups, ensure_room_for_automatic_backup,
-    keep_automatic_backup, list_automatic_backups, rotate_automatic_backups,
+    AUTOMATIC_BACKUPS_DIR, AUTOMATIC_BACKUPS_KEPT, AutomaticBackup, AutomaticBackupRemoval,
+    copy_automatic_backup_for_restore, ensure_room_for_automatic_backup,
+    has_compatible_automatic_backup, keep_automatic_backup, list_automatic_backups,
+    rotate_automatic_backups,
 };
 pub use junban_app::AiSecretBytes;
 pub use package_store::{PackageStoreError, PluginPackageStore};

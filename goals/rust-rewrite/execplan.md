@@ -68,7 +68,7 @@ Phase 1's final five-sample optimized run measured 8.79 MiB median / 9.23 MiB ma
 - Browser-only voice and VAD code in the React frontend where the browser is the execution environment
 - Wasmtime Component Model/WASI P2 plugin packages with Rust and TypeScript authoring paths
 - Tauri v2 shell, tray lifecycle, Quick Capture, autostart, notifications, updater, and hosted-access controls
-- New complete backup/restore plus task import/export including Markdown
+- Complete backup/restore plus task import/export including Markdown. [Automatic daily copies](../../docs/backup-restore.md#automatic-daily-backups) stay inside the profile; listing checks compatibility, while restore verifies the entire payload.
 - Cross-platform packaging, accessibility, security, memory, performance, and release evidence
 
 ### Out of scope

@@ -216,7 +216,8 @@ async fn a_failure_is_reported_and_the_next_start_tries_again() {
         .profile_dir
         .join(AUTOMATIC_BACKUPS_DIR)
         .join(format!("automatic-{today}.junban-backup"));
-    fs::create_dir_all(&blocker).unwrap();
+    junban_storage::ensure_private_dir(blocker.parent().unwrap()).unwrap();
+    fs::create_dir(&blocker).unwrap();
 
     let mut schedule = Schedule::default();
     assert_eq!(
@@ -358,10 +359,14 @@ async fn a_backup_this_version_cannot_restore_does_not_count_as_todays() {
     let today = date(2026, 8, 1);
     // What a database upgrade leaves behind: today's file is there but unusable.
     let directory = context.state.profile_dir.join(AUTOMATIC_BACKUPS_DIR);
-    fs::create_dir_all(&directory).unwrap();
+    junban_storage::ensure_private_dir(&directory).unwrap();
     let stale = directory.join(format!("automatic-{today}.junban-backup"));
     fs::write(&stale, b"made by an older version").unwrap();
     assert_eq!(status(&context).await["backups"][0]["restorable"], false);
+    assert_eq!(
+        context.request(restore_day("2026-08-01")).await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
 
     let mut schedule = Schedule::default();
     assert_eq!(
@@ -460,6 +465,58 @@ async fn turning_backups_off_keeps_the_copies_until_the_owner_deletes_them() {
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
 
+#[tokio::test]
+async fn cancelling_deletion_holds_the_lease_and_profile_until_cleanup_finishes() {
+    let context = TestContext::new();
+    let day = date(2026, 8, 1);
+    assert_eq!(
+        Schedule::default()
+            .step(&context.state, day, Timestamp::now())
+            .await,
+        Step::Created
+    );
+    let (entered, enumerated) = tokio::sync::oneshot::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    *context.state.test_hooks.backups_enumerated.lock().unwrap() = Some(Box::new(move || {
+        entered.send(()).unwrap();
+        resume.recv().unwrap();
+    }));
+    let app = context.app.clone();
+    let waiter = tokio::spawn(
+        app.oneshot(
+            authenticated(Method::DELETE, STATUS)
+                .body(Body::empty())
+                .unwrap(),
+        ),
+    );
+    tokio::time::timeout(BACKUP_WAIT_LIMIT, enumerated)
+        .await
+        .unwrap()
+        .unwrap();
+    waiter.abort();
+    assert!(waiter.await.unwrap_err().is_cancelled());
+    assert!(context.state.try_acquire_staged_artifact().is_none());
+    let active = context.state.staged_artifact_active.clone();
+    let root = context.into_directory();
+    let cleanup = TestDirectoryCleanup(Some(root.clone()));
+    let profile = root.join("profile");
+    assert!(matches!(
+        ProfileOwner::open(&profile),
+        Err(junban_storage::OpenError::AlreadyOwned)
+    ));
+    release.send(()).unwrap();
+    wait_until("the deletion lease to be released", || {
+        !active.load(std::sync::atomic::Ordering::Acquire)
+    })
+    .await;
+    wait_until("the deleting job to release the profile", || {
+        ProfileOwner::open(&profile).is_ok()
+    })
+    .await;
+    assert!(list_automatic_backups(&profile).unwrap().is_empty());
+    drop(cleanup);
+}
+
 // Only a hang should fail: each backup syncs files, which takes seconds on a busy disk.
 const BACKUP_WAIT_LIMIT: Duration = Duration::from_secs(30);
 
@@ -512,7 +569,8 @@ async fn the_running_scheduler_retries_a_failed_backup_without_a_restart() {
         .profile_dir
         .join(AUTOMATIC_BACKUPS_DIR)
         .join(format!("automatic-{today}.junban-backup"));
-    fs::create_dir_all(&blocker).unwrap();
+    junban_storage::ensure_private_dir(blocker.parent().unwrap()).unwrap();
+    fs::create_dir(&blocker).unwrap();
 
     let scheduler = crate::automatic_backups::start(
         context.state.clone(),

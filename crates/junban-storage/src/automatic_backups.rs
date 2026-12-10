@@ -8,17 +8,19 @@
 use std::{
     cmp::Reverse,
     fs::{self, File},
-    io,
+    io::{self, Read, Seek},
     path::Path,
 };
 
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::Dir;
 use jiff::{Timestamp, civil::Date};
 use junban_app::StagedFile;
 
 use crate::{
     DATABASE_FILE,
-    backup_ops::{BACKUPS_DIR, is_restorable_backup, temp_backup_path},
-    create_owner_private_file, ensure_private_dir, publish_private_artifact,
+    backup_ops::{BACKUPS_DIR, read_backup_frame, temp_backup_path},
+    create_owner_private_file, ensure_private_dir,
 };
 
 /// Profile subdirectory holding the automatic backups.
@@ -52,29 +54,137 @@ fn backup_date(name: &str) -> Option<Date> {
     (file_name(date) == name).then_some(date)
 }
 
-/// The kept automatic backups, newest day first.
-pub fn list_automatic_backups(profile_dir: &Path) -> io::Result<Vec<AutomaticBackup>> {
-    let entries = match fs::read_dir(profile_dir.join(AUTOMATIC_BACKUPS_DIR)) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+/// Open the managed child itself, never its link target. All entry operations use
+/// this handle, even if the name is replaced while a listing or cleanup is in flight.
+fn backup_directory(profile: &Path, create: bool) -> io::Result<Option<Dir>> {
+    let path = profile.join(AUTOMATIC_BACKUPS_DIR);
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        // Also pin the directory name for MoveFileExW's write-through publication.
+        options
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    let directory = match options.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound && create => {
+            match crate::create_private_directory(&path) {
+                Ok(()) => crate::sync_directory(profile)?,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+            options.open(&path)?
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    crate::package_store::validate_strict_private_directory(&directory.metadata()?).map_err(
+        |_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "unsafe automatic backup directory",
+            )
+        },
+    )?;
+    Ok(Some(Dir::from_std_file(directory)))
+}
+
+fn regular(metadata: &cap_std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use cap_std::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    metadata.is_file()
+}
+
+fn entries(directory: &Dir) -> io::Result<impl Iterator<Item = io::Result<Date>>> {
+    Ok(directory.entries()?.filter_map(|entry| {
+        let dated = || -> io::Result<Option<Date>> {
+            let entry = entry?;
+            let Some(date) = entry.file_name().to_str().and_then(backup_date) else {
+                return Ok(None);
+            };
+            Ok(regular(&entry.metadata()?).then_some(date))
+        };
+        dated().transpose()
+    }))
+}
+
+fn open_entry(directory: &Dir, date: Date) -> io::Result<Option<File>> {
+    let name = file_name(date);
+    match directory.symlink_metadata(&name) {
+        Ok(metadata) if !regular(&metadata) => return Ok(None),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = directory.open_with(name, &options)?;
+    Ok(regular(&file.metadata()?).then(|| file.into_std()))
+}
+
+fn compatible(file: &mut File) -> io::Result<bool> {
+    match read_backup_frame(file) {
+        Ok(_) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether this day's file has a compatible frame; a read failure is not a reason to replace it.
+pub fn has_compatible_automatic_backup(profile: &Path, date: Date) -> io::Result<bool> {
+    let Some(directory) = backup_directory(profile, false)? else {
+        return Ok(false);
+    };
+    let Some(mut file) = open_entry(&directory, date)? else {
+        return Ok(false);
+    };
+    compatible(&mut file)
+}
+
+/// The kept automatic backups, newest day first.
+pub fn list_automatic_backups(profile_dir: &Path) -> io::Result<Vec<AutomaticBackup>> {
+    let Some(directory) = backup_directory(profile_dir, false)? else {
+        return Ok(Vec::new());
+    };
     let mut backups = Vec::new();
-    for entry in entries {
-        let entry = entry?;
-        let Some(date) = entry.file_name().to_str().and_then(backup_date) else {
+    for date in entries(&directory)? {
+        let date = date?;
+        let Some(mut file) = open_entry(&directory, date)? else {
             continue;
         };
-        // Entry metadata does not follow links, so a link is never listed or restored.
-        let metadata = entry.metadata()?;
-        if !metadata.is_file() {
-            continue;
-        }
+        let metadata = file.metadata()?;
         backups.push(AutomaticBackup {
             date,
             created_at: Timestamp::try_from(metadata.modified()?).map_err(io::Error::other)?,
             size_bytes: metadata.len(),
-            restorable: is_restorable_backup(&entry.path()),
+            restorable: compatible(&mut file)?,
         });
     }
     backups.sort_unstable_by_key(|backup| Reverse(backup.date));
@@ -86,9 +196,26 @@ pub fn list_automatic_backups(profile_dir: &Path) -> io::Result<Vec<AutomaticBac
 /// The backup appears under its final name in one rename, so a crash leaves either
 /// the previous set or the complete new file, never a partial one.
 pub fn keep_automatic_backup(profile_dir: &Path, backup: StagedFile, date: Date) -> io::Result<()> {
-    let directory = profile_dir.join(AUTOMATIC_BACKUPS_DIR);
-    ensure_private_dir(&directory)?;
-    publish_private_artifact(backup.path(), &directory.join(file_name(date)), true)
+    let directory = backup_directory(profile_dir, true)?.expect("created or opened");
+    #[cfg(unix)]
+    {
+        let staging =
+            Dir::open_ambient_dir(profile_dir.join(BACKUPS_DIR), cap_std::ambient_authority())?;
+        let name = backup
+            .path()
+            .strip_prefix(profile_dir.join(BACKUPS_DIR))
+            .map_err(io::Error::other)?;
+        staging.rename(name, &directory, file_name(date))?;
+    }
+    #[cfg(windows)]
+    crate::publish_file(
+        backup.path(),
+        &profile_dir
+            .join(AUTOMATIC_BACKUPS_DIR)
+            .join(file_name(date)),
+        true,
+    )?;
+    sync_entries(directory)
 }
 
 /// Drop the oldest backups beyond [`AUTOMATIC_BACKUPS_KEPT`], after `date` was kept.
@@ -96,26 +223,63 @@ pub fn keep_automatic_backup(profile_dir: &Path, backup: StagedFile, date: Date)
 /// Kept apart from [`keep_automatic_backup`]: a backup that is safely on disk is a
 /// success even when an old file cannot be removed, and the next day tries again.
 pub fn rotate_automatic_backups(profile_dir: &Path, date: Date) -> io::Result<()> {
-    let directory = profile_dir.join(AUTOMATIC_BACKUPS_DIR);
-    let mut backups = list_automatic_backups(profile_dir)?;
-    // A backup dated after this one was made while the clock was wrong. Those go
-    // first, so a clock that was briefly ahead cannot crowd out real history.
-    backups.sort_by_key(|backup| (backup.date > date, Reverse(backup.date)));
-    for old in backups.iter().skip(AUTOMATIC_BACKUPS_KEPT) {
-        fs::remove_file(directory.join(file_name(old.date)))?;
-    }
-    Ok(())
+    let Some(mut files) = AutomaticBackupRemoval::collect(profile_dir)? else {
+        return Ok(());
+    };
+    // Keep real history before dates made while the clock was ahead.
+    files
+        .dates
+        .sort_unstable_by_key(|day| (*day > date, Reverse(*day)));
+    files.remove_after(AUTOMATIC_BACKUPS_KEPT).map(|_| ())
 }
 
-/// Delete every automatic backup Junban made, returning how many files were removed.
-/// Other files in the folder are left alone.
-pub fn delete_automatic_backups(profile_dir: &Path) -> io::Result<usize> {
-    let directory = profile_dir.join(AUTOMATIC_BACKUPS_DIR);
-    let backups = list_automatic_backups(profile_dir)?;
-    for backup in &backups {
-        fs::remove_file(directory.join(file_name(backup.date)))?;
+/// A set of canonical regular entries, scoped to the directory we enumerated.
+pub struct AutomaticBackupRemoval {
+    directory: Dir,
+    dates: Vec<Date>,
+}
+
+impl AutomaticBackupRemoval {
+    pub fn collect(profile: &Path) -> io::Result<Option<Self>> {
+        let Some(directory) = backup_directory(profile, false)? else {
+            return Ok(None);
+        };
+        let dates = entries(&directory)?.collect::<io::Result<_>>()?;
+        Ok(Some(Self { directory, dates }))
     }
-    Ok(backups.len())
+
+    pub fn remove_all(self) -> io::Result<usize> {
+        self.remove_after(0)
+    }
+
+    fn remove_after(self, kept: usize) -> io::Result<usize> {
+        let mut removed = 0;
+        let result = self.dates.into_iter().skip(kept).try_for_each(|date| {
+            self.directory.remove_file(file_name(date))?;
+            removed += 1;
+            Ok::<(), io::Error>(())
+        });
+        if removed != 0 {
+            sync_entries(self.directory)?;
+        }
+        result.map(|()| removed).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("removed {removed} automatic backups before cleanup failed: {error}"),
+            )
+        })
+    }
+}
+
+fn sync_entries(directory: Dir) -> io::Result<()> {
+    #[cfg(unix)]
+    directory
+        .into_std_file()
+        .sync_all()
+        .map_err(crate::uncertain_durability)?;
+    #[cfg(not(unix))]
+    drop(directory);
+    Ok(())
 }
 
 /// Spare room kept beyond the copies themselves, so a nearly full disk is not filled
@@ -152,32 +316,27 @@ pub fn copy_automatic_backup_for_restore(
     profile_dir: &Path,
     date: Date,
 ) -> io::Result<Option<StagedFile>> {
-    let kept = profile_dir
-        .join(AUTOMATIC_BACKUPS_DIR)
-        .join(file_name(date));
-    match fs::symlink_metadata(&kept) {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Ok(None),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    }
-    let mut source = File::open(&kept)?;
+    let Some(directory) = backup_directory(profile_dir, false)? else {
+        return Ok(None);
+    };
+    let Some(mut source) = open_entry(&directory, date)? else {
+        return Ok(None);
+    };
+    let len = read_backup_frame(&mut source)?.len;
+    source.rewind()?;
     ensure_private_dir(&profile_dir.join(BACKUPS_DIR))?;
     let path = temp_backup_path(profile_dir, "restore-upload", "junban-backup");
-    let mut copy = create_owner_private_file(&path)?;
-    let copied = io::copy(&mut source, &mut copy).and_then(|len| {
-        copy.sync_all()?;
-        Ok(len)
-    });
-    // Close before any cleanup; Windows cannot remove an open file.
-    drop(copy);
-    match copied {
-        Ok(len) => Ok(Some(StagedFile::new(path, len))),
-        Err(error) => {
-            let _ = fs::remove_file(&path);
-            Err(error)
-        }
+    let copy = create_owner_private_file(&path)?;
+    let staged = StagedFile::new(path, len);
+    let mut copy = copy; // Close before staged cleanup on error.
+    if io::copy(&mut (&mut source).take(len), &mut copy)? != len || source.read(&mut [0])? != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "backup length changed during copy",
+        ));
     }
+    copy.sync_all()?;
+    Ok(Some(staged))
 }
 
 #[cfg(test)]
@@ -304,27 +463,52 @@ mod tests {
         assert_eq!(profile.dates(), real);
     }
 
-    #[test]
-    fn restore_gets_a_copy_and_the_kept_backup_stays() {
+    #[tokio::test]
+    async fn only_exactly_framed_copies_are_offered_and_staged_for_restore() {
+        use junban_app::Repository;
         let profile = Profile::new();
+        let owner = crate::ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
         let day = date(2026, 8, 1);
-        profile.keep("kept backup", day);
-
+        let backup = repo.create_backup().await.unwrap();
+        let len = backup.len();
+        keep_automatic_backup(&profile.0, backup, day).unwrap();
         let copy = copy_automatic_backup_for_restore(&profile.0, day)
             .unwrap()
-            .expect("a backup exists for that day");
-        assert_eq!(copy.len(), "kept backup".len() as u64);
-        assert_eq!(fs::read_to_string(copy.path()).unwrap(), "kept backup");
+            .unwrap();
+        assert_eq!(copy.len(), len);
         assert_eq!(copy.path().parent().unwrap(), profile.0.join(BACKUPS_DIR));
-        drop(copy);
+        drop(repo.prepare_restore(copy).await.unwrap());
+        assert!(has_compatible_automatic_backup(&profile.0, day).unwrap());
+        let path = profile.0.join(AUTOMATIC_BACKUPS_DIR).join(file_name(day));
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        for changed in [len + 1, len - 1] {
+            file.set_len(changed).unwrap();
+            assert!(!list_automatic_backups(&profile.0).unwrap()[0].restorable);
+            assert!(!has_compatible_automatic_backup(&profile.0, day).unwrap());
+            assert!(copy_automatic_backup_for_restore(&profile.0, day).is_err());
+            assert!(profile.staging_is_empty());
+        }
+    }
 
-        assert!(profile.staging_is_empty());
-        assert_eq!(profile.read(day), "kept backup");
-        assert!(
-            copy_automatic_backup_for_restore(&profile.0, date(2026, 8, 2))
-                .unwrap()
-                .is_none()
-        );
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_backup_folder_is_refused_without_changing_its_target() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let profile = Profile::new();
+        let outside = Profile::new();
+        let day = date(2026, 8, 1);
+        let sentinel = outside.0.join(file_name(day));
+        fs::write(&sentinel, b"keep me").unwrap();
+        let mode = outside.0.metadata().unwrap().permissions().mode();
+        symlink(&outside.0, profile.0.join(AUTOMATIC_BACKUPS_DIR)).unwrap();
+        assert!(list_automatic_backups(&profile.0).is_err());
+        assert!(copy_automatic_backup_for_restore(&profile.0, day).is_err());
+        assert!(keep_automatic_backup(&profile.0, profile.staged("replacement"), day).is_err());
+        assert!(rotate_automatic_backups(&profile.0, day).is_err());
+        assert!(AutomaticBackupRemoval::collect(&profile.0).is_err());
+        assert_eq!(outside.0.metadata().unwrap().permissions().mode(), mode);
+        assert_eq!(fs::read(sentinel).unwrap(), b"keep me");
     }
 
     #[cfg(unix)]
@@ -380,7 +564,6 @@ mod tests {
     #[test]
     fn a_backup_from_another_database_version_is_listed_as_not_restorable() {
         let profile = Profile::new();
-        profile.keep(framed(CURRENT_SCHEMA_VERSION), date(2026, 8, 3));
         profile.keep(framed(CURRENT_SCHEMA_VERSION - 1), date(2026, 8, 2));
         profile.keep("not a backup at all", date(2026, 8, 1));
 
@@ -391,12 +574,12 @@ mod tests {
             .collect();
         assert_eq!(
             restorable,
-            [
-                (date(2026, 8, 3), true),
-                (date(2026, 8, 2), false),
-                (date(2026, 8, 1), false),
-            ]
+            [(date(2026, 8, 2), false), (date(2026, 8, 1), false),]
         );
+    }
+
+    fn delete_all(profile: &Path) -> io::Result<usize> {
+        AutomaticBackupRemoval::collect(profile)?.map_or(Ok(0), AutomaticBackupRemoval::remove_all)
     }
 
     #[test]
@@ -407,15 +590,38 @@ mod tests {
         profile.keep("two", date(2026, 8, 2));
         fs::write(directory.join("my-notes.txt"), "mine").unwrap();
 
-        assert_eq!(delete_automatic_backups(&profile.0).unwrap(), 2);
+        assert_eq!(delete_all(&profile.0).unwrap(), 2);
         assert!(profile.dates().is_empty());
         assert_eq!(
             fs::read_to_string(directory.join("my-notes.txt")).unwrap(),
             "mine"
         );
         // Nothing to delete is not an error, with or without the folder.
-        assert_eq!(delete_automatic_backups(&profile.0).unwrap(), 0);
-        assert_eq!(delete_automatic_backups(&Profile::new().0).unwrap(), 0);
+        assert_eq!(delete_all(&profile.0).unwrap(), 0);
+        assert_eq!(delete_all(&Profile::new().0).unwrap(), 0);
+    }
+
+    #[test]
+    fn partial_cleanup_reports_what_was_removed_and_keeps_unremovable_entries() {
+        let profile = Profile::new();
+        let mut files = {
+            profile.keep("first", date(2026, 8, 1));
+            profile.keep("second", date(2026, 8, 2));
+            AutomaticBackupRemoval::collect(&profile.0)
+                .unwrap()
+                .unwrap()
+        };
+        files.dates.sort_unstable();
+        let changed = profile
+            .0
+            .join(AUTOMATIC_BACKUPS_DIR)
+            .join(file_name(files.dates[1]));
+        fs::remove_file(&changed).unwrap();
+        fs::create_dir(&changed).unwrap();
+        let error = files.remove_all().unwrap_err();
+        assert!(error.to_string().contains("removed 1 automatic backups"));
+        assert!(changed.is_dir());
+        assert!(profile.dates().is_empty());
     }
 
     #[test]

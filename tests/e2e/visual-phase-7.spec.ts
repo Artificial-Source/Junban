@@ -11,7 +11,7 @@ import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
 const AUTHORITY_DIR = join(
   process.cwd(),
-  "goals/rust-rewrite/evidence/phase-7-legacy-visual-baseline",
+  "docs/rust-rewrite/evidence/phase-7-legacy-visual-baseline",
 );
 const SNAPSHOT_DIR = join(import.meta.dirname, "visual-phase-7.spec.ts-snapshots");
 const PLATFORM =

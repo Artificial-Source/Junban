@@ -79,7 +79,7 @@ BROWSER_UI_AUTHORITY = "tests/e2e/visual-phase-7.spec.ts"
 HOSTILE_RUNTIME_AUTHORITY = {
     "id": "P7-W2-HOSTILE-RUNTIME-651cf753",
     "commit": "651cf7530c951302be0e135143360706a42a9eac",
-    "review": "goals/rust-rewrite/evidence/phase-7-review-ledger.md",
+    "review": "docs/rust-rewrite/evidence/phase-7-review-ledger.md",
     "tests": [
         "hostile_guest_limits_are_stable_and_do_not_leak_guest_diagnostics",
         "eof_and_malformed_input_abort_active_callbacks_without_orphans",

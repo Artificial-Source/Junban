@@ -840,6 +840,129 @@ fn saved_filter_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedFilte
     })
 }
 
+// Column lists for the bulk catalog reads below. Each must match the column order its
+// `*_from_row` decoder reads, which `catalog_bulk_reads_match_single_loads` pins.
+pub(crate) const PROJECT_COLUMNS: &str = "id, name, color, icon, parent_id, favorite, archived,
+    view_style, sort_order, created_at, updated_at";
+const SECTION_COLUMNS: &str = "id, project_id, name, collapsed, sort_order, created_at, updated_at";
+pub(crate) const TAG_COLUMNS: &str = "id, name, color, created_at, updated_at";
+const TEMPLATE_COLUMNS: &str = "id, name, title, description, priority, project_id,
+    recurrence_rule, sort_order, created_at, updated_at";
+const SAVED_FILTER_COLUMNS: &str = "id, name, query, color, sort_order, created_at, updated_at";
+
+/// Decodes the rows a statement returns. `limit: None` reads them all; `Some(n)` returns at
+/// most `n` and reports whether another row exists. That extra row is only counted, never
+/// decoded, so a bad row past the limit cannot fail a page that does not return it.
+pub(crate) fn collect_rows<T>(
+    statement: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+    limit: Option<usize>,
+    decode: fn(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<(Vec<T>, bool), RepositoryError> {
+    let mut rows = statement.query(params).map_err(storage_error)?;
+    let mut items = Vec::new();
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        if limit == Some(items.len()) {
+            return Ok((items, true));
+        }
+        items.push(decode(row).map_err(storage_error)?);
+    }
+    Ok((items, false))
+}
+
+/// Value for a `LIMIT ?1` that fetches one row past `limit` (a negative limit means no limit).
+fn fetch_limit(limit: Option<usize>) -> i64 {
+    limit.map_or(-1, |limit| {
+        i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX)
+    })
+}
+
+/// Projects in sidebar order; the flag says whether more exist beyond `limit`.
+pub(crate) fn list_projects(
+    tx: &Connection,
+    limit: Option<usize>,
+) -> Result<(Vec<Project>, bool), RepositoryError> {
+    let mut statement = tx
+        .prepare(&format!(
+            "SELECT {PROJECT_COLUMNS} FROM projects ORDER BY sort_order, id LIMIT ?1"
+        ))
+        .map_err(storage_error)?;
+    collect_rows(
+        &mut statement,
+        [fetch_limit(limit)],
+        limit,
+        project_from_row,
+    )
+}
+
+pub(crate) fn list_sections(tx: &Connection) -> Result<Vec<Section>, RepositoryError> {
+    let mut statement = tx
+        .prepare(&format!(
+            "SELECT {SECTION_COLUMNS} FROM sections ORDER BY sort_order, id"
+        ))
+        .map_err(storage_error)?;
+    collect_rows(&mut statement, [], None, section_from_row).map(|(sections, _)| sections)
+}
+
+/// Tags in name order; the flag says whether more exist beyond `limit`.
+pub(crate) fn list_tags(
+    tx: &Connection,
+    limit: Option<usize>,
+) -> Result<(Vec<Tag>, bool), RepositoryError> {
+    let mut statement = tx
+        .prepare(&format!(
+            "SELECT {TAG_COLUMNS} FROM tags ORDER BY name_normalized LIMIT ?1"
+        ))
+        .map_err(storage_error)?;
+    collect_rows(&mut statement, [fetch_limit(limit)], limit, tag_from_row)
+}
+
+/// Every template with its tag names, in two reads however many templates there are.
+pub(crate) fn list_templates(tx: &Connection) -> Result<Vec<Template>, RepositoryError> {
+    let mut statement = tx
+        .prepare(&format!(
+            "SELECT {TEMPLATE_COLUMNS} FROM templates ORDER BY sort_order, id"
+        ))
+        .map_err(storage_error)?;
+    let (mut templates, _) = collect_rows(&mut statement, [], None, template_from_row)?;
+    if templates.is_empty() {
+        return Ok(templates);
+    }
+    let mut statement = tx
+        .prepare(
+            "SELECT template_tags.template_id, tags.name FROM template_tags
+             JOIN tags ON tags.id = template_tags.tag_id
+             ORDER BY template_tags.template_id, tags.name_normalized",
+        )
+        .map_err(storage_error)?;
+    let (memberships, _) = collect_rows(&mut statement, [], None, |row| {
+        let template_id: String = row.get(0)?;
+        let name: String = row.get(1)?;
+        Ok((
+            parse_sql(template_id, TemplateId::parse)?,
+            parse_sql(name, |raw| TagName::new(raw))?,
+        ))
+    })?;
+    let mut names_by_template: std::collections::HashMap<TemplateId, Vec<TagName>> =
+        std::collections::HashMap::new();
+    for (template_id, name) in memberships {
+        names_by_template.entry(template_id).or_default().push(name);
+    }
+    for template in &mut templates {
+        template.tag_names = names_by_template.remove(&template.id).unwrap_or_default();
+    }
+    Ok(templates)
+}
+
+pub(crate) fn list_saved_filters(tx: &Connection) -> Result<Vec<SavedFilter>, RepositoryError> {
+    let mut statement = tx
+        .prepare(&format!(
+            "SELECT {SAVED_FILTER_COLUMNS} FROM saved_filters ORDER BY sort_order, id"
+        ))
+        .map_err(storage_error)?;
+    collect_rows(&mut statement, [], None, saved_filter_from_row).map(|(filters, _)| filters)
+}
+
 pub(crate) fn load_comment(tx: &Connection, id: CommentId) -> Result<Comment, RepositoryError> {
     tx.query_row(
         "SELECT id, task_id, content, created_at, updated_at FROM comments WHERE id = ?1",

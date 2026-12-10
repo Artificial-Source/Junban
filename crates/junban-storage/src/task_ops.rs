@@ -8,7 +8,7 @@ use junban_app::{
     RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope, TaskPatch, TemporalContext,
 };
 use junban_domain::{
-    MAX_BULK_IDS, NextOccurrenceRequest, OperationId, RecurrenceSource, SortOrder, Task,
+    MAX_BULK_IDS, NextOccurrenceRequest, OperationId, RecurrenceSource, SortOrder, TagId, Task,
     TaskActivityAction, TaskDraft, TaskId, TaskStatus, UncompleteOutcome, ValidationError,
     next_occurrence, resolve_recurrence_anchor, shift_occurrence_absolutes,
     validate_reorder_permutation, validate_task_tags, validate_unique_bulk_ids,
@@ -41,6 +41,11 @@ pub(super) enum Req<'a> {
     Capture {
         input: &'a str,
         today_default: bool,
+    },
+    /// A tag that the named capture operation created for its task.
+    CaptureTag {
+        capture_operation_id: OperationId,
+        tag_id: TagId,
     },
     CreateTask {
         draft: &'a TaskDraft,
@@ -135,7 +140,7 @@ fn create_draft_effect(
     now: Timestamp,
     revision: u64,
 ) -> Result<MutationEffect, RepositoryError> {
-    let settings = crate::settings_ops::load_settings_tx(tx)?;
+    let settings = crate::settings_ops::get_settings(tx)?;
     if draft.priority.is_none() {
         draft.priority = settings.task_defaults.default_priority;
     }
@@ -160,7 +165,7 @@ pub(super) fn capture_task(
         after_mutation_commit, cleanup_expired_receipts, mutate_in_transaction,
         read_receipt_response,
     };
-    use junban_domain::{HexColor, TagId, parse_quick_entry};
+    use junban_domain::{HexColor, parse_quick_entry};
     let now = clock.timestamp();
     let request = canonical_json(&Req::Capture {
         input,
@@ -226,7 +231,10 @@ pub(super) fn capture_task(
                 tag_events.push(mutate_in_transaction(
                     &tx,
                     child,
-                    canonical_json(&("capture_tag", op, id))?,
+                    canonical_json(&Req::CaptureTag {
+                        capture_operation_id: op,
+                        tag_id: id,
+                    })?,
                     now,
                     |tx, _| crate::catalog_ops::insert_tag_effect(tx, id, draft, now),
                 )?);
@@ -446,8 +454,6 @@ struct CompletePendingResult {
     generated_ids: Vec<TaskId>,
     post_tasks: Vec<Task>,
     activity: Vec<junban_domain::TaskActivity>,
-    #[allow(dead_code)]
-    seq: u32,
 }
 
 fn complete_pending_set(
@@ -532,7 +538,6 @@ fn complete_pending_set(
         generated_ids,
         post_tasks,
         activity,
-        seq,
     })
 }
 

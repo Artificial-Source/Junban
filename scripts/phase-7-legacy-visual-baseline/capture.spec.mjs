@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT_DIR =
   process.env.PHASE7_VISUAL_OUT ??
-  path.resolve(__dirname, "../../goals/rust-rewrite/evidence/phase-7-legacy-visual-baseline");
+  path.resolve(__dirname, "../../docs/rust-rewrite/evidence/phase-7-legacy-visual-baseline");
 
 const scenesPath = [
   path.join(__dirname, "scenes.json"),

@@ -21,25 +21,33 @@
   --color-warning: #ebcb8b;
   --color-on-warning: #2e3440;
   --color-error: #bf616a;
+  --color-error-hover: #c46e76;
+  --color-on-error: #0e1116;
+  --color-info: #81a1c1;
   --text-color-success: #d5edbd;
   --text-color-warning: #ffe5a3;
   --text-color-error: #ffd2d3;
+  --text-color-info: #c6dcf2;
   --color-priority-1: #bf616a;
   --color-priority-2: #ebcb8b;
   --color-priority-3: #b48ead;
   --color-priority-4: #b1bdd0;
-  --color-glass: rgba(46, 52, 64, 0.7);
-  --color-glass-border: rgba(216, 222, 233, 0.06);
+  --text-color-priority-1: #ffa5ac;
+  --text-color-priority-2: #ebcb8b;
+  --text-color-priority-3: #deb6d7;
+  --text-color-priority-4: #bfcbdf;
 }
 
+/* Nord keeps a chroma ceiling: at these lightness levels sRGB clipping of vivid accents drops
+   contrast on the Nord surfaces below 4.5:1. Muted accents follow their own chroma below it. */
 @supports (color: oklch(from red l c h)) {
   .nord {
-    --color-accent-hover: oklch(from var(--color-accent) 0.88 0.09 h);
-    --color-accent-action: oklch(from var(--color-accent) 0.82 0.1 h);
-    --color-accent-action-hover: oklch(from var(--color-accent) 0.88 0.09 h);
-    --color-accent-foreground: oklch(from var(--color-accent) 0.84 0.1 h);
-    --color-accent-foreground-hover: oklch(from var(--color-accent) 0.9 0.08 h);
-    --color-focus: oklch(from var(--color-accent) 0.84 0.1 h);
+    --color-accent-hover: oklch(from var(--color-accent) 0.88 min(c, 0.09) h);
+    --color-accent-action: oklch(from var(--color-accent) 0.82 min(c, 0.1) h);
+    --color-accent-action-hover: oklch(from var(--color-accent) 0.88 min(c, 0.09) h);
+    --color-accent-foreground: oklch(from var(--color-accent) 0.86 min(c, 0.1) h);
+    --color-accent-foreground-hover: oklch(from var(--color-accent) 0.9 min(c, 0.08) h);
+    --color-focus: oklch(from var(--color-accent) 0.84 min(c, 0.1) h);
     --color-on-accent: #2e3440;
     --color-on-accent-action: #2e3440;
   }

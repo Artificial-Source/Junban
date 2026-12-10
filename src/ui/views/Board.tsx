@@ -9,6 +9,7 @@ import type { TaskDto, ProjectDto, SectionDto, TagDto } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
 import { EmptyState } from "../components/EmptyState";
 import { useMenuMoveFocus } from "../hooks/useMenuMoveFocus";
+import { prioritySuffix } from "../lib/priorityLabel";
 
 interface BoardProps {
   project: ProjectDto;
@@ -395,7 +396,7 @@ function BoardCard({
         <button
           type="button"
           onClick={() => onSelect(task.id)}
-          aria-label={`Open task: ${task.title}`}
+          aria-label={`Open task: ${task.title}${prioritySuffix(task.priority)}`}
           className={`min-h-[44px] min-w-0 flex-1 rounded text-left text-sm wrap-anywhere focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus md:min-h-6 ${
             isCompleted ? "line-through text-on-surface-muted" : "text-on-surface"
           }`}

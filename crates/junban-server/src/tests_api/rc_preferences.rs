@@ -247,6 +247,23 @@ async fn workspace_fields_preserve_concurrent_planning_and_feature_edits() {
 }
 
 #[tokio::test]
+async fn a_new_profile_starts_on_the_standard_preset() {
+    let context = TestContext::new();
+    let (_, fresh) = get_json(&context, "/api/v1/settings").await;
+    assert_eq!(
+        fresh["visible_views"],
+        json!(["calendar", "completed", "stats", "someday"])
+    );
+    // Choosing Standard in "Set up workspace" changes nothing on a new profile.
+    let standard = json!({"fields":{"nudges_enabled":true,"eat_the_frog_enabled":false,"enabled_nudges":["overdue","approaching_deadline"]},"workflow":{"filters_enabled":false,"chords_enabled":false},"visible_views":["calendar","completed","stats","someday"]});
+    assert_eq!(patch(&context, standard).await.status(), StatusCode::OK);
+    let (_, chosen) = get_json(&context, "/api/v1/settings").await;
+    for section in ["visible_views", "workflow", "features", "planning"] {
+        assert_eq!(chosen[section], fresh[section], "{section}");
+    }
+}
+
+#[tokio::test]
 async fn theme_and_task_navigation_shortcuts_can_be_rebound() {
     let context = TestContext::new();
     let (_, settings) = get_json(&context, "/api/v1/settings").await;
@@ -295,7 +312,7 @@ async fn workflow_edits_preserve_other_switches_and_old_feature_clients() {
     let (_, current) = get_json(&context, "/api/v1/settings").await;
     assert_eq!(
         current["workflow"],
-        json!({"filters_enabled":false, "sections_enabled":true, "board_enabled":false, "duration_enabled":true,"deadlines_enabled":true,"comments_enabled":true,"chords_enabled":true})
+        json!({"filters_enabled":false, "sections_enabled":true, "board_enabled":false, "duration_enabled":true,"deadlines_enabled":true,"comments_enabled":true,"chords_enabled":initial["workflow"]["chords_enabled"]})
     );
     assert_eq!(current["visible_views"], json!([]));
     assert_eq!(current["frog_morning_only"], true);
@@ -382,6 +399,7 @@ async fn existing_profile_and_backup_keep_custom_choices_with_missing_preference
     assert_eq!(status, StatusCode::OK);
     assert_eq!(profile["appearance"]["theme"], "nord");
     assert_eq!(profile["workflow"]["filters_enabled"], true);
+    assert_eq!(profile["workflow"]["chords_enabled"], true);
     assert_eq!(
         profile["timeblocking"],
         json!({"columns":1,"grid_interval_minutes":15,"default_duration_minutes":30})

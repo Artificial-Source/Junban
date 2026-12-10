@@ -362,3 +362,25 @@ it("keeps the same focused Inbox draft and retry across a failed task-list refre
   expect(input.value).toBe("");
   expect(save).toHaveBeenCalledTimes(2);
 });
+
+it("says why the first Enter did not save when it beat the details preview", async () => {
+  parse.mockResolvedValue({
+    title: "Buy milk",
+    someday: false,
+    tag_names: [],
+    due_date: "2026-11-26",
+    tokens: [{ field: "due_date", start: 9, end: 17 }],
+  });
+  // The region exists before the hint, so assistive technology announces the change.
+  const status = container.querySelector('[role="status"][aria-live="polite"]')!;
+  expect(status.textContent).toBe("");
+  act(() => edit("Buy milk tomorrow"));
+  await act(async () => submit());
+  expect(save).not.toHaveBeenCalled();
+  expect(status.textContent).toBe("Check the details, then press Enter or Add task again.");
+  expect(input.getAttribute("aria-describedby")).toBe(status.firstElementChild!.id);
+
+  await act(async () => submit());
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(status.textContent).toBe("");
+});

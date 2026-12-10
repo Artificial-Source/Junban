@@ -106,12 +106,12 @@ export function LocalModelCard({
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium text-on-surface">{pkg.displayName}</span>
-          <span className="rounded bg-surface-tertiary px-1.5 py-0.5 text-[10px] text-on-surface-muted">
+          <span className="rounded bg-surface-tertiary px-1.5 py-0.5 text-[0.625rem] text-on-surface-muted">
             {pkg.engine.toUpperCase()}
           </span>
-          <span className="text-[10px] text-on-surface-muted">{formatBytes(total)}</span>
+          <span className="text-[0.625rem] text-on-surface-muted">{formatBytes(total)}</span>
           {selected && status === "ready" && (
-            <span className="rounded bg-accent-action/15 px-1.5 py-0.5 text-[10px] text-accent-foreground">
+            <span className="rounded bg-accent-action/15 px-1.5 py-0.5 text-[0.625rem] text-accent-foreground">
               Selected
             </span>
           )}
@@ -119,7 +119,7 @@ export function LocalModelCard({
         <p className="mt-0.5 truncate text-xs text-on-surface-muted">
           {pkg.repo} @ {pkg.revision.slice(0, 12)}
         </p>
-        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] text-on-surface-muted">
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[0.6875rem] text-on-surface-muted">
           <dt>License</dt>
           <dd className="text-on-surface-secondary">{pkg.license}</dd>
           <dt>Engine</dt>
@@ -151,7 +151,11 @@ export function LocalModelCard({
         )}
 
         {cardBusy && (
-          <p className="mt-2 text-[11px] text-on-surface-muted" role="status" aria-live="polite">
+          <p
+            className="mt-2 text-[0.6875rem] text-on-surface-muted"
+            role="status"
+            aria-live="polite"
+          >
             {progressLabel(progress) ?? "Working…"}
           </p>
         )}
@@ -162,7 +166,7 @@ export function LocalModelCard({
             <button
               type="button"
               onClick={() => void handleRemove()}
-              className="rounded bg-error px-2 py-0.5 text-xs text-white hover:bg-error/90"
+              className="rounded bg-error px-2 py-0.5 text-xs text-on-error hover:bg-error-hover"
             >
               Remove
             </button>

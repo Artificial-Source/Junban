@@ -3333,6 +3333,15 @@ impl Repository for SqliteRepository {
         mut_cmd!(self, EnsureAiResponseCurrent { run_id })
     }
 
+    fn prepare_ai_chat(
+        &self,
+        run: AiRunState,
+        setup: junban_app::AiChatSetup,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, junban_app::AiResponseSnapshot> {
+        mut_cmd!(self, PrepareAiChat { run, setup, now })
+    }
+
     fn reserve_daily_ai_response(
         &self,
         operation_id: OperationId,
@@ -4138,6 +4147,12 @@ enum Command {
     EnsureAiResponseCurrent {
         run_id: AiRunId,
         reply: oneshot::Sender<Result<(), RepositoryError>>,
+    },
+    PrepareAiChat {
+        run: AiRunState,
+        setup: junban_app::AiChatSetup,
+        now: Timestamp,
+        reply: oneshot::Sender<Result<junban_app::AiResponseSnapshot, RepositoryError>>,
     },
     ReserveDailyAiResponse {
         operation_id: OperationId,
@@ -5565,6 +5580,14 @@ fn run_worker(
             }
             Command::EnsureAiResponseCurrent { run_id, reply } => {
                 let _ = reply.send(ai_ops::ensure_ai_response_current(connection, run_id));
+            }
+            Command::PrepareAiChat {
+                run,
+                setup,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(ai_ops::prepare_ai_chat(connection, run, setup, now));
             }
             Command::ReserveDailyAiResponse {
                 operation_id,

@@ -16,8 +16,8 @@ use junban_ai::{
     ProviderError, ProviderKind, SecretString, ToolCall, descriptor,
 };
 use junban_app::{
-    AppError, CancelAiResponseRequest, FinishAiResponseRequest, PreparedAiResponse,
-    ProposeAiApprovalRequest, UpsertAiMessageRequest, UpsertAiRunStateRequest,
+    AiChatSetup, AiChatTurnMode, AiResponseSnapshot, AppError, CancelAiResponseRequest,
+    FinishAiResponseRequest, ProposeAiApprovalRequest, UpsertAiMessageRequest,
 };
 use junban_domain::{
     AI_ASSISTANT_TEXT_BYTES_MAX, AiMessage, AiMessageContent, AiMessageRole, AiMessageStatus,
@@ -316,7 +316,7 @@ pub(crate) async fn start_prepared_response<F>(
     prepare: F,
 ) -> Result<AiSse, ApiError>
 where
-    F: std::future::Future<Output = Result<PreparedAiResponse, AppError>> + Send + 'static,
+    F: Future<Output = Result<AiResponseSnapshot, AppError>> + Send + 'static,
 {
     let (sender, receiver) = permit.channel();
     let (ready_sender, ready_receiver) = tokio::sync::oneshot::channel();
@@ -373,6 +373,13 @@ where
                 .await;
                 let _ = ready_sender.send(match result {
                     Ok(_) => Ok(permit),
+                    Err(AppError::Busy) => Err(ApiError::new(
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                        "ai_response_incomplete",
+                        "The conversation was saved, but the AI response could not start. Check the conversation before retrying.",
+                        false,
+                        &setup_request_id,
+                    )),
                     Err(error) => Err(ApiError::from_app(error, &setup_request_id)),
                 });
                 drop(serial);
@@ -459,30 +466,22 @@ pub(crate) async fn start_response(
         .map_err(|error| ApiError::from_app(error, request_id))?;
 
     match state.service.get_ai_run_state(identity.run_id).await {
-        Ok(run) => {
-            verify_user_receipt(
-                &state,
+        Ok(_) => {
+            let snapshot = prepare_user_turn(
+                &state.service,
                 identity,
                 session_id,
-                &body.message,
+                body.message,
                 focused_task_id,
-                request_id,
+                AiChatTurnMode::VerifyUserReceipt,
             )
-            .await?;
-            validate_run_identity(&run, identity, session_id, request_id)?;
-            if !run.state.is_terminal() {
-                if state
-                    .ai_runtime()
-                    .is_active_generation(identity.run_id, RUN_GENERATION)
-                {
-                    return Err(active_duplicate(request_id));
-                }
-                let run = reconcile_inactive_response(&state, identity, &run)
-                    .await
-                    .map_err(|error| ApiError::from_app(error, request_id))?;
-                return replay_response(&state, identity, run, permit, serial, request_id).await;
-            }
-            return replay_response(&state, identity, run, permit, serial, request_id).await;
+            .await
+            .map_err(|error| ApiError::from_app(error, request_id))?;
+            validate_run_identity(&snapshot.run, identity, session_id, request_id)?;
+            return resume_prepared_response(
+                &state, identity, snapshot, permit, serial, request_id,
+            )
+            .await;
         }
         Err(AppError::NotFound) => {}
         Err(error) => return Err(ApiError::from_app(error, request_id)),
@@ -493,25 +492,26 @@ pub(crate) async fn start_response(
     // deterministic preflight, and reconcile without provider admission or egress.
     match state.service.get_ai_message(identity.user_message_id).await {
         Ok(_) => {
-            verify_user_receipt(
-                &state,
+            let prepared = prepare_user_turn(
+                &state.service,
                 identity,
                 session_id,
-                &body.message,
+                body.message,
                 focused_task_id,
-                request_id,
+                AiChatTurnMode::RecoverPartial {
+                    cancel_operation_id: identity.finish_operation_id,
+                },
             )
-            .await?;
-            persist_assistant_placeholder(&state, identity, session_id)
-                .await
-                .map_err(|error| ApiError::from_app(error, request_id))?;
-            let running = persist_running(&state, identity, session_id)
-                .await
-                .map_err(|error| ApiError::from_app(error, request_id))?;
-            let run = reconcile_inactive_response(&state, identity, &running)
-                .await
-                .map_err(|error| ApiError::from_app(error, request_id))?;
-            return replay_response(&state, identity, run, permit, serial, request_id).await;
+            .await
+            .map_err(|error| ApiError::from_app(error, request_id))?;
+            return replay_response(
+                identity,
+                prepared.run,
+                prepared.assistant_message,
+                permit,
+                serial,
+                request_id,
+            );
         }
         Err(AppError::NotFound) => {}
         Err(error) => return Err(ApiError::from_app(error, request_id)),
@@ -532,121 +532,37 @@ pub(crate) async fn start_response(
     )
     .await?;
 
-    persist_user(&state, identity, session_id, &body.message, focused_task_id)
-        .await
-        .map_err(|error| ApiError::from_app(error, request_id))?;
-    persist_assistant_placeholder(&state, identity, session_id)
-        .await
-        .map_err(|error| ApiError::from_app(error, request_id))?;
-    let running = persist_running(&state, identity, session_id)
-        .await
-        .map_err(|error| ApiError::from_app(error, request_id))?;
-
-    let guard = match state
-        .ai_runtime()
-        .admit_run(identity.run_id, RUN_GENERATION)
-    {
-        Ok(guard) => guard,
-        Err(_) => {
-            finish_response(
-                &state.service,
+    let service = state.service.clone();
+    start_prepared_response(
+        state,
+        request_id.clone(),
+        identity,
+        permit,
+        serial,
+        provider,
+        async move {
+            prepare_user_turn(
+                &service,
                 identity,
-                identity.finish_operation_id,
-                &running,
-                AiRunPhase::Failed,
-                AiMessageContent::text("").expect("empty assistant content is valid"),
+                session_id,
+                body.message,
+                focused_task_id,
+                AiChatTurnMode::Start,
             )
             .await
-            .map_err(|error| ApiError::from_app(error, request_id))?;
-            let run = state
-                .service
-                .get_ai_run_state(identity.run_id)
-                .await
-                .map_err(|error| ApiError::from_app(error, request_id))?;
-            return replay_response(&state, identity, run, permit, serial, request_id).await;
-        }
-    };
-    let (sender, receiver) = permit.channel();
-    let runtime = Arc::clone(state.ai_runtime());
-    let cancel = Some((Arc::clone(&runtime), identity.run_id));
-    let durable = DurableRun {
-        service: state.service.clone(),
-        identity,
-        running,
-    };
-    // Generation cannot start until the full preflight/persistence/admission
-    // sequence releases the same permit used by AI reconfiguration.
-    drop(serial);
-    tokio::spawn(orchestrate(durable, guard, provider, runtime, sender));
-
-    Ok(permit.response(receiver, cancel))
+        },
+    )
+    .await
 }
 
-async fn verify_user_receipt(
-    state: &ServerState,
+async fn prepare_user_turn(
+    service: &crate::sse::AppService,
     identity: AiResponseIdentity,
     session_id: AiSessionId,
-    message: &str,
+    message: String,
     focused_task_id: Option<TaskId>,
-    request_id: &RequestId,
-) -> Result<(), ApiError> {
-    persist_user(state, identity, session_id, message, focused_task_id)
-        .await
-        .map(|_| ())
-        .map_err(|error| ApiError::from_app(error, request_id))
-}
-
-async fn persist_user(
-    state: &ServerState,
-    identity: AiResponseIdentity,
-    session_id: AiSessionId,
-    message: &str,
-    focused_task_id: Option<TaskId>,
-) -> Result<junban_app::CommittedMutation, AppError> {
-    let mut content = AiMessageContent::text(message.to_owned())?;
-    content.focused_task_id = focused_task_id;
-    state
-        .service
-        .upsert_ai_message(
-            identity.user_message_operation_id,
-            UpsertAiMessageRequest {
-                message_id: identity.user_message_id,
-                session_id,
-                turn_id: identity.turn_id,
-                role: AiMessageRole::User,
-                status: AiMessageStatus::Completed,
-                content,
-            },
-        )
-        .await
-}
-
-async fn persist_assistant_placeholder(
-    state: &ServerState,
-    identity: AiResponseIdentity,
-    session_id: AiSessionId,
-) -> Result<junban_app::CommittedMutation, AppError> {
-    state
-        .service
-        .upsert_ai_message(
-            identity.assistant_start_operation_id,
-            UpsertAiMessageRequest {
-                message_id: identity.assistant_message_id,
-                session_id,
-                turn_id: identity.turn_id,
-                role: AiMessageRole::Assistant,
-                status: AiMessageStatus::Streaming,
-                content: AiMessageContent::text("")?,
-            },
-        )
-        .await
-}
-
-async fn persist_running(
-    state: &ServerState,
-    identity: AiResponseIdentity,
-    session_id: AiSessionId,
-) -> Result<AiRunState, AppError> {
+    mode: AiChatTurnMode,
+) -> Result<AiResponseSnapshot, AppError> {
     let now = Timestamp::now();
     let running = AiRunState {
         run_id: identity.run_id,
@@ -659,16 +575,20 @@ async fn persist_running(
         created_at: now,
         updated_at: now,
     };
-    state
-        .service
-        .upsert_ai_run_state(
-            identity.running_run_operation_id,
-            UpsertAiRunStateRequest {
-                state: running.clone(),
+    service
+        .prepare_ai_chat(
+            running,
+            AiChatSetup::UserTurn {
+                user_message_id: identity.user_message_id,
+                user_operation_id: identity.user_message_operation_id,
+                assistant_operation_id: identity.assistant_start_operation_id,
+                run_operation_id: identity.running_run_operation_id,
+                message,
+                focused_task_id,
+                mode,
             },
         )
-        .await?;
-    Ok(running)
+        .await
 }
 
 fn validate_run_identity(
@@ -691,62 +611,75 @@ fn validate_run_identity(
 async fn reconcile_inactive_response(
     state: &ServerState,
     identity: AiResponseIdentity,
-    running: &AiRunState,
-) -> Result<AiRunState, AppError> {
-    let assistant = state
-        .service
-        .get_ai_message(identity.assistant_message_id)
-        .await
-        .map_err(|error| match error {
-            AppError::NotFound => AppError::Conflict,
-            other => other,
-        })?;
-    if assistant.id != identity.assistant_message_id
-        || assistant.session_id != running.session_id
-        || assistant.turn_id != identity.turn_id
-        || assistant.role != AiMessageRole::Assistant
-        || assistant.status != AiMessageStatus::Streaming
+    run: AiRunState,
+    permit: AiStreamPermit,
+    serial: tokio::sync::OwnedMutexGuard<()>,
+    request_id: &RequestId,
+    prior_write: bool,
+) -> Result<AiSse, ApiError> {
+    if state
+        .ai_runtime()
+        .is_active_generation(identity.run_id, RUN_GENERATION)
     {
-        return Err(AppError::Conflict);
+        return Err(active_duplicate(request_id));
     }
-    finish_response(
-        &state.service,
+    validate_run_identity(&run, identity, run.session_id, request_id)?;
+    let prepared = state.service.prepare_ai_chat(run, AiChatSetup::CancelInactive {
+        operation_id: identity.finish_operation_id,
+    }).await.map_err(|error| match error {
+        AppError::Busy if prior_write => ApiError::new(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "ai_response_incomplete",
+            "The conversation was saved, but the interrupted response could not be recovered. Check the conversation before retrying.",
+            false,
+            request_id,
+        ),
+        other => ApiError::from_app(other, request_id),
+    })?;
+    replay_response(
         identity,
-        identity.finish_operation_id,
-        running,
-        AiRunPhase::Cancelled,
-        assistant.content,
+        prepared.run,
+        prepared.assistant_message,
+        permit,
+        serial,
+        request_id,
     )
-    .await?;
-    state.service.get_ai_run_state(identity.run_id).await
 }
 
 pub(crate) async fn resume_prepared_response(
     state: &ServerState,
     identity: AiResponseIdentity,
-    mut run: AiRunState,
+    prepared: AiResponseSnapshot,
     permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
     request_id: &RequestId,
 ) -> Result<Sse<KeepAliveStream<AiResponseStream>>, ApiError> {
-    if !run.state.is_terminal() {
-        if state
-            .ai_runtime()
-            .is_active_generation(identity.run_id, RUN_GENERATION)
-        {
-            return Err(active_duplicate(request_id));
-        }
-        run = reconcile_inactive_response(state, identity, &run)
-            .await
-            .map_err(|error| ApiError::from_app(error, request_id))?;
+    if !prepared.run.state.is_terminal() {
+        return reconcile_inactive_response(
+            state,
+            identity,
+            prepared.run,
+            permit,
+            serial,
+            request_id,
+            prepared.newly_committed,
+        )
+        .await;
     }
-    replay_response(state, identity, run, permit, serial, request_id).await
+    replay_response(
+        identity,
+        prepared.run,
+        prepared.assistant_message,
+        permit,
+        serial,
+        request_id,
+    )
 }
 
-async fn replay_response(
-    state: &ServerState,
+fn replay_response(
     identity: AiResponseIdentity,
     run: AiRunState,
+    assistant: AiMessage,
     permit: AiStreamPermit,
     serial: tokio::sync::OwnedMutexGuard<()>,
     request_id: &RequestId,
@@ -758,11 +691,6 @@ async fn replay_response(
     {
         return Err(replay_unavailable(request_id));
     }
-    let assistant = state
-        .service
-        .get_ai_message(identity.assistant_message_id)
-        .await
-        .map_err(|_| replay_unavailable(request_id))?;
     validate_replay_message(&assistant, &run, identity, request_id)?;
     let (sender, receiver) = permit.channel();
     drop(serial);
@@ -2204,13 +2132,17 @@ pub(crate) async fn run_provider_fixture(
     )
     .await
     .unwrap();
-    persist_user(state, identity, session_id, message, None)
-        .await
-        .unwrap();
-    persist_assistant_placeholder(state, identity, session_id)
-        .await
-        .unwrap();
-    let running = persist_running(state, identity, session_id).await.unwrap();
+    let running = prepare_user_turn(
+        &state.service,
+        identity,
+        session_id,
+        message.to_owned(),
+        None,
+        AiChatTurnMode::Start,
+    )
+    .await
+    .unwrap()
+    .run;
     let guard = state
         .ai_runtime()
         .admit_run(identity.run_id, RUN_GENERATION)

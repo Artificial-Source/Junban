@@ -121,14 +121,14 @@ async fn daily_briefing_is_assistant_only_and_replays_after_disable() {
         .unwrap();
     let operation = Uuid::now_v7().to_string();
     let uri = format!("/api/v1/ai/sessions/{session_id}/daily-briefing");
-    let response = context
-        .request(
-            operation_header_key(authenticated(Method::POST, &uri), &operation)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from("{}"))
-                .unwrap(),
-        )
-        .await;
+    let response = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(authenticated(Method::POST, &uri), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap(),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let streamed = response_bytes(response).await;
     assert_eq!(
@@ -295,14 +295,14 @@ async fn regenerate_rewrites_the_turn_and_exactly_replays_without_provider() {
         "/api/v1/ai/sessions/{session_id}/messages/{}/regenerate",
         original_identity.assistant_message_id
     );
-    let regenerated = context
-        .request(
-            operation_header_key(authenticated(Method::POST, &action_uri), &action_operation)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from("{}"))
-                .unwrap(),
-        )
-        .await;
+    let regenerated = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(authenticated(Method::POST, &action_uri), &action_operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap(),
+    )
+    .await;
     assert_eq!(regenerated.status(), StatusCode::OK);
     assert_eq!(
         ai_sse_envelopes(&response_bytes(regenerated).await)

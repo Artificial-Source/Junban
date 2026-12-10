@@ -6302,14 +6302,15 @@ async fn ai_response_post_start_admission_failure_is_durable_failed_sse() {
     let identity =
         crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
     let uri = format!("/api/v1/ai/sessions/{session}/responses");
-    let response = context
-        .request(
-            operation_header_key(authenticated(Method::POST, &uri), &operation)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({"message":"No capacity"}).to_string()))
-                .unwrap(),
-        )
-        .await;
+    let response = request_with_full_storage_after_matching_commit(
+        &context,
+        operation_header_key(authenticated(Method::POST, &uri), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"No capacity"}).to_string()))
+            .unwrap(),
+        move |event| event.operation_id == identity.finish_operation_id,
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let envelopes = ai_sse_envelopes(&response_bytes(response).await);
     assert_eq!(envelopes.last().unwrap()["type"], "run_failed");
@@ -6349,6 +6350,31 @@ async fn ai_response_post_start_admission_failure_is_durable_failed_sse() {
         "run_failed"
     );
     assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+    let blocked = OperationId::new();
+    let request = operation_header_key(authenticated(Method::POST, &uri), &blocked.to_string())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"message":"Saved before admission"}).to_string(),
+        ))
+        .unwrap();
+    let response = request_with_full_storage_after_commit(&context, request).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(response).await["error"]["code"],
+        "ai_response_incomplete"
+    );
+    let saved = crate::ai_identity::AiResponseIdentity::derive(blocked);
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_ai_message(saved.user_message_id)
+            .await
+            .unwrap()
+            .content
+            .text,
+        "Saved before admission"
+    );
     drop(guards);
 }
 
@@ -6367,20 +6393,20 @@ async fn ai_response_preflight_boundaries_reconcile_without_provider_egress() {
         let identity =
             crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
         seed_ai_response_preflight(&context, session_id, identity, stage).await;
-        let response = context
-            .request(
-                operation_header_key(
-                    authenticated(
-                        Method::POST,
-                        &format!("/api/v1/ai/sessions/{session}/responses"),
-                    ),
-                    &operation,
-                )
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({"message":"Recover me"}).to_string()))
-                .unwrap(),
+        let response = request_with_full_storage_after_commit(
+            &context,
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session}/responses"),
+                ),
+                &operation,
             )
-            .await;
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"Recover me"}).to_string()))
+            .unwrap(),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK, "stage {stage}");
         let envelopes = ai_sse_envelopes(&response_bytes(response).await);
         assert_eq!(envelopes.last().unwrap()["type"], "run_cancelled");
@@ -6406,6 +6432,75 @@ async fn ai_response_preflight_boundaries_reconcile_without_provider_egress() {
         );
     }
     assert!(!context.state.ai_runtime().has_runtime());
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+}
+
+#[tokio::test]
+async fn terminal_ai_response_replays_when_renewing_the_user_receipt_fills_storage() {
+    let context = TestContext::new();
+    let created = mutate_json(
+        &context,
+        Method::POST,
+        "/api/v1/ai/sessions",
+        json!({"title":"Old turn"}),
+        None,
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let session =
+        junban_domain::AiSessionId::parse(json(created).await["session"]["id"].as_str().unwrap())
+            .unwrap();
+    let operation = OperationId::new();
+    let identity = crate::ai_identity::AiResponseIdentity::derive(operation);
+    // A terminal conversation can outlive its user-message receipt. Leave the rows but
+    // seed under another receipt rather than aging the profile or changing its clock.
+    seed_ai_response_preflight(
+        &context,
+        session,
+        crate::ai_identity::AiResponseIdentity {
+            user_message_operation_id: OperationId::new(),
+            ..identity
+        },
+        3,
+    )
+    .await;
+    context
+        .state
+        .service
+        .finish_ai_response(
+            identity.finish_operation_id,
+            junban_app::FinishAiResponseRequest {
+                assistant_message_id: identity.assistant_message_id,
+                session_id: session,
+                turn_id: identity.turn_id,
+                run_id: identity.run_id,
+                generation: 1,
+                message_status: junban_domain::AiMessageStatus::Completed,
+                content: junban_domain::AiMessageContent::text("Original answer").unwrap(),
+                run_phase: junban_domain::AiRunPhase::Completed,
+                dispatch_operation_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let response = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(
+            authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/sessions/{session}/responses"),
+            ),
+            &operation.to_string(),
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"message":"Recover me"}).to_string()))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let events = ai_sse_envelopes(&response_bytes(response).await);
+    assert_eq!(events[1]["payload"]["text"], "Original answer");
+    assert_eq!(events.last().unwrap()["type"], "run_completed");
     assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
 }
 
@@ -6926,14 +7021,14 @@ async fn ai_completed_replay_is_exact_after_restart_without_runtime_or_provider_
     let operation = Uuid::now_v7().to_string();
     let uri = format!("/api/v1/ai/sessions/{session_id}/responses");
     let body = json!({"message":"Persist this"}).to_string();
-    let response = context
-        .request(
-            operation_header_key(authenticated(Method::POST, &uri), &operation)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(body.clone()))
-                .unwrap(),
-        )
-        .await;
+    let response = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(authenticated(Method::POST, &uri), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.clone()))
+            .unwrap(),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let completed = ai_sse_envelopes(&response_bytes(response).await);
     assert_eq!(completed.last().unwrap()["type"], "run_completed");

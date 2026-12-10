@@ -907,10 +907,7 @@ async fn a_full_queue_bounds_the_wait_and_plugin_callbacks_never_wait() {
         .create_task(operation(), TaskId::new(), draft("Refused"), now())
         .await;
     assert!(started.elapsed() >= QUEUE_WAIT);
-    assert!(matches!(
-        refused,
-        Err(RepositoryError::Storage(message)) if message == "database worker queue is full"
-    ));
+    assert!(matches!(refused, Err(RepositoryError::Busy)));
 
     // Plugin callbacks have their own deadlines, so they must not wait at all.
     let started = std::time::Instant::now();
@@ -922,10 +919,7 @@ async fn a_full_queue_bounds_the_wait_and_plugin_callbacks_never_wait() {
     ))
     .await;
     assert!(started.elapsed() < QUEUE_WAIT / 4);
-    assert!(matches!(
-        refused,
-        Err(RepositoryError::Storage(message)) if message == "database worker queue is full"
-    ));
+    assert!(matches!(refused, Err(RepositoryError::Busy)));
 
     release.send(()).unwrap();
     blocker.await.unwrap();

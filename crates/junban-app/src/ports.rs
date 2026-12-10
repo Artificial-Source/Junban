@@ -17,13 +17,13 @@ use junban_domain::{
 use crate::{
     AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
     AiSecretBytes, AiSessionCursor, AiSessionListPage, AnalysisTaskScope, BulkAction,
-    CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat, MoveTarget,
-    PluginQueryRepository, PluginRepository, PreparedAiResponse, ProjectDraft, ProjectListPage,
-    ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, RepositoryError,
-    ReserveDailyAiResponseRequest, RewriteAiResponseRequest, SavedFilterDraft, SavedFilterPatch,
-    SectionDraft, SectionPatch, StagedFile, TagDraft, TagListPage, TagPatch, TaskListAsOf,
-    TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch, TemporalContext,
-    TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
+    CaptureDefaults, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat,
+    MoveTarget, PluginQueryRepository, PluginRepository, PreparedAiResponse, ProjectDraft,
+    ProjectListPage, ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
+    RepositoryError, ReserveDailyAiResponseRequest, RewriteAiResponseRequest, SavedFilterDraft,
+    SavedFilterPatch, SectionDraft, SectionPatch, StagedFile, TagDraft, TagListPage, TagPatch,
+    TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
+    TemporalContext, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
     TimeblockingRangeQuery,
 };
 
@@ -53,7 +53,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         &self,
         operation_id: OperationId,
         input: String,
-        today_default: bool,
+        defaults: CaptureDefaults,
         clock: jiff::ZonedDateTime,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 

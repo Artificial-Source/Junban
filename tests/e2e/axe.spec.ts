@@ -190,7 +190,7 @@ test("keyboard: task input is focusable and operable", async ({ page }) => {
     page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
-        new URL(response.url()).pathname === "/api/v1/tasks",
+        new URL(response.url()).pathname === "/api/v1/tasks/capture",
     ),
     input.press("Enter"),
   ]);

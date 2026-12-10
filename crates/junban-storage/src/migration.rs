@@ -5381,7 +5381,12 @@ INSERT INTO task_activity(
         let capture = OperationId::new();
         let clock = Timestamp::now().to_zoned_datetime(TimeZone::UTC);
         let created = repo
-            .capture_task(capture, CAPTURE_INPUT.into(), false, clock)
+            .capture_task(
+                capture,
+                CAPTURE_INPUT.into(),
+                junban_app::CaptureDefaults::default(),
+                clock,
+            )
             .await
             .unwrap();
         (capture, created.task().unwrap().tag_ids[0])
@@ -5468,7 +5473,12 @@ INSERT INTO task_activity(
         assert_eq!(original_receipts(&db.open()), repaired);
         let clock = Timestamp::now().to_zoned_datetime(TimeZone::UTC);
         let replay = repo
-            .capture_task(capture, CAPTURE_INPUT.into(), false, clock)
+            .capture_task(
+                capture,
+                CAPTURE_INPUT.into(),
+                junban_app::CaptureDefaults::default(),
+                clock,
+            )
             .await
             .unwrap();
         assert_eq!(replay.task().unwrap().tag_ids, vec![tag]);

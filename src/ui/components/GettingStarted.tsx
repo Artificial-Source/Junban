@@ -1,8 +1,7 @@
 import { SettingsStatusBanner } from "../views/settings/settingsComponents";
 import { useSettingsSave } from "../views/settings/useSettingsSave";
+import { QUICK_ENTRY_EXAMPLES } from "../lib/quickEntryExamples";
 import { WorkspaceSetup } from "./WorkspaceSetup";
-
-const EXAMPLES = ["Return library books tomorrow p2", "Water herbs every week"];
 
 interface GettingStartedProps {
   onChooseExample: (text: string) => void;
@@ -25,7 +24,7 @@ export function GettingStarted({
         Your tasks are saved on the computer running Junban. No account needed.
       </p>
       <div className="mt-2 flex flex-col gap-2 md:flex-row md:flex-wrap">
-        {EXAMPLES.map((text) => (
+        {QUICK_ENTRY_EXAMPLES.map((text) => (
           <button
             key={text}
             type="button"

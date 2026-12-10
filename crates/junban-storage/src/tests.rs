@@ -4,9 +4,9 @@ use std::{fs, path::PathBuf};
 
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use junban_app::{
-    BulkAction, EventCatchUp, MoveTarget, OrderAnchor, ProjectDraft, ReorderScope, Repository,
-    RepositoryError, SectionDraft, TagDraft, TaskListAsOf, TaskPatch, TemplateApply, TemplateDraft,
-    TemporalContext,
+    BulkAction, CaptureDefaults, EventCatchUp, MoveTarget, OrderAnchor, ProjectDraft, ReorderScope,
+    Repository, RepositoryError, SectionDraft, TagDraft, TaskListAsOf, TaskPatch, TemplateApply,
+    TemplateDraft, TemporalContext,
 };
 use junban_domain::{
     CommentBody, CommentId, DEFAULT_REMINDER_LEASE_SECS, EntityName, EstimatedMinutes, HexColor,
@@ -36,6 +36,13 @@ impl Drop for TestDir {
 
 fn operation() -> OperationId {
     OperationId::parse(&Uuid::new_v4().to_string()).unwrap()
+}
+
+fn on_today() -> CaptureDefaults {
+    CaptureDefaults {
+        today_default: true,
+        ..CaptureDefaults::default()
+    }
 }
 
 fn now() -> Timestamp {
@@ -105,7 +112,7 @@ async fn capture_replays_original_task_and_tag_after_midnight_and_can_undo() {
         .to_zoned_datetime(TimeZone::UTC);
     let input = "Review proposal #followup today";
     let first = repo
-        .capture_task(op, input.into(), false, before)
+        .capture_task(op, input.into(), CaptureDefaults::default(), before)
         .await
         .unwrap();
     let tag = first.task().unwrap().tag_ids[0];
@@ -121,7 +128,7 @@ async fn capture_replays_original_task_and_tag_after_midnight_and_can_undo() {
     .await
     .unwrap();
     let replay = repo
-        .capture_task(op, input.into(), false, after.clone())
+        .capture_task(op, input.into(), CaptureDefaults::default(), after.clone())
         .await
         .unwrap();
     assert_eq!(first, replay);
@@ -129,9 +136,14 @@ async fn capture_replays_original_task_and_tag_after_midnight_and_can_undo() {
     assert_eq!(task.due_date.unwrap().to_string(), "2026-07-28");
     assert_eq!(repo.list_catalog().await.unwrap().tags.len(), 1);
     assert_eq!(
-        repo.capture_task(op, "Different".into(), false, after.clone())
-            .await
-            .unwrap_err(),
+        repo.capture_task(
+            op,
+            "Different".into(),
+            CaptureDefaults::default(),
+            after.clone()
+        )
+        .await
+        .unwrap_err(),
         RepositoryError::IdempotencyMismatch
     );
     repo.undo(op, operation(), after.timestamp()).await.unwrap();
@@ -157,14 +169,14 @@ async fn rejected_capture_does_not_leave_a_tag_or_poison_the_receipt() {
     let op = operation();
     let input = "Add indexes #storage";
     assert!(
-        repo.capture_task(op, input.into(), true, clock.clone())
+        repo.capture_task(op, input.into(), on_today(), clock.clone())
             .await
             .is_err()
     );
     assert!(repo.list_catalog().await.unwrap().tags.is_empty());
     db.execute_batch("DROP TRIGGER reject_task").unwrap();
     let saved = repo
-        .capture_task(op, input.into(), true, clock.clone())
+        .capture_task(op, input.into(), on_today(), clock.clone())
         .await
         .unwrap();
     assert_eq!(saved.task().unwrap().due_date, Some(clock.date()));
@@ -185,7 +197,14 @@ async fn capture_matches_one_project_ignoring_case_and_rejects_a_shared_or_missi
             .unwrap();
         ids.push(id);
     }
-    let capture = |input: &str| repo.capture_task(operation(), input.into(), false, clock.clone());
+    let capture = |input: &str| {
+        repo.capture_task(
+            operation(),
+            input.into(),
+            CaptureDefaults::default(),
+            clock.clone(),
+        )
+    };
 
     let saved = capture("Lire +éCOLE").await.unwrap();
     assert_eq!(saved.task().unwrap().project_id, Some(ids[0]));
@@ -205,6 +224,80 @@ async fn capture_matches_one_project_ignoring_case_and_rejects_a_shared_or_missi
         })
     );
     assert!(repo.list_catalog().await.unwrap().tags.is_empty());
+}
+
+#[tokio::test]
+async fn capture_fills_only_what_the_text_leaves_out() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let clock = now().to_zoned_datetime(TimeZone::UTC);
+    let mut ids = Vec::new();
+    for name in ["Home", "Work"] {
+        let id = ProjectId::new();
+        repo.create_project(operation(), id, project_draft(name), now())
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let viewing_home = CaptureDefaults {
+        project_id: Some(ids[0]),
+        ..on_today()
+    };
+    let capture =
+        |input: &str| repo.capture_task(operation(), input.into(), viewing_home, clock.clone());
+
+    // Someday is a flag, not a date: Today's box still puts the task on today.
+    let plain = capture("Water plants someday").await.unwrap();
+    let plain = plain.task().unwrap();
+    assert_eq!(plain.due_date, Some(clock.date()));
+    assert!(plain.someday);
+    assert_eq!(plain.project_id, Some(ids[0]));
+
+    let named = capture("Plan launch +work tomorrow").await.unwrap();
+    let named = named.task().unwrap();
+    assert_eq!(named.due_date, Some(clock.date().tomorrow().unwrap()));
+    assert_eq!(named.project_id, Some(ids[1]));
+}
+
+#[tokio::test]
+async fn capture_refuses_a_day_nobody_reviewed_but_still_replays_a_saved_one() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let reviewed = now().to_zoned_datetime(TimeZone::UTC);
+    let next_day = "2026-07-29T00:00:01Z"
+        .parse::<Timestamp>()
+        .unwrap()
+        .to_zoned_datetime(TimeZone::UTC);
+    let defaults = CaptureDefaults {
+        expected_as_of_date: Some(reviewed.date()),
+        ..on_today()
+    };
+    let input = "Call the dentist";
+    let op = operation();
+    let saved = repo
+        .capture_task(op, input.into(), defaults, reviewed)
+        .await
+        .unwrap();
+    assert_eq!(
+        repo.capture_task(op, input.into(), defaults, next_day.clone())
+            .await
+            .unwrap(),
+        saved
+    );
+    assert_eq!(
+        repo.capture_task(operation(), input.into(), defaults, next_day.clone())
+            .await,
+        Err(RepositoryError::Validation(ValidationError::Invalid {
+            field: "expected_as_of_date",
+            reason: "the owner's day has changed since it was reviewed",
+        }))
+    );
+    assert_eq!(
+        view_titles(&repo, TaskViewPreset::Today, next_day.date()).await,
+        [input]
+    );
 }
 
 #[tokio::test]

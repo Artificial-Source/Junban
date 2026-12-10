@@ -48,7 +48,7 @@ test("a write before live updates connect keeps its draft and a deliberate new s
   const taskRequests: Array<{ key: string | undefined; body: string | null }> = [];
   const receipts: MutationResponse[] = [];
   await page.route(stream, (route) => route.abort());
-  await page.route("**/api/v1/tasks", async (route) => {
+  await page.route("**/api/v1/tasks/capture", async (route) => {
     const request = route.request();
     if (request.method() !== "POST") return route.continue();
     taskRequests.push({ key: request.headers()["idempotency-key"], body: request.postData() });
@@ -112,7 +112,7 @@ test("a denied write is not a sign-out, and an interruption before commit preser
   const title = "Water the fern";
   await draft.fill(title);
   let attempts = 0;
-  await page.route("**/api/v1/tasks", async (route) => {
+  await page.route("**/api/v1/tasks/capture", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     if (++attempts > 1) return route.abort("connectionrefused");
     await route.fulfill({

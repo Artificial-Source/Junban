@@ -62,7 +62,7 @@ LOAD_BUSY_PER_CPU = 0.75
 # authoritative claim. Preliminary runs still record the observed load.
 DEFAULT_ARTIFACT_ROOT = Path("target/phase6-disabled-matched")
 DEFAULT_EVIDENCE = Path(
-    "goals/rust-rewrite/evidence/phase-6-disabled-matched-release.json"
+    "docs/rust-rewrite/evidence/phase-6-disabled-matched-release.json"
 )
 
 # Paths/substrings that must not appear in the disabled Phase 1 request set or

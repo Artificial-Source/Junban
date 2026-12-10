@@ -3250,6 +3250,320 @@
         ]
       }
     },
+    "/api/v1/backup/automatic": {
+      "get": {
+        "tags": ["routes::automatic_backups"],
+        "operationId": "get_automatic_backups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomaticBackupsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "put": {
+        "tags": ["routes::automatic_backups"],
+        "operationId": "set_automatic_backups",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID operation id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAutomaticBackupsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomaticBackupsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": ["routes::automatic_backups"],
+        "operationId": "delete_automatic_backups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomaticBackupsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/backup/automatic/restore": {
+      "post": {
+        "tags": ["routes::automatic_backups"],
+        "operationId": "restore_automatic_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreAutomaticBackupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/backup/restore": {
       "post": {
         "tags": ["routes"],
@@ -15126,6 +15440,54 @@
         },
         "additionalProperties": false
       },
+      "AutomaticBackupDto": {
+        "type": "object",
+        "description": "One kept automatic backup.",
+        "required": ["date", "created_at", "size_bytes", "restorable"],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Local calendar day the backup belongs to; also how it is chosen for restore."
+          },
+          "restorable": {
+            "type": "boolean",
+            "description": "False when a restore would refuse the file, as after a database upgrade."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AutomaticBackupsResponse": {
+        "type": "object",
+        "description": "Daily backups Junban keeps by itself in the profile folder.",
+        "required": ["enabled", "backups"],
+        "properties": {
+          "backups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomaticBackupDto"
+            },
+            "description": "Kept backups, newest day first."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether a backup is made each day."
+          },
+          "last_failure_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the latest attempt failed, while no backup has succeeded since."
+          }
+        }
+      },
       "AutomationCredentialDto": {
         "type": "object",
         "description": "Public automation credential metadata (never includes secrets or hashes).",
@@ -15626,7 +15988,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "Forward-compatible event type string."
+            "description": "Open string; `CommittedEventTypeDto` lists the types this server emits. A client\nthat meets a type it does not know resyncs instead of failing."
           },
           "occurred_at": {
             "type": "string",
@@ -15665,6 +16027,75 @@
             ]
           }
         }
+      },
+      "CommittedEventTypeDto": {
+        "type": "string",
+        "description": "Every event type this server emits in `CommittedEventDto.event_type`.",
+        "enum": [
+          "task.created",
+          "task.updated",
+          "task.completed",
+          "task.uncompleted",
+          "task.cancelled",
+          "task.reopened",
+          "task.deleted",
+          "task.moved",
+          "task.reordered",
+          "task.bulk",
+          "task.restored",
+          "project.created",
+          "project.updated",
+          "project.deleted",
+          "section.created",
+          "section.updated",
+          "section.deleted",
+          "tag.created",
+          "tag.updated",
+          "tag.deleted",
+          "template.created",
+          "template.updated",
+          "template.deleted",
+          "template.applied",
+          "saved_filter.created",
+          "saved_filter.updated",
+          "saved_filter.deleted",
+          "comment.created",
+          "comment.updated",
+          "comment.deleted",
+          "relation.added",
+          "relation.removed",
+          "operation.undone",
+          "time_block.created",
+          "time_block.updated",
+          "time_block.deleted",
+          "time_block.replanned",
+          "time_slot.created",
+          "time_slot.updated",
+          "time_slot.deleted",
+          "time_slot.membership_updated",
+          "settings.updated",
+          "import.applied",
+          "ai.session.changed",
+          "ai.session.deleted",
+          "ai.memory.changed",
+          "ai.memory.deleted",
+          "ai.approval.changed",
+          "plugin.installed",
+          "plugin.replaced",
+          "plugin.uninstalled",
+          "plugin.enabled",
+          "plugin.disabled",
+          "plugin.retry_requested",
+          "plugin.publisher_trusted",
+          "plugin.publisher_revoked",
+          "plugin.community_policy_updated",
+          "plugin.grants_replaced",
+          "plugin.grants_revoked",
+          "plugin.setting_updated",
+          "plugin.setting_deleted",
+          "plugin.health_changed",
+          "sync.resync_required"
+        ]
       },
       "CommunityPolicyBody": {
         "type": "object",
@@ -19807,6 +20238,18 @@
           "plugin"
         ]
       },
+      "RestoreAutomaticBackupRequest": {
+        "type": "object",
+        "required": ["date"],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "The `date` of a kept automatic backup."
+          }
+        },
+        "additionalProperties": false
+      },
       "RestoreResponse": {
         "type": "object",
         "description": "Successful restore response; process must restart before normal traffic resumes.",
@@ -19939,6 +20382,16 @@
             "format": "date-time"
           }
         }
+      },
+      "SetAutomaticBackupsRequest": {
+        "type": "object",
+        "required": ["enabled"],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "SetPluginSettingBody": {
         "type": "object",

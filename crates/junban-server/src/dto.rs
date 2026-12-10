@@ -2071,13 +2071,31 @@ impl From<ResyncScope> for ResyncScopeDto {
     }
 }
 
+/// Every event type this server emits in `CommittedEventDto.event_type`.
+pub struct CommittedEventTypeDto;
+
+impl utoipa::PartialSchema for CommittedEventTypeDto {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .enum_values(Some(junban_app::EventType::ALL.iter().copied()))
+            .description(Some(
+                "Every event type this server emits in `CommittedEventDto.event_type`.",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for CommittedEventTypeDto {}
+
 /// Full committed event envelope used by mutations and SSE.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CommittedEventDto {
     pub revision: u64,
     #[schema(value_type = String, format = Uuid)]
     pub operation_id: String,
-    /// Forward-compatible event type string.
+    /// Open string; `CommittedEventTypeDto` lists the types this server emits. A client
+    /// that meets a type it does not know resyncs instead of failing.
     pub event_type: String,
     #[schema(value_type = String, format = DateTime)]
     pub occurred_at: Timestamp,
@@ -3919,6 +3937,8 @@ impl PatchSettingsRequest {
         let patch = SettingsPatch {
             fields: self.fields.map(Into::into),
             capture_shortcut: None,
+            // Only the operator's backup control may change automatic backups.
+            automatic_backups: None,
             appearance,
             date_time,
             task_defaults,
@@ -4349,4 +4369,54 @@ impl From<junban_domain::BackupManifest> for BackupManifestDto {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct RestoreResponse {
     pub restart_required: bool,
+}
+
+/// Daily backups Junban keeps by itself in the profile folder.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AutomaticBackupsResponse {
+    /// Whether a backup is made each day.
+    pub enabled: bool,
+    /// Kept backups, newest day first.
+    pub backups: Vec<AutomaticBackupDto>,
+    /// When the latest attempt failed, while no backup has succeeded since.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = true)]
+    pub last_failure_at: Option<Timestamp>,
+}
+
+/// One kept automatic backup.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AutomaticBackupDto {
+    /// Local calendar day the backup belongs to; also how it is chosen for restore.
+    #[schema(value_type = String, format = Date)]
+    pub date: Date,
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: Timestamp,
+    pub size_bytes: u64,
+    /// False when a restore would refuse the file, as after a database upgrade.
+    pub restorable: bool,
+}
+
+impl From<junban_storage::AutomaticBackup> for AutomaticBackupDto {
+    fn from(value: junban_storage::AutomaticBackup) -> Self {
+        Self {
+            date: value.date,
+            created_at: value.created_at,
+            size_bytes: value.size_bytes,
+            restorable: value.restorable,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetAutomaticBackupsRequest {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreAutomaticBackupRequest {
+    /// The `date` of a kept automatic backup.
+    #[schema(value_type = String, format = Date)]
+    pub date: Date,
 }

@@ -271,5 +271,4 @@ function main() {
   console.log("Local voice asset check passed.");
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) main();
+if (import.meta.main) main();

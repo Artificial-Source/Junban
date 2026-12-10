@@ -41,6 +41,7 @@ windows-sys = { workspace = true, features = ["Wdk_Foundation", "Wdk_Storage_Fil
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
+rusqlite = { workspace = true, features = ["trace"] }
 uuid.workspace = true
 
 [[bin]]

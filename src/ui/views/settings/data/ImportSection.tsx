@@ -8,7 +8,7 @@ import {
   type TransferPreviewResponse,
 } from "../../../api/client";
 import { useFormDraft, useWorkspace } from "../../../context/WorkspaceContext";
-import { formatMutationError } from "../../../hooks/useMutations";
+import { formatMutationError, isBusy } from "../../../hooks/useMutations";
 import { SettingsStatusBanner } from "../settingsComponents";
 import { primaryButtonClass, secondaryButtonClass } from "../settingsHelpers";
 import type { DataSectionProps } from "./shared";
@@ -22,6 +22,7 @@ const IMPORT_FORMATS: { value: TransferFormatDto; label: string }[] = [
 
 // The transfer parser accepts up to 8 MiB of UTF-8 content.
 const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
+const busyImport = "Junban is busy, so nothing was imported. Try again in a moment.";
 const checkBeforeApplying = "Couldn’t confirm the import. Check your list before applying again.";
 type Notice = { kind: "error" | "warning" | "success" | "info"; text: string };
 
@@ -159,7 +160,11 @@ export function ImportSection({ busy, setBusy, disabled }: DataSectionProps) {
     } catch (error) {
       updatePreview(null, {
         kind: "error",
-        text: error instanceof ApiError ? error.message : "Import preview failed.",
+        text: isBusy(error)
+          ? busyImport
+          : error instanceof ApiError
+            ? error.message
+            : "Import preview failed.",
       });
     } finally {
       setBusy(null);
@@ -191,7 +196,10 @@ export function ImportSection({ busy, setBusy, disabled }: DataSectionProps) {
         setDraft((current) => ({
           ...current,
           operationId: null,
-          message: { kind: "error", text: formatMutationError(outcome.error) },
+          message: {
+            kind: "error",
+            text: isBusy(outcome.error) ? busyImport : formatMutationError(outcome.error),
+          },
         }));
       }
     } finally {

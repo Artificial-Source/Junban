@@ -1101,7 +1101,7 @@ pub struct SqliteRepository {
 struct Worker {
     _lock: ProfileLock,
     commit_subscribers: Arc<tx::CommitSubscribers>,
-    backup_changes: watch::Sender<()>,
+    backup_changes: watch::Sender<Option<bool>>,
     sender: Mutex<Option<tokio::sync::mpsc::Sender<Command>>>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -1186,7 +1186,7 @@ impl SqliteRepository {
         let (sender, receiver) = tokio::sync::mpsc::channel(WORKER_QUEUE_CAPACITY);
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
         let commit_subscribers = Arc::new(tx::CommitSubscribers::default());
-        let backup_changes = watch::Sender::new(());
+        let backup_changes = watch::Sender::new(None);
         let scheduler_wake = backup_changes.clone();
         let live_subscribers = Arc::clone(&commit_subscribers);
         let join = thread::Builder::new()
@@ -1267,11 +1267,34 @@ impl SqliteRepository {
 
     /// Subscribe before starting the timer. Only committed changes to the daily
     /// backup switch or the current deletion decision wake the scheduler.
-    pub fn automatic_backup_changes(&self) -> watch::Receiver<()> {
+    pub fn automatic_backup_changes(&self) -> watch::Receiver<Option<bool>> {
         self.worker.backup_changes.subscribe()
     }
 
-    pub fn skip_automatic_backup_on(&self, date: Date) -> RepositoryFuture<'_, ()> {
+    /// The enabled switch at the latest committed policy change since opening this owner.
+    pub fn latest_automatic_backup_setting(&self) -> Option<bool> {
+        *self.worker.backup_changes.borrow()
+    }
+
+    /// Set the daily-backup switch and return its current value, including on receipt replay.
+    pub fn set_automatic_backups(
+        &self,
+        operation_id: OperationId,
+        enabled: bool,
+    ) -> RepositoryFuture<'_, bool> {
+        self.request(move |reply| Command::PatchSettings {
+            operation_id,
+            patch: SettingsPatch {
+                automatic_backups: Some(enabled),
+                ..SettingsPatch::default()
+            },
+            now: Timestamp::now(),
+            reply: SettingsReply::BackupEnabled(reply),
+        })
+    }
+
+    /// Record today's deletion decision and return whether daily backups are enabled.
+    pub fn skip_automatic_backup_on(&self, date: Date) -> RepositoryFuture<'_, bool> {
         self.request(move |reply| Command::SkipAutomaticBackup { date, reply })
     }
 
@@ -2938,14 +2961,12 @@ impl Repository for SqliteRepository {
         patch: SettingsPatch,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
-        mut_cmd!(
-            self,
-            PatchSettings {
-                operation_id,
-                patch,
-                now
-            }
-        )
+        self.request(move |reply| Command::PatchSettings {
+            operation_id,
+            patch,
+            now,
+            reply: SettingsReply::Mutation(reply),
+        })
     }
     fn preview_import(
         &self,
@@ -3463,6 +3484,11 @@ type PluginJob = Box<dyn FnOnce(&mut Connection, Option<&PluginPackageStore>) + 
 type PluginQueryJob =
     Box<dyn FnOnce(&Connection, &Path, Option<&mut plugin_query_ops::PluginQueryKeyring>) + Send>;
 
+enum SettingsReply {
+    Mutation(oneshot::Sender<Result<CommittedMutation, RepositoryError>>),
+    BackupEnabled(oneshot::Sender<Result<bool, RepositoryError>>),
+}
+
 #[allow(clippy::large_enum_variant)]
 enum Command {
     Plugin {
@@ -3930,7 +3956,7 @@ enum Command {
     },
     SkipAutomaticBackup {
         date: Date,
-        reply: oneshot::Sender<Result<(), RepositoryError>>,
+        reply: oneshot::Sender<Result<bool, RepositoryError>>,
     },
     GetSettings {
         reply: oneshot::Sender<Result<AppSettings, RepositoryError>>,
@@ -3939,7 +3965,7 @@ enum Command {
         operation_id: OperationId,
         patch: SettingsPatch,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: SettingsReply,
     },
     PreviewImport {
         format: TransferFormat,
@@ -4278,7 +4304,7 @@ fn run_worker(
     profile_dir: PathBuf,
     package_store: Option<PluginPackageStore>,
     mut receiver: tokio::sync::mpsc::Receiver<Command>,
-    backup_changes: watch::Sender<()>,
+    backup_changes: watch::Sender<Option<bool>>,
 ) {
     let mut plugin_query_keys = package_store
         .as_ref()
@@ -5195,10 +5221,11 @@ fn run_worker(
             }
             Command::SkipAutomaticBackup { date, reply } => {
                 let result =
-                    settings_ops::skip_automatic_backup_on(connection, date).map(|changed| {
-                        if changed {
-                            backup_changes.send_replace(());
+                    settings_ops::skip_automatic_backup_on(connection, date).map(|policy| {
+                        if policy.changed {
+                            backup_changes.send_replace(Some(policy.enabled));
                         }
+                        policy.enabled
                     });
                 let _ = reply.send(result);
             }
@@ -5211,14 +5238,24 @@ fn run_worker(
                 now,
                 reply,
             } => {
-                let result = settings_ops::patch_settings(connection, operation_id, patch, now)
-                    .map(|(mutation, changed)| {
-                        if changed {
-                            backup_changes.send_replace(());
-                        }
-                        mutation
-                    });
-                let _ = reply.send(result);
+                let result = settings_ops::patch_settings(connection, operation_id, patch, now);
+                if let Ok((_, Some(policy))) = &result
+                    && policy.changed
+                {
+                    backup_changes.send_replace(Some(policy.enabled));
+                }
+                match reply {
+                    SettingsReply::Mutation(reply) => {
+                        let _ = reply.send(result.map(|(mutation, _)| mutation));
+                    }
+                    SettingsReply::BackupEnabled(reply) => {
+                        let _ = reply.send(result.and_then(|(_, policy)| match policy {
+                            Some(policy) => Ok(policy.enabled),
+                            // Receipt replay did not run the patch; a later toggle may have won.
+                            None => Ok(settings_ops::get_settings(connection)?.automatic_backups),
+                        }));
+                    }
+                }
             }
             Command::PreviewImport {
                 format,

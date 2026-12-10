@@ -49,12 +49,20 @@ pub(crate) fn automatic_backup_policy(
     Ok((enabled, day))
 }
 
+pub(crate) struct BackupPolicyUpdate {
+    pub enabled: bool,
+    pub changed: bool,
+}
+
 pub(crate) fn skip_automatic_backup_on(
     connection: &Connection,
     date: jiff::civil::Date,
-) -> Result<bool, RepositoryError> {
+) -> Result<BackupPolicyUpdate, RepositoryError> {
     if !get_settings(connection)?.automatic_backups {
-        return Ok(false);
+        return Ok(BackupPolicyUpdate {
+            enabled: false,
+            changed: false,
+        });
     }
     // Persist the owner's intent before unlinking: a crash during a deletion must
     // not cause the next owner to recreate files the user just removed.
@@ -62,7 +70,10 @@ pub(crate) fn skip_automatic_backup_on(
         ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
         WHERE value_json <> excluded.value_json",
         params![SKIPPED_BACKUP_DATE, serde_json::to_string(&date).map_err(storage_error)?, Timestamp::now().to_string()]).map_err(storage_error)?;
-    Ok(changed != 0)
+    Ok(BackupPolicyUpdate {
+        enabled: true,
+        changed: changed != 0,
+    })
 }
 
 #[derive(Serialize)]
@@ -98,14 +109,18 @@ pub(crate) fn patch_settings(
     operation_id: OperationId,
     patch: SettingsPatch,
     now: Timestamp,
-) -> Result<(CommittedMutation, bool), RepositoryError> {
+) -> Result<(CommittedMutation, Option<BackupPolicyUpdate>), RepositoryError> {
     let request = canonical_json(&Req::PatchSettings { patch: &patch })?;
-    let mut policy_changed = false;
+    let mut policy = None;
     let mutation = mutate(connection, operation_id, request, now, |tx, _| {
         let current = get_settings(tx)?;
         let next = current.apply_patch(&patch).map_err(validation)?;
-        policy_changed = current.automatic_backups != next.automatic_backups;
-        if policy_changed {
+        let changed = current.automatic_backups != next.automatic_backups;
+        policy = Some(BackupPolicyUpdate {
+            enabled: next.automatic_backups,
+            changed,
+        });
+        if changed {
             tx.execute(
                 "DELETE FROM app_settings WHERE key = ?1",
                 [SKIPPED_BACKUP_DATE],
@@ -138,7 +153,7 @@ pub(crate) fn patch_settings(
             uncomplete_outcome: None,
         })
     })?;
-    Ok((mutation, policy_changed))
+    Ok((mutation, policy))
 }
 
 /// Receipt-first secret binding:

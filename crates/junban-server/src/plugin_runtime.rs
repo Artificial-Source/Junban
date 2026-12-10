@@ -591,12 +591,41 @@ impl RuntimeServicePort for AppService {
 
 struct ActorOwner {
     commands: mpsc::Sender<ActorCommand>,
-    join: tokio::task::JoinHandle<()>,
+    join: tokio::task::JoinHandle<Result<(), PluginRuntimeError>>,
 }
 
 enum ActorLifecycle {
     Running(ActorOwner),
     Stopping(watch::Receiver<Option<Result<(), PluginRuntimeError>>>),
+    /// The actor panicked or could not prove the host was reaped. Only restarting the owner is safe.
+    UnconfirmedExit,
+}
+
+impl ActorLifecycle {
+    fn record_exit(
+        slot: &mut Option<Self>,
+        fenced: &AtomicBool,
+        joined: Result<Result<(), PluginRuntimeError>, tokio::task::JoinError>,
+    ) -> Result<(), PluginRuntimeError> {
+        if matches!(joined, Ok(Ok(()))) {
+            *slot = None;
+            Ok(())
+        } else {
+            fenced.store(true, Ordering::Release);
+            *slot = Some(Self::UnconfirmedExit);
+            Err(PluginRuntimeError::Fenced)
+        }
+    }
+
+    fn reap_finished(slot: &mut Option<Self>, fenced: &AtomicBool) {
+        if let Some(Self::Running(owner)) = slot
+            && owner.join.is_finished()
+            && let std::task::Poll::Ready(joined) = Pin::new(&mut owner.join)
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        {
+            let _ = Self::record_exit(slot, fenced, joined);
+        }
+    }
 }
 
 struct ContributionChanges {
@@ -884,14 +913,10 @@ impl PluginRuntimeSupervisor {
             .actor
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ActorLifecycle::reap_finished(&mut actor, &self.fenced);
         match actor.as_ref() {
-            Some(ActorLifecycle::Running(owner)) if !owner.join.is_finished() => {
-                Ok(Some(owner.commands.clone()))
-            }
-            Some(ActorLifecycle::Running(_)) => {
-                actor.take();
-                Ok(None)
-            }
+            Some(ActorLifecycle::Running(owner)) => Ok(Some(owner.commands.clone())),
+            Some(ActorLifecycle::UnconfirmedExit) => Err(PluginRuntimeError::Fenced),
             Some(ActorLifecycle::Stopping(_)) => Err(PluginRuntimeError::Closed),
             None => Ok(None),
         }
@@ -902,14 +927,15 @@ impl PluginRuntimeSupervisor {
             .actor
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ActorLifecycle::reap_finished(&mut actor, &self.fenced);
         match actor.as_ref() {
-            Some(ActorLifecycle::Running(owner)) if !owner.join.is_finished() => {
+            Some(ActorLifecycle::Running(owner)) => {
                 return Ok(owner.commands.clone());
             }
             Some(ActorLifecycle::Stopping(_)) => return Err(PluginRuntimeError::Closed),
-            Some(ActorLifecycle::Running(_)) | None => {}
+            Some(ActorLifecycle::UnconfirmedExit) => return Err(PluginRuntimeError::Fenced),
+            None => {}
         }
-        actor.take();
         let (commands, receiver) = mpsc::channel(ACTOR_COMMAND_CAPACITY);
         let state = RuntimeActor::new(
             Arc::clone(&self.service),
@@ -933,10 +959,7 @@ impl PluginRuntimeSupervisor {
             .actor
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if matches!(actor.as_ref(), Some(ActorLifecycle::Running(owner)) if owner.join.is_finished())
-        {
-            actor.take();
-        }
+        ActorLifecycle::reap_finished(&mut actor, &self.fenced);
     }
 
     async fn reap_closed_actor(&self) {
@@ -950,17 +973,17 @@ impl PluginRuntimeSupervisor {
                     let (completed, completion) = watch::channel(None);
                     *actor = Some(ActorLifecycle::Stopping(completion.clone()));
                     let lifecycle = Arc::clone(&self.actor);
+                    let fenced = Arc::clone(&self.fenced);
                     tokio::spawn(async move {
-                        let _ = owner.join.await;
-                        {
-                            let mut actor = lifecycle
+                        let joined = owner.join.await;
+                        let result = ActorLifecycle::record_exit(
+                            &mut lifecycle
                                 .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            if matches!(actor.as_ref(), Some(ActorLifecycle::Stopping(_))) {
-                                actor.take();
-                            }
-                        }
-                        let _ = completed.send(Some(Ok(())));
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                            &fenced,
+                            joined,
+                        );
+                        let _ = completed.send(Some(result));
                     });
                     completion
                 }
@@ -980,6 +1003,7 @@ impl PluginRuntimeSupervisor {
                 .actor
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            ActorLifecycle::reap_finished(&mut actor, &self.fenced);
             match actor.take() {
                 None if reason != StopReason::OwnerShutdown
                     && self.fenced.load(Ordering::Acquire) =>
@@ -987,13 +1011,15 @@ impl PluginRuntimeSupervisor {
                     return Err(PluginRuntimeError::Fenced);
                 }
                 None => return Ok(()),
+                Some(ActorLifecycle::UnconfirmedExit) => {
+                    *actor = Some(ActorLifecycle::UnconfirmedExit);
+                    return Err(PluginRuntimeError::Fenced);
+                }
                 Some(ActorLifecycle::Stopping(completion)) => {
                     *actor = Some(ActorLifecycle::Stopping(completion.clone()));
                     completion
                 }
                 Some(ActorLifecycle::Running(owner)) => {
-                    let already_stopped =
-                        reason == StopReason::OwnerShutdown && owner.join.is_finished();
                     let (completed, completion) = watch::channel(None);
                     *actor = Some(ActorLifecycle::Stopping(completion.clone()));
                     let lifecycle = Arc::clone(&self.actor);
@@ -1006,12 +1032,12 @@ impl PluginRuntimeSupervisor {
                             .await
                             .is_ok();
                         let result = if sent { response.await.ok() } else { None };
-                        let result = if owner.join.await.is_err() {
-                            fenced.store(true, Ordering::Release);
-                            Err(PluginRuntimeError::Fenced)
-                        } else if already_stopped {
-                            Ok(())
-                        } else if fenced.load(Ordering::Acquire) {
+                        let joined = owner.join.await;
+                        let mut actor = lifecycle
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let exit = ActorLifecycle::record_exit(&mut actor, &fenced, joined);
+                        let result = if exit.is_err() || fenced.load(Ordering::Acquire) {
                             Err(PluginRuntimeError::Fenced)
                         } else if let Some(result) = result {
                             result
@@ -1022,14 +1048,6 @@ impl PluginRuntimeSupervisor {
                         } else {
                             Err(PluginRuntimeError::Closed)
                         };
-                        {
-                            let mut actor = lifecycle
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            if matches!(actor.as_ref(), Some(ActorLifecycle::Stopping(_))) {
-                                actor.take();
-                            }
-                        }
                         let _ = completed.send(Some(result));
                     });
                     completion
@@ -1469,6 +1487,7 @@ struct RuntimeActor {
     background: tokio::task::JoinSet<()>,
     drain: Option<DrainState>,
     exit_when_idle: bool,
+    host_cleanup_failed: bool,
 }
 
 impl RuntimeActor {
@@ -1503,10 +1522,11 @@ impl RuntimeActor {
             background: tokio::task::JoinSet::new(),
             drain: None,
             exit_when_idle: false,
+            host_cleanup_failed: false,
         }
     }
 
-    async fn run(mut self) {
+    async fn run(mut self) -> Result<(), PluginRuntimeError> {
         loop {
             self.scan_cancellations();
             self.scan_watchdogs().await;
@@ -1605,6 +1625,11 @@ impl RuntimeActor {
             }
         }
         self.lifecycle = PluginRuntimeLifecycle::Shutdown;
+        if self.host_cleanup_failed {
+            Err(PluginRuntimeError::Fenced)
+        } else {
+            Ok(())
+        }
     }
 
     async fn handle_command_option(&mut self, command: Option<ActorCommand>) -> bool {
@@ -1856,6 +1881,7 @@ impl RuntimeActor {
     }
 
     async fn handle_launch_failure(&mut self, plan: &RuntimePlan, failure: LaunchFailure) {
+        self.host_cleanup_failed |= failure.cleanup_failed;
         self.nodes.clear();
         self.activation_order.clear();
         self.host_session_id = None;
@@ -5308,6 +5334,7 @@ impl RuntimeActor {
     }
 
     async fn handle_driver_closed(&mut self, result: Result<(), PluginHostProcessError>) {
+        self.host_cleanup_failed |= matches!(result, Err(PluginHostProcessError::CleanupFailed));
         let pending_trigger = self
             .pending_body
             .take()
@@ -5317,7 +5344,7 @@ impl RuntimeActor {
         }
         self.terminalize_invocations(InvocationOutcome::Failed(InvocationFailure::SessionLost));
         if let Some(driver) = self.driver.take() {
-            let _ = driver.pump.await;
+            self.host_cleanup_failed |= driver.pump.await.is_err();
             drop(driver.commands);
         }
         self.finish_drain(result).await;

@@ -6862,6 +6862,45 @@ async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
 #[cfg(unix)]
 #[tokio::test]
 async fn restore_can_replace_the_profile_after_a_failed_fence_reaped_the_host() {
+    assert_fenced_restore(
+        fenced_supervisor_without_a_host().await,
+        axum::http::StatusCode::OK,
+    )
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_refuses_after_an_earlier_stop_joined_a_panicked_plugin_actor() {
+    let service = MockService::new(
+        "panicked-plugin-actor",
+        chain_profile(1, PluginRuntimeState::Active),
+    );
+    let supervisor = PluginRuntimeSupervisor::for_test(
+        service,
+        PluginHostLaunchPolicy::default(),
+        Arc::new(DenyCallbacks),
+    );
+    let (commands, mut incoming) = mpsc::channel(1);
+    let join = tokio::spawn(async move {
+        let _stop = incoming.recv().await.unwrap();
+        panic!("injected plugin actor panic during stop");
+    });
+    *supervisor.actor.lock().unwrap() =
+        Some(ActorLifecycle::Running(ActorOwner { commands, join }));
+    assert_eq!(
+        supervisor.stop_for_reconfigure().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    assert_fenced_restore(supervisor, axum::http::StatusCode::SERVICE_UNAVAILABLE).await;
+}
+
+#[cfg(unix)]
+async fn assert_fenced_restore(
+    supervisor: PluginRuntimeSupervisor,
+    expected: axum::http::StatusCode,
+) {
+    const LIVE_TASK: &str = "Added after the fenced restore backup";
     use axum::{
         body::{Body, to_bytes},
         http::{Request, StatusCode},
@@ -6878,9 +6917,17 @@ async fn restore_can_replace_the_profile_after_a_failed_fence_reaped_the_host() 
         &profile_dir,
     )
     .unwrap();
-    state.plugin_runtime = Arc::new(fenced_supervisor_without_a_host().await);
-    let before = state.service.get_sync_state().await.unwrap();
+    state.plugin_runtime = Arc::new(supervisor);
     let backup = fs::read(state.service.create_backup().await.unwrap().path()).unwrap();
+    state
+        .service
+        .create_task(
+            OperationId::new(),
+            TaskDraft::new(TaskTitle::new(LIVE_TASK).unwrap()),
+        )
+        .await
+        .unwrap();
+    let before = state.service.get_sync_state().await.unwrap();
     let request = Request::post("/api/v1/backup/restore")
         .header("host", "localhost")
         .header("authorization", format!("Bearer {token}"))
@@ -6891,14 +6938,30 @@ async fn restore_can_replace_the_profile_after_a_failed_fence_reaped_the_host() 
         .oneshot(request)
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), expected);
     let body: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-    assert_eq!(body, json!({"restart_required": true}));
-    assert_ne!(
-        state.service.get_sync_state().await.unwrap().event_epoch,
-        before.event_epoch
+    let replaced = expected == StatusCode::OK;
+    if replaced {
+        assert_eq!(body, json!({"restart_required": true}));
+    } else {
+        assert_eq!(body["error"]["code"], "maintenance_plugin_unavailable");
+        assert!(state.maintenance().restart_required());
+    }
+    let after = state.service.get_sync_state().await.unwrap();
+    assert_eq!(after.event_epoch != before.event_epoch, replaced);
+    let export = state
+        .service
+        .export_tasks(junban_app::ExportFormat::Json)
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(export.path())
+            .unwrap()
+            .contains(LIVE_TASK),
+        !replaced
     );
+    drop(export);
     assert_eq!(
         state.plugin_runtime.reconcile().await,
         Err(PluginRuntimeError::Fenced)

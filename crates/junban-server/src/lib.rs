@@ -616,6 +616,7 @@ pub struct ServerState {
 #[cfg(test)]
 #[derive(Default)]
 struct ServerTestHooks {
+    backups_enumerated: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     ai_reconfigure: AiReconfigureTestGate,
     ai_response_setup: AiResponseSetupTestGate,
     allocator_reclaim_calls: AtomicUsize,

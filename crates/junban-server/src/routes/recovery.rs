@@ -308,6 +308,20 @@ pub(super) async fn restore_automatic_backup(
                 &request_id,
             ));
         }
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            return Err(validation_error(
+                junban_domain::ValidationError::Invalid {
+                    field: "backup",
+                    reason: "invalid or unsupported backup artifact",
+                },
+                &request_id,
+            ));
+        }
         Err(_) => return Err(automatic_backup_unreadable(&request_id)),
     };
     run_restore(state, upload, permits, request_id).await

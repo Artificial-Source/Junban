@@ -16,6 +16,8 @@ scale-bench = []
 test-support = []
 
 [dependencies]
+cap-fs-ext = "3.4.6"
+cap-std = "3.4.6"
 fs4.workspace = true
 getrandom.workspace = true
 hmac.workspace = true

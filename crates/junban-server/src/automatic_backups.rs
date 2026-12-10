@@ -11,7 +11,7 @@ use std::{error::Error, io, sync::Mutex, time::Duration};
 
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
 use junban_storage::{
-    ensure_room_for_automatic_backup, keep_automatic_backup, list_automatic_backups,
+    ensure_room_for_automatic_backup, has_compatible_automatic_backup, keep_automatic_backup,
     rotate_automatic_backups,
 };
 use tokio::{
@@ -288,11 +288,8 @@ async fn create_unless_current(
     today: Date,
 ) -> Result<Step, Box<dyn Error + Send + Sync>> {
     let profile_dir = state.profile_dir.clone();
-    let kept = tokio::task::spawn_blocking(move || list_automatic_backups(&profile_dir)).await??;
-    // A file from before a database upgrade can't be restored, so it doesn't count.
-    if kept
-        .iter()
-        .any(|backup| backup.date == today && backup.restorable)
+    if tokio::task::spawn_blocking(move || has_compatible_automatic_backup(&profile_dir, today))
+        .await??
     {
         return Ok(Step::Current);
     }

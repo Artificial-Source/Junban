@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use junban_domain::SettingsPatch;
-use junban_storage::{delete_automatic_backups as delete_kept_backups, list_automatic_backups};
+use junban_storage::{AutomaticBackupRemoval, list_automatic_backups};
 
 use super::{recovery, staged_artifact_permit};
 use crate::dto::{
@@ -93,29 +93,42 @@ pub async fn delete_automatic_backups(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Json<AutomaticBackupsResponse>, ApiError> {
+    const UNCERTAIN: &str =
+        "could not confirm deletion of all automatic backups; some may already have been removed";
     let staging = staged_artifact_permit(&state, &request_id).await?;
     let owner = state.clone();
     // Disconnecting cannot separate recording the intent from carrying it out.
-    tokio::spawn(async move {
+    let deleted = tokio::spawn(async move {
         let day = owner.automatic_backups.now().date();
         owner
             .automatic_backups
             .repository
             .skip_automatic_backup_on(day)
             .await
-            .map_err(std::io::Error::other)?;
+            .map_err(|_| {
+                "could not record the deletion decision; no backups were removed".to_owned()
+            })?;
         tokio::task::spawn_blocking(move || {
+            // The lease and the profile lock outlive even a cancelled HTTP waiter.
             let _staging = staging;
             let _profile_lock = owner.service;
-            delete_kept_backups(&owner.profile_dir)
+            let files = AutomaticBackupRemoval::collect(&owner.profile_dir).map_err(|_| {
+                "could not list the automatic backups for deletion; none were removed".to_owned()
+            })?;
+            let Some(files) = files else { return Ok(0) };
+            #[cfg(test)]
+            if let Some(pause) = owner.test_hooks.backups_enumerated.lock().unwrap().take() {
+                pause();
+            }
+            // The cleanup report contains a count and error classes, never file paths.
+            files.remove_all().map_err(|error| error.to_string())
         })
         .await
-        .map_err(std::io::Error::other)?
+        .map_err(|_| UNCERTAIN.to_owned())?
     })
     .await
-    .map_err(std::io::Error::other)
-    .and_then(|deleted| deleted)
-    .map_err(|_| storage_error(&request_id, "could not delete the automatic backups"))?;
+    .map_err(|_| storage_error(&request_id, UNCERTAIN))?;
+    deleted.map_err(|message| storage_error(&request_id, &message))?;
     status(&state, &request_id).await.map(Json)
 }
 

@@ -2500,7 +2500,47 @@ fn anonymous_principal_can_read_control_but_not_private_artifact_or_profile_chil
     let inherited = profile.join("inherited");
     fs::write(&inherited, b"inert").unwrap();
     assert_eq!(
-        anonymous_read_error(&control, &File::open(inherited).unwrap()).raw_os_error(),
+        anonymous_read_error(&control, &File::open(&inherited).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+
+    // An operator may have granted another principal access to an existing backup
+    // folder. Prove the grant works, then ensure keeping a backup repairs the
+    // directory's inheritable ACL, not just the published file's own ACL.
+    let backups = profile.join(AUTOMATIC_BACKUPS_DIR);
+    create_private_directory(&backups).unwrap();
+    assert!(
+        std::process::Command::new("icacls.exe")
+            .arg(&backups)
+            .args(["/grant", "*S-1-5-7:(OI)(CI)M"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let broad = backups.join("broad-control");
+    fs::write(&broad, b"inert").unwrap();
+    assert_eq!(
+        anonymous_read_error(
+            &File::open(broad).unwrap(),
+            &File::open(&inherited).unwrap()
+        )
+        .raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+    let staged_dir = profile.join(backup_ops::BACKUPS_DIR);
+    ensure_private_dir(&staged_dir).unwrap();
+    let path = staged_dir.join("staged");
+    drop(create_owner_private_file(&path).unwrap());
+    keep_automatic_backup(
+        &profile,
+        junban_app::StagedFile::new(path, 0),
+        jiff::civil::date(2026, 8, 1),
+    )
+    .unwrap();
+    let child = backups.join("inherited-after-keep");
+    fs::write(&child, b"private").unwrap();
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(child).unwrap()).raw_os_error(),
         Some(ERROR_ACCESS_DENIED.cast_signed())
     );
 }

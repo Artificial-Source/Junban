@@ -13,6 +13,7 @@ import {
 import { useMemo, useState } from "react";
 import type { TaskDto } from "../../api/client";
 import { calendarDayKey, todayKey } from "../../lib/dates";
+import { prioritySuffix } from "../../lib/priorityLabel";
 
 interface TaskSidebarProps {
   tasks: TaskDto[];
@@ -87,6 +88,7 @@ function SidebarTask({
         {/* Activating the title bubbles to the card's click handler, so keyboard and pointer share one path. */}
         <button
           type="button"
+          aria-label={`${task.title}${prioritySuffix(task.priority)}`}
           className="min-w-0 flex-1 truncate rounded-sm text-left text-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           {task.title}

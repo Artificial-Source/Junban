@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useCallback } from "react"
 import { CalendarCheck, Moon, Sun } from "lucide-react";
 import type { NavigateTarget } from "../hooks/useRouting";
 import { parseRoute, useRouting } from "../hooks/useRouting";
+import { currentTaskRow, TASK_FOCUS_CONTROL } from "./taskRowFocus";
 import { AIChatRouteFallback } from "../ai/AIChatRouteFallback";
 import { useWorkspace, type WorkspaceContextValue } from "../context/WorkspaceContext";
 import { useIsMobile } from "../hooks/useIsMobile";
@@ -636,9 +637,9 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
       (document.activeElement !== document.body && !main.contains(document.activeElement))
     )
       return false;
-    const rows = main.querySelectorAll<HTMLElement>("[data-task-focus-control]");
+    const rows = main.querySelectorAll<HTMLElement>(TASK_FOCUS_CONTROL);
     if (!rows.length) return false;
-    const index = Array.prototype.indexOf.call(rows, document.activeElement) as number;
+    const index = Array.prototype.indexOf.call(rows, currentTaskRow(main, document.activeElement));
     const next = index < 0 ? (step > 0 ? 0 : rows.length - 1) : index + step;
     rows[next]?.focus();
     return true;

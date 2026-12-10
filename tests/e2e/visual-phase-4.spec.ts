@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
+import { appUrlWithToken, pinAutomaticBackups, startServer, type ServerContext } from "./fixtures";
 
 let server: ServerContext;
 
@@ -65,6 +65,7 @@ async function openSettings(
   viewport: { width: number; height: number },
 ) {
   await page.setViewportSize(viewport);
+  if (tab === "data") await pinAutomaticBackups(page, "2026-08-01");
   await page.addInitScript((value: Theme) => {
     localStorage.setItem("junban-theme", value);
   }, theme);
@@ -92,7 +93,7 @@ async function openSettings(
 }
 
 test("phase 4 legacy authority files match their immutable manifest", async () => {
-  const authorityDir = join(process.cwd(), "goals/rust-rewrite/evidence/phase-4-visual-authority");
+  const authorityDir = join(process.cwd(), "docs/rust-rewrite/evidence/phase-4-visual-authority");
   const manifest = JSON.parse(await readFile(join(authorityDir, "manifest.json"), "utf8")) as {
     scenes: Array<{ file: string; sha256: string }>;
   };

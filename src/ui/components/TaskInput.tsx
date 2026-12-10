@@ -43,7 +43,7 @@ const emptyCapture = {
   error: null as string | null,
 };
 
-const examples = ["Return library books tomorrow p2", "Water herbs every:weekly"];
+const examples = ["Return library books tomorrow p2", "Water herbs every week"];
 const REVIEW_HINT = "Check the details, then press Enter or Add task again.";
 
 export function TaskInput({

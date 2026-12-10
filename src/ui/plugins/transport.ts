@@ -7,14 +7,10 @@ import { ApiError, authenticatedJson, type AuthenticatedRequestOptions } from ".
 import {
   parseCommunityPolicy,
   parseContributionList,
-  parseGrantList,
-  parseInstalledPlugin,
   parseInstalledPluginList,
   parseInvocationResult,
   parseMutationResult,
   parsePluginSettingList,
-  parsePublisherList,
-  parseRegistryEntry,
   parseRegistryList,
   parseRenderedContribution,
 } from "./parsers";
@@ -24,13 +20,11 @@ import type {
   ContributionFence,
   InstalledPlugin,
   PluginContribution,
-  PluginGrant,
   PluginInvocationResult,
   PluginMutationResult,
   PluginPermission,
   PluginSetting,
   PluginSettingValue,
-  PublisherTrust,
   RegistryEntry,
   RenderedContribution,
   ScalarNamedValue,
@@ -74,19 +68,6 @@ export async function listPlugins(options?: PluginTransportOptions): Promise<Ins
   });
 }
 
-export async function getPlugin(
-  pluginId: string,
-  options?: PluginTransportOptions,
-): Promise<InstalledPlugin> {
-  return run(async () => {
-    const raw = await authenticatedJson<unknown>(
-      `/api/v1/plugins/${encodeURIComponent(pluginId)}`,
-      opts(options),
-    );
-    return parseInstalledPlugin(raw);
-  });
-}
-
 export async function getCommunityPolicy(
   options?: PluginTransportOptions,
 ): Promise<CommunityPolicy> {
@@ -124,19 +105,6 @@ export async function listRegistry(
       opts(options),
     );
     return parseRegistryList(raw);
-  });
-}
-
-export async function getRegistryEntry(
-  pluginId: string,
-  options?: PluginTransportOptions,
-): Promise<RegistryEntry> {
-  return run(async () => {
-    const raw = await authenticatedJson<unknown>(
-      `/api/v1/plugins/registry/${encodeURIComponent(pluginId)}`,
-      opts(options),
-    );
-    return parseRegistryEntry(raw);
   });
 }
 
@@ -220,19 +188,6 @@ export async function uninstallPlugin(
   });
 }
 
-export async function listGrants(
-  pluginId: string,
-  options?: PluginTransportOptions,
-): Promise<PluginGrant[]> {
-  return run(async () => {
-    const raw = await authenticatedJson<unknown>(
-      `/api/v1/plugins/${encodeURIComponent(pluginId)}/grants`,
-      opts(options),
-    );
-    return parseGrantList(raw);
-  });
-}
-
 export async function replaceGrants(
   pluginId: string,
   packageGeneration: number,
@@ -300,21 +255,6 @@ export async function setPluginSetting(
         body: { package_generation: packageGeneration, value },
         ...opts(options),
       },
-    );
-    return parseMutationResult(raw);
-  });
-}
-
-export async function deletePluginSetting(
-  pluginId: string,
-  key: string,
-  packageGeneration: number,
-  options?: PluginTransportOptions,
-): Promise<PluginMutationResult> {
-  return run(async () => {
-    const raw = await authenticatedJson<unknown>(
-      `/api/v1/plugins/${encodeURIComponent(pluginId)}/settings/${encodeURIComponent(key)}?package_generation=${packageGeneration}`,
-      { method: "DELETE", ...opts(options) },
     );
     return parseMutationResult(raw);
   });
@@ -400,12 +340,5 @@ export async function invokeCommand(
       },
     );
     return parseInvocationResult(raw);
-  });
-}
-
-export async function listPublishers(options?: PluginTransportOptions): Promise<PublisherTrust[]> {
-  return run(async () => {
-    const raw = await authenticatedJson<unknown>("/api/v1/plugins/publishers", opts(options));
-    return parsePublisherList(raw);
   });
 }

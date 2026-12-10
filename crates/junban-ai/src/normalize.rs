@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::bounds::{MAX_TEXT_DELTA_BYTES, MAX_TOOL_ARGUMENTS_BYTES};
-use crate::error::{ProviderError, redact_sensitive};
+use crate::error::ProviderError;
 use crate::ids::ProviderKind;
 use crate::stream::NormalizedStreamEvent;
 
@@ -877,18 +877,6 @@ fn usage_from_anthropic(usage: &Value, _delta: Option<&Value>) -> NormalizedStre
         input_tokens: usage.get("input_tokens").and_then(Value::as_u64),
         output_tokens: usage.get("output_tokens").and_then(Value::as_u64),
     }
-}
-
-/// Redact and bound a vendor error body before mapping into [`ProviderError`].
-#[must_use]
-pub fn bound_redact_error_body(body: &str) -> String {
-    use crate::bounds::MAX_PROVIDER_ERROR_BODY_BYTES;
-    let limited = if body.len() > MAX_PROVIDER_ERROR_BODY_BYTES {
-        &body[..MAX_PROVIDER_ERROR_BODY_BYTES]
-    } else {
-        body
-    };
-    redact_sensitive(limited)
 }
 
 #[cfg(test)]

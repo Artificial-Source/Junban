@@ -2,11 +2,12 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex as SyncMutex};
 
 use junban_cli::executor::ExportDirectory;
-use junban_cli::{CliError, PrincipalCapabilities, Session, TargetOptions, catalog};
+use junban_cli::{
+    CliError, PrincipalCapabilities, Session, TargetOptions, catalog, plan_tool_call,
+};
 use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
     model::{
@@ -20,22 +21,26 @@ use rmcp::{
     service::RequestContext,
     transport::stdio,
 };
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::Mutex;
+#[cfg(test)]
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 #[cfg(unix)]
 use tracing::warn;
 
+use crate::confirmation::{self, Answer};
 use crate::prompts::{self, PromptKind};
 use crate::resources::{self, ResourceUriError};
 use crate::tools::{
-    CallOutcome, cli_error_to_tool_result, decode_arguments, execute_authorized_plan,
-    is_staged_data_tool, list_authorized_mcp_tools, plan_authorized_tool, tool_is_authorized,
+    CallOutcome, HostGrants, cli_error_to_tool_result, decode_arguments, execute_authorized_plan,
+    is_staged_data_tool, list_authorized_mcp_tools, tool_is_authorized,
 };
 
-/// Optional test seam that holds principal discovery until released.
+/// Test seam that holds principal discovery until released.
 ///
-/// Used to prove cancellation covers the live principal path and lock waiters
+/// Proves cancellation covers the live principal path and lock waiters
 /// without waiting for a delayed HTTP response.
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub struct PrincipalDiscoveryHold {
     state: Mutex<HoldState>,
@@ -43,6 +48,7 @@ pub struct PrincipalDiscoveryHold {
     release: Notify,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum HoldState {
     #[default]
@@ -51,6 +57,7 @@ enum HoldState {
     Released,
 }
 
+#[cfg(test)]
 impl PrincipalDiscoveryHold {
     #[must_use]
     pub fn new() -> Self {
@@ -111,23 +118,24 @@ impl PrincipalDiscoveryHold {
 pub struct JunbanMcpServer {
     session: Arc<Mutex<Option<Session>>>,
     export_directory: Option<Arc<ExportDirectory>>,
+    /// Off unless the host passed `--allow-writes`.
+    allow_writes: bool,
     // Used only to choose the error representation when live authority is unavailable.
     // Never consulted to authorize or list a tool.
     disclosed_tools: Arc<SyncMutex<HashSet<Cow<'static, str>>>>,
-    /// Profile directory retained for diagnostics only; never logged with secrets.
-    #[allow(dead_code)]
-    profile_dir: PathBuf,
-    /// Optional controlled seam for cancellation regressions.
+    /// Controlled seam for cancellation regressions.
+    #[cfg(test)]
     principal_hold: Option<Arc<PrincipalDiscoveryHold>>,
 }
 
 impl JunbanMcpServer {
-    pub fn new(session: Session, profile_dir: PathBuf) -> Self {
+    pub fn new(session: Session) -> Self {
         Self {
             session: Arc::new(Mutex::new(Some(session))),
             export_directory: None,
+            allow_writes: false,
             disclosed_tools: Arc::default(),
-            profile_dir,
+            #[cfg(test)]
             principal_hold: None,
         }
     }
@@ -138,9 +146,24 @@ impl JunbanMcpServer {
         self
     }
 
-    /// Install a principal-discovery hold used only by focused cancellation tests.
+    /// Offer tools that change the workspace. Without this the session only reads.
     #[must_use]
-    pub fn with_principal_hold(mut self, hold: Arc<PrincipalDiscoveryHold>) -> Self {
+    pub fn with_writes_allowed(mut self) -> Self {
+        self.allow_writes = true;
+        self
+    }
+
+    fn host_grants(&self) -> HostGrants {
+        HostGrants {
+            writes: self.allow_writes,
+            downloads: self.export_directory.is_some(),
+        }
+    }
+
+    /// Install a principal-discovery hold used only by focused cancellation tests.
+    #[cfg(test)]
+    #[must_use]
+    fn with_principal_hold(mut self, hold: Arc<PrincipalDiscoveryHold>) -> Self {
         self.principal_hold = Some(hold);
         self
     }
@@ -168,9 +191,12 @@ impl JunbanMcpServer {
         &self,
         cancel: &CancellationToken,
     ) -> Result<PrincipalCapabilities, SessionAccess> {
+        #[cfg(test)]
         let hold = self.principal_hold.clone();
+        #[cfg(test)]
         let work_cancel = cancel.clone();
         self.with_session(cancel, async move |session| {
+            #[cfg(test)]
             if let Some(hold) = hold.as_ref() {
                 hold.hold_until_released(&work_cancel).await?;
             }
@@ -216,7 +242,7 @@ impl ServerHandler for JunbanMcpServer {
         )
         .with_server_info(Implementation::new("junban-mcp", env!("CARGO_PKG_VERSION")))
         .with_instructions(
-            "Use resources for reads and exact UUIDs for changes. Available tools, resources, and prompts depend on live permissions. Export and backup tools also require a host-configured --export-dir; supply only a filename. Never request or echo bearer tokens.",
+            "Use resources for reads and exact UUIDs for changes. Available tools, resources, and prompts depend on live permissions. Tools that change tasks exist only when the host starts junban-mcp with --allow-writes. Export and backup tools also require a host-configured --export-dir; supply only a filename. Never request or echo bearer tokens.",
         )
     }
 
@@ -232,10 +258,7 @@ impl ServerHandler for JunbanMcpServer {
             }
             Err(error) => return Err(session_access_to_mcp_error(error)),
         };
-        let mut tools = list_authorized_mcp_tools(&capabilities);
-        if self.export_directory.is_none() {
-            tools.retain(|tool| !is_staged_data_tool(tool.name.as_ref()));
-        }
+        let tools = list_authorized_mcp_tools(&capabilities, self.host_grants());
         self.disclosed_tools
             .lock()
             .expect("disclosed tool names")
@@ -253,7 +276,7 @@ impl ServerHandler for JunbanMcpServer {
         let name = request.name.as_ref();
         let unknown = || McpError::invalid_params("unknown tool", None);
         let tool = catalog().get(name).ok_or_else(unknown)?;
-        if is_staged_data_tool(name) && self.export_directory.is_none() {
+        if !self.host_grants().offers(tool.access, name) {
             return Err(unknown());
         }
 
@@ -287,15 +310,41 @@ impl ServerHandler for JunbanMcpServer {
             Ok(input) => input,
             Err(error) => return Ok(cli_error_to_tool_result(&error).into()),
         };
+        // The model chose this call and wrote any confirm word in it, so where the
+        // client can ask, the person decides whether it may delete.
+        let question = (confirmation::can_delete(tool, &input)
+            && confirmation::client_can_ask(&context))
+        .then(|| confirmation::question(name, &input));
 
         // Local planning/wrapper/path validation must complete before staged progress.
         // One plan owns the mutation operation id; execute it once without re-planning.
-        let mut plan = match plan_authorized_tool(name, input) {
+        let mut plan = match plan_tool_call(&tool.execution, input) {
             Ok(plan) => plan,
             Err(error) => return Ok(cli_error_to_tool_result(&error).into()),
         };
         if let Err(error) = plan.confine_download(self.export_directory.as_ref()) {
             return Ok(cli_error_to_tool_result(&error).into());
+        }
+
+        if let Some(question) = question {
+            let answer = tokio::select! {
+                biased;
+                () = context.ct.cancelled() => {
+                    return Err(McpError::internal_error("request cancelled", None));
+                }
+                answer = confirmation::ask(&context, question, request.input_responses.as_ref()) => answer?,
+            };
+            match answer {
+                Answer::Allowed => {}
+                Answer::Ask(input_required) => return Ok(input_required.into()),
+                Answer::Declined => {
+                    let declined = CliError::usage(
+                        "confirmation_declined",
+                        "the person using this client did not allow this change",
+                    );
+                    return Ok(cli_error_to_tool_result(&declined).into());
+                }
+            }
         }
 
         let progress_token = context.meta.get_progress_token();
@@ -561,12 +610,15 @@ fn cli_error_to_mcp_error(error: CliError) -> McpError {
 pub async fn serve_stdio(
     options: TargetOptions,
     directory: Option<ExportDirectory>,
+    allow_writes: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let profile_dir = options.profile_dir.clone();
     let session = Session::connect(options).await?;
-    let mut server = JunbanMcpServer::new(session, profile_dir);
+    let mut server = JunbanMcpServer::new(session);
     if let Some(directory) = directory {
         server = server.with_export_directory(directory);
+    }
+    if allow_writes {
+        server = server.with_writes_allowed();
     }
     let ct = CancellationToken::new();
     spawn_signal_handler(ct.clone());
@@ -675,8 +727,7 @@ mod tests {
         .expect("connect session");
 
         let hold = Arc::new(PrincipalDiscoveryHold::new());
-        let server =
-            JunbanMcpServer::new(session, profile.clone()).with_principal_hold(hold.clone());
+        let server = JunbanMcpServer::new(session).with_principal_hold(hold.clone());
 
         let cancel = CancellationToken::new();
         let cancel_worker = cancel.clone();
@@ -756,7 +807,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let server = JunbanMcpServer::new(session, profile.clone());
+        let server = JunbanMcpServer::new(session);
         let path = profile.join(RUNTIME_FILE);
         let mut hint = RuntimeMetadata::parse(&std::fs::read(&path).unwrap()).unwrap();
         // Reserve a different address while the original owner still has its socket.

@@ -119,14 +119,14 @@ export function CalendarMonthView({
                         ? "bg-accent-action text-on-accent-action hover:bg-accent-action-hover"
                         : isCurrentMonth
                           ? "text-on-surface"
-                          : "text-on-surface-muted/50"
+                          : "text-on-surface-muted"
                     }`}
                   >
                     {day.getDate()}
                   </span>
                 </button>
 
-                <div className="min-h-0 flex-1 space-y-1 overflow-hidden md:space-y-0.5">
+                <div className="min-h-0 flex-1 space-y-1 overflow-hidden">
                   {visibleTasks.map((task) => {
                     const isCompleted = task.status === "completed";
                     const priorityBorder =
@@ -149,9 +149,9 @@ export function CalendarMonthView({
                           e.stopPropagation();
                           onSelectTask(task.id);
                         }}
-                        className={`min-h-[28px] w-full truncate rounded border-l-2 px-1.5 py-1.5 text-left text-xs leading-tight transition-colors md:min-h-0 md:px-1 md:py-0.5 md:text-[0.625rem] ${priorityBorder} ${
+                        className={`min-h-[28px] w-full truncate rounded border-l-2 px-1.5 py-1.5 text-left text-xs leading-tight transition-colors md:min-h-5 md:px-1 md:py-0.5 md:text-[0.625rem] ${priorityBorder} ${
                           isCompleted
-                            ? "bg-surface-secondary/50 text-on-surface-muted line-through opacity-50"
+                            ? "bg-surface-secondary/50 text-on-surface-muted line-through"
                             : "bg-surface-secondary text-on-surface hover:bg-surface-tertiary"
                         }`}
                         title={task.title}
@@ -176,7 +176,7 @@ export function CalendarMonthView({
                     <button
                       type="button"
                       onClick={() => onDayClick(day)}
-                      className="min-h-[28px] px-1 py-1 text-xs text-accent-foreground transition-colors hover:text-accent-foreground-hover md:min-h-0 md:py-0 md:text-[0.625rem]"
+                      className="min-h-[28px] px-1 py-1 text-xs text-accent-foreground transition-colors hover:text-accent-foreground-hover md:min-h-5 md:py-0 md:text-[0.625rem]"
                     >
                       +{overflowCount} more
                     </button>

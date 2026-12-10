@@ -1,13 +1,15 @@
 //! Authorized MCP tool listing and call helpers over the shared catalog.
 
+use std::io;
 use std::sync::{Arc, OnceLock};
 
 use junban_cli::{
     CliError, ExecutionResult, PrincipalCapabilities, RequestPlan, Session, ToolAccess,
-    ToolDefinition, catalog, plan_tool_call,
+    ToolDefinition, catalog,
 };
 use junban_server::AutomationScope;
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -63,6 +65,29 @@ pub fn is_staged_data_tool(name: &str) -> bool {
     matches!(name, "export_tasks" | "create_backup")
 }
 
+/// What the person who started `junban-mcp` opted into on its command line.
+///
+/// A credential's scopes say what it may do. These grants say what this process
+/// offers at all, so text an assistant reads cannot steer it into a tool its
+/// host never asked for. They only narrow the live principal's tools.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HostGrants {
+    /// `--allow-writes`: tools that change the workspace.
+    pub writes: bool,
+    /// `--export-dir`: tools that write a file on this computer.
+    pub downloads: bool,
+}
+
+impl HostGrants {
+    #[must_use]
+    pub fn offers(self, access: ToolAccess, name: &str) -> bool {
+        match access {
+            ToolAccess::Write => self.writes,
+            _ => self.downloads || !is_staged_data_tool(name),
+        }
+    }
+}
+
 #[must_use]
 pub fn access_is_authorized(access: ToolAccess, capabilities: &PrincipalCapabilities) -> bool {
     match access {
@@ -92,10 +117,16 @@ pub fn authorized_tools(capabilities: &PrincipalCapabilities) -> Vec<&'static To
 /// Uses the static cache so repeated lists reuse the same schema `Arc`s and only
 /// perform live scope filtering plus cheap `Tool` clones. Catalog order is kept.
 #[must_use]
-pub fn list_authorized_mcp_tools(capabilities: &PrincipalCapabilities) -> Vec<Tool> {
+pub fn list_authorized_mcp_tools(
+    capabilities: &PrincipalCapabilities,
+    grants: HostGrants,
+) -> Vec<Tool> {
     cached_mcp_tools()
         .iter()
-        .filter(|entry| access_is_authorized(entry.access, capabilities))
+        .filter(|entry| {
+            grants.offers(entry.access, entry.tool.name.as_ref())
+                && access_is_authorized(entry.access, capabilities)
+        })
         .map(|entry| entry.tool.clone())
         .collect()
 }
@@ -144,46 +175,47 @@ fn schema_object(value: &Value) -> Option<Arc<JsonObject>> {
 /// Decode and bound MCP tool arguments after JSON-RPC parse.
 pub fn decode_arguments(arguments: Option<Map<String, Value>>) -> Result<Value, CliError> {
     let value = Value::Object(arguments.unwrap_or_default());
-    let encoded = serde_json::to_vec(&value)
+    let encoded_len = encoded_len(&value)
         .map_err(|error| CliError::usage("invalid_arguments", error.to_string()))?;
-    if encoded.len() > MAX_MCP_ARGUMENT_BYTES {
+    if encoded_len > MAX_MCP_ARGUMENT_BYTES {
         return Err(CliError::usage(
             "arguments_too_large",
-            format!(
-                "tool arguments exceed {MAX_MCP_ARGUMENT_BYTES} bytes (got {})",
-                encoded.len()
-            ),
+            format!("tool arguments exceed {MAX_MCP_ARGUMENT_BYTES} bytes (got {encoded_len})"),
         ));
     }
     Ok(value)
 }
 
-/// Plan a catalog tool call after local wrapper/path validation.
-///
-/// Planning is pure and must run before staged progress so invalid inputs never
-/// emit a start notification. The returned plan already owns any mutation
-/// operation id, so callers must execute it once without re-planning.
-pub fn plan_authorized_tool(name: &str, input: Value) -> Result<RequestPlan, CliError> {
-    let tool = catalog()
-        .get(name)
-        .ok_or_else(|| CliError::usage("unknown_tool", format!("unknown tool '{name}'")))?;
-    plan_tool_call(&tool.execution, input)
-}
-
 /// Reject oversized complete MCP tool-result wire bodies.
 pub fn ensure_call_tool_result_within_bound(result: &CallToolResult) -> Result<(), CliError> {
-    let encoded = serde_json::to_vec(result)
+    let encoded_len = encoded_len(result)
         .map_err(|error| CliError::runtime("result_encode_failed", error.to_string()))?;
-    if encoded.len() > MAX_MCP_RESULT_BYTES {
+    if encoded_len > MAX_MCP_RESULT_BYTES {
         return Err(CliError::runtime(
             "result_too_large",
-            format!(
-                "tool result exceeds {MAX_MCP_RESULT_BYTES} bytes (got {})",
-                encoded.len()
-            ),
+            format!("tool result exceeds {MAX_MCP_RESULT_BYTES} bytes (got {encoded_len})"),
         ));
     }
     Ok(())
+}
+
+/// JSON byte length of `value`, counted without materializing the document.
+///
+/// Counts through the end so rejections report the full size.
+fn encoded_len(value: &impl Serialize) -> serde_json::Result<usize> {
+    struct Counter(usize);
+    impl io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.0)
 }
 
 pub fn cli_error_to_tool_result(error: &CliError) -> CallToolResult {
@@ -240,15 +272,10 @@ pub enum CallOutcome {
     Cancelled,
 }
 
-/// Build a human-readable text block for hosts that ignore structuredContent.
-#[allow(dead_code)]
-pub fn text_block(text: impl Into<String>) -> ContentBlock {
-    ContentBlock::text(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use junban_cli::plan_tool_call;
     use junban_server::PrincipalKindDto;
     use serde_json::json;
 
@@ -257,6 +284,53 @@ mod tests {
             kind: PrincipalKindDto::Automation,
             scopes: scopes.to_vec(),
         }
+    }
+
+    /// Lists as a host that passed both `--allow-writes` and `--export-dir`.
+    fn list(scopes: &[AutomationScope]) -> Vec<Tool> {
+        let grants = HostGrants {
+            writes: true,
+            downloads: true,
+        };
+        list_authorized_mcp_tools(&caps(scopes), grants)
+    }
+
+    #[test]
+    fn flagless_host_offers_only_read_tools_even_to_the_operator() {
+        let operator = PrincipalCapabilities {
+            kind: PrincipalKindDto::Operator,
+            scopes: vec![
+                AutomationScope::Read,
+                AutomationScope::Write,
+                AutomationScope::Data,
+            ],
+        };
+        let offered = list_authorized_mcp_tools(&operator, HostGrants::default());
+        assert!(offered.iter().any(|tool| tool.name == "list_tasks"));
+        for tool in &offered {
+            let definition = catalog().get(tool.name.as_ref()).expect("catalog tool");
+            assert_eq!(definition.access, ToolAccess::Read, "{}", tool.name);
+        }
+
+        // Each opt-in adds only its own kind of tool.
+        let writes = HostGrants {
+            writes: true,
+            downloads: false,
+        };
+        let with_writes = list_authorized_mcp_tools(&operator, writes);
+        assert!(with_writes.iter().any(|tool| tool.name == "delete_task"));
+        assert!(!with_writes.iter().any(|tool| tool.name == "create_backup"));
+        let downloads = HostGrants {
+            writes: false,
+            downloads: true,
+        };
+        let with_downloads = list_authorized_mcp_tools(&operator, downloads);
+        assert!(
+            with_downloads
+                .iter()
+                .any(|tool| tool.name == "create_backup")
+        );
+        assert!(!with_downloads.iter().any(|tool| tool.name == "create_task"));
     }
 
     #[test]
@@ -355,11 +429,11 @@ mod tests {
         );
 
         // list_authorized_mcp_tools must clone the same Arc-backed bodies.
-        let listed = list_authorized_mcp_tools(&caps(&[
+        let listed = list(&[
             AutomationScope::Read,
             AutomationScope::Write,
             AutomationScope::Data,
-        ]));
+        ]);
         let listed_create = listed
             .iter()
             .find(|entry| entry.name.as_ref() == "create_task")
@@ -374,11 +448,11 @@ mod tests {
         ));
 
         // A second full list still shares schema identity with the first clone.
-        let listed_again = list_authorized_mcp_tools(&caps(&[
+        let listed_again = list(&[
             AutomationScope::Read,
             AutomationScope::Write,
             AutomationScope::Data,
-        ]));
+        ]);
         let again_create = listed_again
             .iter()
             .find(|entry| entry.name.as_ref() == "create_task")
@@ -395,7 +469,7 @@ mod tests {
 
     #[test]
     fn listed_mutations_share_their_common_response_schema() {
-        let tools = list_authorized_mcp_tools(&caps(&[AutomationScope::Write]));
+        let tools = list(&[AutomationScope::Write]);
         let schema = |name: &str| {
             tools
                 .iter()
@@ -411,7 +485,7 @@ mod tests {
 
     #[test]
     fn list_authorized_mcp_tools_preserves_catalog_order_and_live_scopes() {
-        let read_only = list_authorized_mcp_tools(&caps(&[AutomationScope::Read]));
+        let read_only = list(&[AutomationScope::Read]);
         assert!(!read_only.is_empty());
         assert!(read_only.iter().all(|tool| {
             let def = catalog().get(tool.name.as_ref()).expect("catalog tool");
@@ -426,7 +500,7 @@ mod tests {
         let listed_names: Vec<&str> = read_only.iter().map(|tool| tool.name.as_ref()).collect();
         assert_eq!(listed_names, expected_names);
 
-        let write_only = list_authorized_mcp_tools(&caps(&[AutomationScope::Write]));
+        let write_only = list(&[AutomationScope::Write]);
         assert!(
             write_only
                 .iter()
@@ -438,7 +512,7 @@ mod tests {
                 .any(|tool| tool.name.as_ref() == "list_tasks")
         );
 
-        let data_only = list_authorized_mcp_tools(&caps(&[AutomationScope::Data]));
+        let data_only = list(&[AutomationScope::Data]);
         assert!(
             data_only
                 .iter()
@@ -451,11 +525,11 @@ mod tests {
         );
 
         // Operator-only catalog entries never appear regardless of scopes.
-        let full = list_authorized_mcp_tools(&caps(&[
+        let full = list(&[
             AutomationScope::Read,
             AutomationScope::Write,
             AutomationScope::Data,
-        ]));
+        ]);
         for tool in &full {
             let def = catalog().get(tool.name.as_ref()).expect("catalog tool");
             assert_ne!(def.access, ToolAccess::OperatorOnly);
@@ -615,11 +689,43 @@ mod tests {
 
     #[test]
     fn invalid_staged_tool_plan_fails_before_dispatch() {
-        let error = plan_authorized_tool("create_backup", json!({})).unwrap_err();
+        let plan = |name: &str, input: Value| {
+            plan_tool_call(&catalog().get(name).expect(name).execution, input)
+        };
+        let error = plan("create_backup", json!({})).unwrap_err();
         assert_eq!(error.code(), "missing_input_field");
-        let export_error =
-            plan_authorized_tool("export_tasks", json!({"format": "json"})).unwrap_err();
+        let export_error = plan("export_tasks", json!({"format": "json"})).unwrap_err();
         assert_eq!(export_error.code(), "missing_input_field");
+    }
+
+    #[test]
+    fn argument_bound_counts_encoded_bytes_exactly() {
+        // `{"t":"…"}` adds 8 bytes around the text; escapes and multi-byte
+        // characters count by their encoded width.
+        for (unit, width) in [("x", 1), ("\n", 2), ("é", 2), ("\u{1f600}", 4)] {
+            let arguments = |count: usize| {
+                let mut map = Map::new();
+                map.insert("t".into(), json!(unit.repeat(count)));
+                map
+            };
+            let fits = (MAX_MCP_ARGUMENT_BYTES - 8) / width;
+            let at_limit = decode_arguments(Some(arguments(fits))).unwrap();
+            assert_eq!(
+                serde_json::to_vec(&at_limit).unwrap().len(),
+                MAX_MCP_ARGUMENT_BYTES
+            );
+            let over = arguments(fits + 1);
+            let expected = serde_json::to_vec(&Value::Object(over.clone()))
+                .unwrap()
+                .len();
+            assert!(expected > MAX_MCP_ARGUMENT_BYTES);
+            let error = decode_arguments(Some(over)).unwrap_err();
+            assert_eq!(error.code(), "arguments_too_large");
+            assert!(
+                error.to_string().contains(&format!("(got {expected})")),
+                "{error}"
+            );
+        }
     }
 
     #[test]

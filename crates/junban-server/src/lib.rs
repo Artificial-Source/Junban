@@ -10,6 +10,7 @@ mod ai_tool_executor;
 mod ai_tool_registry;
 mod ai_tool_transcript;
 mod authz;
+mod automatic_backups;
 mod credentials;
 mod cursor;
 mod diagnostics;
@@ -45,6 +46,8 @@ mod sse;
 #[cfg(test)]
 #[path = "../../../tests/support/temp_dir.rs"]
 mod temp_dir;
+#[cfg(all(test, unix))]
+mod test_executable;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -84,6 +87,7 @@ use utoipa::{
 use uuid::Uuid;
 
 use crate::authz::{AuthorizationDecision, Principal, authorize, classify_request};
+use crate::credentials::{bearer_has_digest, bearer_matches};
 use crate::diagnostics::{DIAGNOSTIC_RING_CAPACITY, DiagnosticRing};
 use crate::error::{ApiError, ErrorBody, ErrorEnvelope};
 use crate::reminder_wake::{ReminderWakeEventDto, ReminderWakeHub, start_reminder_coordinator};
@@ -170,6 +174,9 @@ pub use crate::speech_runtime::{
 pub const MAX_BODY_BYTES: usize = 512 * 1024;
 /// Transfer upload ceiling for import preview/apply bodies.
 pub const MAX_TRANSFER_BODY_BYTES: usize = 8 * 1024 * 1024;
+// Reserve a whole body even for chunked/unknown-length uploads: at most 16 MiB
+// of wire input (two decoders/imports) per profile, independent of queue size.
+const MAX_PENDING_IMPORTS: usize = 2;
 /// Complete envelope ceiling: 512 MiB SQLite payload plus bounded manifest and framing.
 pub const MAX_BACKUP_BODY_BYTES: usize = junban_domain::MAX_BACKUP_PAYLOAD_BYTES as usize
     + junban_domain::MAX_BACKUP_MANIFEST_BYTES as usize
@@ -239,11 +246,11 @@ impl TokenRotationReceipt {
     }
 
     fn token_is_previous(&self, token: &str) -> bool {
-        self.previous_token_sha256 == sha256_hex(token.as_bytes())
+        bearer_has_digest(token, &self.previous_token_sha256)
     }
 
     fn token_is_issued(&self, token: &str) -> bool {
-        self.new_token_sha256 == sha256_hex(token.as_bytes())
+        bearer_has_digest(token, &self.new_token_sha256)
     }
 }
 
@@ -317,7 +324,7 @@ impl DesktopSession {
             && headers
                 .get(header::ORIGIN)
                 .is_none_or(|o| o.as_bytes() == self.origin.as_bytes())
-            && presented.as_bytes() == self.bearer.as_bytes()
+            && bearer_matches(presented, &self.bearer)
     }
 }
 
@@ -380,7 +387,7 @@ impl RecoveryState {
             return false;
         };
         let expected = self.access_token.read().expect("token lock poisoned");
-        presented.as_bytes() == expected.as_bytes()
+        bearer_matches(presented, &expected)
             || self
                 .desktop_session
                 .as_ref()
@@ -575,8 +582,8 @@ pub struct ServerState {
     /// Hashed automation credentials loaded fail-closed at startup.
     pub(crate) automation_credentials: Arc<AutomationCredentialStore>,
     shutdown: CancellationToken,
-    /// Only one normal backup, restore, or export may own staged files at a time.
-    staged_artifact_active: Arc<AtomicBool>,
+    transfers: Arc<TransferState>,
+    pub(crate) automatic_backups: Arc<automatic_backups::AutomaticBackups>,
     pub(crate) diagnostics: Arc<DiagnosticRing>,
     sse_connections: Arc<AtomicUsize>,
     /// Live SSE forwarder tasks (revisioned events + reminder wakes); test-observable.
@@ -609,6 +616,7 @@ pub struct ServerState {
 #[cfg(test)]
 #[derive(Default)]
 struct ServerTestHooks {
+    backups_enumerated: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     ai_reconfigure: AiReconfigureTestGate,
     ai_response_setup: AiResponseSetupTestGate,
     allocator_reclaim_calls: AtomicUsize,
@@ -635,13 +643,22 @@ struct RunningPluginEventWorker {
     handle: tokio::task::JoinHandle<()>,
 }
 
+struct TransferState {
+    /// Only one normal backup, restore, or export may own staged files at a time.
+    staged_artifact_active: AtomicBool,
+    manual_backup_job: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    import_budget: Arc<tokio::sync::Semaphore>,
+}
+
 pub(crate) struct StagedArtifactPermit {
-    active: Arc<AtomicBool>,
+    transfers: Arc<TransferState>,
 }
 
 impl Drop for StagedArtifactPermit {
     fn drop(&mut self) {
-        self.active.store(false, Ordering::Release);
+        self.transfers
+            .staged_artifact_active
+            .store(false, Ordering::Release);
     }
 }
 
@@ -677,6 +694,8 @@ impl ServerState {
         let automation_credentials = AutomationCredentialStore::load(&profile_dir)?;
         let reminder_wakes = Arc::new(ReminderWakeHub::new());
         let events = Arc::new(BroadcastEventSink::new(128, Arc::clone(&reminder_wakes)));
+        let automatic_backups =
+            Arc::new(automatic_backups::AutomaticBackups::new(repository.clone()));
         let service = JunbanService::new(Arc::new(repository), Arc::clone(&events));
         #[cfg(feature = "plugin-sdk")]
         let plugin_runtime = Arc::new(plugin_runtime::PluginRuntimeSupervisor::new(
@@ -713,7 +732,12 @@ impl ServerState {
             auth_limiter: Arc::new(AuthLimiter::new()),
             automation_credentials: Arc::new(automation_credentials),
             shutdown,
-            staged_artifact_active: Arc::new(AtomicBool::new(false)),
+            transfers: Arc::new(TransferState {
+                staged_artifact_active: AtomicBool::new(false),
+                manual_backup_job: Mutex::default(),
+                import_budget: Arc::new(tokio::sync::Semaphore::new(MAX_PENDING_IMPORTS)),
+            }),
+            automatic_backups,
             diagnostics,
             sse_connections: Arc::new(AtomicUsize::new(0)),
             active_forwarders: Arc::new(AtomicUsize::new(0)),
@@ -1114,8 +1138,46 @@ impl ServerState {
         Ok(receipt.issued_token.clone())
     }
 
+    /// The task holds staging even after HTTP cancellation. Shutdown joins it
+    /// before releasing discovery or ownership. The single staging lease means
+    /// no second job can replace this handle while the first still uses files.
+    pub(crate) async fn create_staged_backup(
+        &self,
+        permit: StagedArtifactPermit,
+    ) -> Result<(junban_app::StagedFile, StagedArtifactPermit), junban_app::AppError> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let service = self.service.clone();
+        {
+            let mut job = self
+                .transfers
+                .manual_backup_job
+                .lock()
+                .expect("backup job poisoned");
+            *job = Some(tokio::spawn(async move {
+                let result = service.create_backup().await.map(|staged| (staged, permit));
+                let _ = send.send(result);
+            }));
+        }
+        receive.await.map_err(|_| junban_app::AppError::Storage)?
+    }
+
+    async fn join_manual_backup(&self) {
+        let job = self
+            .transfers
+            .manual_backup_job
+            .lock()
+            .expect("backup job poisoned")
+            .take();
+        if let Some(job) = job
+            && let Err(error) = job.await
+        {
+            tracing::error!(%error, "manual backup job failed");
+        }
+    }
+
     pub(crate) fn try_acquire_staged_artifact(&self) -> Option<StagedArtifactPermit> {
         if self
+            .transfers
             .staged_artifact_active
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
@@ -1123,8 +1185,15 @@ impl ServerState {
             return None;
         }
         Some(StagedArtifactPermit {
-            active: Arc::clone(&self.staged_artifact_active),
+            transfers: Arc::clone(&self.transfers),
         })
+    }
+
+    /// Take the staging permit for a user transfer, first waiting out an automatic
+    /// backup so a request is not refused because of work the user did not start.
+    pub(crate) async fn acquire_staged_artifact(&self) -> Option<StagedArtifactPermit> {
+        let _automatic = self.automatic_backups.hold().await;
+        self.try_acquire_staged_artifact()
     }
 
     pub(crate) fn invalidate_sessions(&self) {
@@ -1473,32 +1542,84 @@ impl ServerState {
 }
 
 struct AuthLimiter {
-    attempts: Mutex<std::collections::VecDeque<Instant>>,
+    attempts: Mutex<AuthAttempts>,
+}
+
+#[derive(Default)]
+struct AuthAttempts {
+    recent: std::collections::VecDeque<Instant>,
+    limited: bool,
+}
+
+/// How to answer a request whose bearer was not accepted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuthRejection {
+    Unauthorized,
+    /// The limit was just reached.
+    Limited,
+    /// The limit still holds. A flood of these is answered but not recorded.
+    StillLimited,
+}
+
+impl AuthRejection {
+    fn error(self, request_id: &RequestId) -> ApiError {
+        match self {
+            Self::Unauthorized => ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "authentication_required",
+                "a valid bearer token is required",
+                false,
+                request_id,
+            ),
+            Self::Limited | Self::StillLimited => ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "auth_rate_limited",
+                "too many invalid authentication attempts",
+                true,
+                request_id,
+            ),
+        }
+    }
 }
 
 impl AuthLimiter {
     fn new() -> Self {
         Self {
-            attempts: Mutex::new(std::collections::VecDeque::with_capacity(AUTH_ATTEMPTS)),
+            attempts: Mutex::default(),
         }
     }
 
-    fn rejected_status(&self) -> StatusCode {
+    /// Count one rejected bearer. A valid bearer never comes here, so the
+    /// limit cannot lock the owner out while someone else guesses.
+    fn reject(&self) -> AuthRejection {
         let now = Instant::now();
         let mut attempts = self.attempts.lock().expect("auth limiter poisoned");
         while attempts
+            .recent
             .front()
             .is_some_and(|attempt| now.duration_since(*attempt) >= AUTH_WINDOW)
         {
-            attempts.pop_front();
+            attempts.recent.pop_front();
         }
-        if attempts.len() >= AUTH_ATTEMPTS {
-            StatusCode::TOO_MANY_REQUESTS
+        if attempts.recent.len() < AUTH_ATTEMPTS {
+            attempts.recent.push_back(now);
+            attempts.limited = false;
+            AuthRejection::Unauthorized
+        } else if std::mem::replace(&mut attempts.limited, true) {
+            AuthRejection::StillLimited
         } else {
-            attempts.push_back(now);
-            StatusCode::UNAUTHORIZED
+            AuthRejection::Limited
         }
     }
+}
+
+/// Record a request the guard refused and build its response.
+fn refuse(state: &ServerState, error: ApiError, request_id: &RequestId) -> Response {
+    let body = &error.envelope.error;
+    state
+        .diagnostics
+        .log_refused(body.code, &request_id.0, &body.message);
+    secure_response(error.into_response(), request_id)
 }
 
 #[cfg(feature = "plugin-sdk")]
@@ -1869,6 +1990,16 @@ fn api_route_table() -> Router<ServerState> {
             post(restore_backup).layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES)),
         )
         .route(
+            "/api/v1/backup/automatic",
+            get(routes::automatic_backups::get_automatic_backups)
+                .put(routes::automatic_backups::set_automatic_backups)
+                .delete(routes::automatic_backups::delete_automatic_backups),
+        )
+        .route(
+            "/api/v1/backup/automatic/restore",
+            post(routes::automatic_backups::restore_automatic_backup),
+        )
+        .route(
             "/api/v1/motivation/eat-the-frog",
             get(motivation_eat_the_frog),
         )
@@ -1986,12 +2117,36 @@ async fn maintenance_guard(
     }
 
     let gate = state.maintenance();
-    let restore = *request.method() == Method::POST && path == "/api/v1/backup/restore";
+    let restore = *request.method() == Method::POST
+        && matches!(
+            path,
+            "/api/v1/backup/restore" | "/api/v1/backup/automatic/restore"
+        );
     if restore && (gate.is_normal() || gate.recovery_mode()) {
         // The restore worker owns the exclusive barrier; it must not count itself.
         return next.run(request).await;
     }
     if !restore && let Some(_admission) = gate.try_admit() {
+        // Reserve before the epoch fence can wait and before the JSON extractor reads a byte.
+        let import_admission = if *request.method() == Method::POST
+            && matches!(path, "/api/v1/imports/preview" | "/api/v1/imports/apply")
+        {
+            match Arc::clone(&state.transfers.import_budget).try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(_) => {
+                    return ApiError::from_app(
+                        junban_app::AppError::Storage,
+                        request
+                            .extensions()
+                            .get::<RequestId>()
+                            .expect("security guard"),
+                    )
+                    .into_response();
+                }
+            }
+        } else {
+            None
+        };
         if !matches!(*request.method(), Method::GET | Method::HEAD)
             && path.starts_with("/api/v1/")
             && let Some(expected) = request.headers().get("x-junban-event-epoch")
@@ -2007,6 +2162,9 @@ async fn maintenance_guard(
                 Ok(_) => return routes::event_reset_required(id).into_response(),
                 Err(error) => return ApiError::from_app(error, id).into_response(),
             }
+        }
+        if let Some(permit) = import_admission {
+            return junban_storage::with_import_admission(permit, next.run(request)).await;
         }
         return next.run(request).await;
     }
@@ -2093,21 +2251,15 @@ async fn security_guard(
             .map(|generation| stream.then(|| generation.clone()))
     };
     let Some(session) = admitted else {
-        state.log_diagnostic(
-            DiagnosticSeverity::Warning,
-            "host_not_allowed",
-            Some(&request_id.0),
-            "request Host is not allowed",
-        );
-        return secure_response(
+        return refuse(
+            &state,
             ApiError::new(
                 StatusCode::MISDIRECTED_REQUEST,
                 "host_not_allowed",
                 "request Host is not allowed",
                 false,
                 &request_id,
-            )
-            .into_response(),
+            ),
             &request_id,
         );
     };
@@ -2124,21 +2276,15 @@ async fn security_guard(
                     && origin.authority().map(|value| value.as_str()) == host
             });
         if !origin_matches {
-            state.log_diagnostic(
-                DiagnosticSeverity::Warning,
-                "origin_mismatch",
-                Some(&request_id.0),
-                "request Origin does not match Host",
-            );
-            return secure_response(
+            return refuse(
+                &state,
                 ApiError::new(
                     StatusCode::FORBIDDEN,
                     "origin_mismatch",
                     "request Origin does not match Host",
                     false,
                     &request_id,
-                )
-                .into_response(),
+                ),
                 &request_id,
             );
         }
@@ -2163,30 +2309,14 @@ async fn security_guard(
         let authenticated = match resolve_principal(&state, &request, presented, session) {
             Some(authenticated) => authenticated,
             None => {
-                let status = state.auth_limiter.rejected_status();
-                let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
-                    (
-                        "auth_rate_limited",
-                        "too many invalid authentication attempts",
-                        true,
-                    )
+                let rejection = state.auth_limiter.reject();
+                let error = rejection.error(&request_id);
+                return if rejection == AuthRejection::StillLimited {
+                    state.diagnostics.count_refused(error.envelope.error.code);
+                    secure_response(error.into_response(), &request_id)
                 } else {
-                    (
-                        "authentication_required",
-                        "a valid bearer token is required",
-                        false,
-                    )
+                    refuse(&state, error, &request_id)
                 };
-                state.log_diagnostic(
-                    DiagnosticSeverity::Warning,
-                    code,
-                    Some(&request_id.0),
-                    message,
-                );
-                return secure_response(
-                    ApiError::new(status, code, message, retryable, &request_id).into_response(),
-                    &request_id,
-                );
             }
         };
 
@@ -2211,32 +2341,21 @@ async fn security_guard(
         match decision {
             AuthorizationDecision::Allow => {}
             AuthorizationDecision::DenyOperatorOnly => {
-                state.log_diagnostic(
-                    DiagnosticSeverity::Warning,
-                    "operator_required",
-                    Some(&request_id.0),
-                    "operator credential required",
-                );
-                return secure_response(
+                return refuse(
+                    &state,
                     ApiError::new(
                         StatusCode::FORBIDDEN,
                         "operator_required",
                         "this route requires the operator credential",
                         false,
                         &request_id,
-                    )
-                    .into_response(),
+                    ),
                     &request_id,
                 );
             }
             AuthorizationDecision::DenyScope(scope) => {
-                state.log_diagnostic(
-                    DiagnosticSeverity::Warning,
-                    "insufficient_scope",
-                    Some(&request_id.0),
-                    &format!("missing required scope {scope}"),
-                );
-                return secure_response(
+                return refuse(
+                    &state,
                     ApiError::new(
                         StatusCode::FORBIDDEN,
                         "insufficient_scope",
@@ -2244,8 +2363,7 @@ async fn security_guard(
                         false,
                         &request_id,
                     )
-                    .with_field("required_scope", scope.as_str())
-                    .into_response(),
+                    .with_field("required_scope", scope.as_str()),
                     &request_id,
                 );
             }
@@ -2347,7 +2465,7 @@ fn resolve_principal(
     }
     {
         let operator = state.operator.read().expect("operator authority poisoned");
-        let current = presented.as_bytes() == operator.bearer.as_bytes();
+        let current = bearer_matches(presented, &operator.bearer);
         if current && rotation {
             return Some(AuthenticatedRequest::Rotation(RotationAuthority::Fresh(
                 operator.bearer.clone(),
@@ -2449,24 +2567,8 @@ async fn recovery_security_guard(
         "/api/v1/backup/restore" | "/api/v1/maintenance/status"
     ) && !state.authenticate(request.headers())
     {
-        let status = state.auth_limiter.rejected_status();
-        let (code, message, retryable) = if status == StatusCode::TOO_MANY_REQUESTS {
-            (
-                "auth_rate_limited",
-                "too many invalid authentication attempts",
-                true,
-            )
-        } else {
-            (
-                "authentication_required",
-                "a valid bearer token is required",
-                false,
-            )
-        };
-        return secure_response(
-            ApiError::new(status, code, message, retryable, &request_id).into_response(),
-            &request_id,
-        );
+        let error = state.auth_limiter.reject().error(&request_id);
+        return secure_response(error.into_response(), &request_id);
     }
 
     let api_request = request.uri().path().starts_with("/api");
@@ -2781,6 +2883,10 @@ impl Modify for SecurityAddon {
         routes::create_backup,
         routes::recovery::validate_backup,
         routes::restore_backup,
+        routes::automatic_backups::get_automatic_backups,
+        routes::automatic_backups::set_automatic_backups,
+        routes::automatic_backups::delete_automatic_backups,
+        routes::automatic_backups::restore_automatic_backup,
         routes::motivation_eat_the_frog,
         routes::motivation_task_jar,
         routes::motivation_dopamine_menu,
@@ -3019,6 +3125,10 @@ impl Modify for SecurityAddon {
         dto::ExportTasksQuery,
         dto::BackupManifestDto,
         dto::RestoreResponse,
+        dto::AutomaticBackupsResponse,
+        dto::AutomaticBackupDto,
+        dto::SetAutomaticBackupsRequest,
+        dto::RestoreAutomaticBackupRequest,
         ReminderWakeEventDto
     )),
     modifiers(&SecurityAddon)

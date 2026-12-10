@@ -1053,41 +1053,6 @@ pub fn export_tasks_json(tasks: &[Task], projects: &[Project], tags: &[Tag]) -> 
     out
 }
 
-/// Export tasks as strict CSV with the documented column set.
-#[must_use]
-pub fn export_tasks_csv(tasks: &[Task]) -> String {
-    // Name resolution is intentionally omitted here; callers that need names should
-    // prefer JSON export or pass already-projected rows. CSV export uses blank project/tags
-    // when only tasks are available — the service layer resolves names before calling
-    // [`export_tasks_csv_with_names`].
-    export_tasks_csv_with_names(tasks, &BTreeMap::new(), &BTreeMap::new())
-}
-
-/// CSV export with project/tag id → name maps.
-#[must_use]
-pub fn export_tasks_csv_with_names(
-    tasks: &[Task],
-    project_names: &BTreeMap<crate::ProjectId, String>,
-    tag_names: &BTreeMap<crate::TagId, String>,
-) -> String {
-    let mut out = CSV_TRANSFER_HEADER.as_bytes().to_vec();
-    for task in tasks {
-        write_csv_transfer_task(&mut out, task, project_names, tag_names)
-            .expect("writing to a Vec cannot fail");
-    }
-    String::from_utf8(out).expect("CSV writer emits UTF-8")
-}
-
-/// Export tasks as Markdown checklist lines.
-#[must_use]
-pub fn export_tasks_markdown(tasks: &[Task]) -> String {
-    let mut out = MARKDOWN_TRANSFER_HEADER.as_bytes().to_vec();
-    for task in tasks {
-        write_markdown_transfer_task(&mut out, task).expect("writing to a Vec cannot fail");
-    }
-    String::from_utf8(out).expect("Markdown writer emits UTF-8")
-}
-
 /// Write one native CSV record after [`CSV_TRANSFER_HEADER`].
 pub fn write_csv_transfer_task(
     writer: &mut impl Write,

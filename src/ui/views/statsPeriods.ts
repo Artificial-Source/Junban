@@ -6,14 +6,6 @@ import type { DailyStatBucketDto, StatsResponse } from "../api/client";
 
 export type StatsPeriod = "7d" | "30d" | "90d" | "1y" | "custom";
 
-export const STATS_PERIOD_OPTIONS: { value: StatsPeriod; label: string }[] = [
-  { value: "7d", label: "7d" },
-  { value: "30d", label: "30d" },
-  { value: "90d", label: "90d" },
-  { value: "1y", label: "1y" },
-  { value: "custom", label: "Custom" },
-];
-
 /** Inclusive civil range for a named period ending on `today` (YYYY-MM-DD). */
 export function statsPeriodRange(
   period: Exclude<StatsPeriod, "custom">,

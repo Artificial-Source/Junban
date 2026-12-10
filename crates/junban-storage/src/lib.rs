@@ -1227,6 +1227,15 @@ impl SqliteRepository {
         }
     }
 
+    /// Owner-local scheduling state, not a portable user preference.
+    pub fn automatic_backup_policy(&self) -> RepositoryFuture<'_, (bool, Option<Date>)> {
+        self.request(|reply| Command::AutomaticBackupPolicy { reply })
+    }
+
+    pub fn skip_automatic_backup_on(&self, date: Date) -> RepositoryFuture<'_, ()> {
+        self.request(move |reply| Command::SkipAutomaticBackup { date, reply })
+    }
+
     fn request<T>(
         &self,
         command: impl FnOnce(oneshot::Sender<Result<T, RepositoryError>>) -> Command + Send + 'static,
@@ -3861,6 +3870,13 @@ enum Command {
         temporal: TemporalContext,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
+    AutomaticBackupPolicy {
+        reply: oneshot::Sender<Result<(bool, Option<Date>), RepositoryError>>,
+    },
+    SkipAutomaticBackup {
+        date: Date,
+        reply: oneshot::Sender<Result<(), RepositoryError>>,
+    },
     GetSettings {
         reply: oneshot::Sender<Result<AppSettings, RepositoryError>>,
     },
@@ -5028,6 +5044,12 @@ fn run_worker(
                     now,
                     temporal,
                 ));
+            }
+            Command::AutomaticBackupPolicy { reply } => {
+                let _ = reply.send(settings_ops::automatic_backup_policy(connection));
+            }
+            Command::SkipAutomaticBackup { date, reply } => {
+                let _ = reply.send(settings_ops::skip_automatic_backup_on(connection, date));
             }
             Command::GetSettings { reply } => {
                 let _ = reply.send(settings_ops::get_settings(connection));

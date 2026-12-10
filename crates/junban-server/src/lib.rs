@@ -74,9 +74,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::sync::atomic::AtomicU8;
 use thiserror::Error;
-#[cfg(test)]
-use tokio::sync::Notify;
-use tokio::sync::{Mutex as AsyncMutex, broadcast};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast};
 use tokio_util::sync::CancellationToken;
 use utoipa::{
     Modify, OpenApi,
@@ -258,6 +256,7 @@ fn is_lower_hex_256(value: &str) -> bool {
 
 #[derive(Clone)]
 pub struct BroadcastEventSink {
+    backup_settings_changed: Arc<Notify>,
     sender: broadcast::Sender<CommittedEvent>,
     reminder_wakes: Arc<ReminderWakeHub>,
 }
@@ -269,6 +268,7 @@ impl BroadcastEventSink {
         Self {
             sender,
             reminder_wakes,
+            backup_settings_changed: Arc::default(),
         }
     }
 
@@ -279,6 +279,9 @@ impl BroadcastEventSink {
 
 impl EventSink for BroadcastEventSink {
     fn publish(&self, event: CommittedEvent) {
+        if event.event_type.as_str() == junban_app::EventType::SETTINGS_UPDATED {
+            self.backup_settings_changed.notify_one();
+        }
         // No active SSE client is a normal state; durability lives in SQLite.
         let _ = self.sender.send(event);
         // Every committed user mutation may affect reminder eligibility.
@@ -680,6 +683,8 @@ impl ServerState {
         let automation_credentials = AutomationCredentialStore::load(&profile_dir)?;
         let reminder_wakes = Arc::new(ReminderWakeHub::new());
         let events = Arc::new(BroadcastEventSink::new(128, Arc::clone(&reminder_wakes)));
+        let automatic_backups =
+            Arc::new(automatic_backups::AutomaticBackups::new(repository.clone()));
         let service = JunbanService::new(Arc::new(repository), Arc::clone(&events));
         #[cfg(feature = "plugin-sdk")]
         let plugin_runtime = Arc::new(plugin_runtime::PluginRuntimeSupervisor::new(
@@ -717,7 +722,7 @@ impl ServerState {
             automation_credentials: Arc::new(automation_credentials),
             shutdown,
             staged_artifact_active: Arc::new(AtomicBool::new(false)),
-            automatic_backups: Arc::default(),
+            automatic_backups,
             diagnostics,
             sse_connections: Arc::new(AtomicUsize::new(0)),
             active_forwarders: Arc::new(AtomicUsize::new(0)),

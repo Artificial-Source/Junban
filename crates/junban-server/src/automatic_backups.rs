@@ -15,7 +15,7 @@ use junban_storage::{
     rotate_automatic_backups,
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, MutexGuard, Notify},
+    sync::{Mutex as AsyncMutex, MutexGuard},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -60,26 +60,51 @@ impl Timing {
 const BLOCKED_REPORT_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// State shared by the scheduler, the Settings control and user transfers.
-#[derive(Default)]
 pub(crate) struct AutomaticBackups {
     /// Held for a whole automatic backup. A user transfer waits for it instead of
     /// being refused because of a backup the user did not start.
     running: AsyncMutex<()>,
-    setting_changed: Notify,
+    pub(crate) repository: junban_storage::SqliteRepository,
     last_failure: Mutex<Option<Timestamp>>,
+    #[cfg(test)]
+    pub(crate) contended: tokio::sync::Notify,
+    #[cfg(test)]
+    pub(crate) steps: tokio::sync::watch::Sender<Option<Step>>,
+    #[cfg(test)]
+    pub(crate) clock: Mutex<Option<ZonedDateTime>>,
 }
 
 impl AutomaticBackups {
+    pub(crate) fn new(repository: junban_storage::SqliteRepository) -> Self {
+        Self {
+            running: AsyncMutex::default(),
+            repository,
+            last_failure: Mutex::default(),
+            #[cfg(test)]
+            contended: Default::default(),
+            #[cfg(test)]
+            steps: Default::default(),
+            #[cfg(test)]
+            clock: Default::default(),
+        }
+    }
+
+    pub(crate) fn now(&self) -> ZonedDateTime {
+        #[cfg(test)]
+        if let Some(now) = self.clock.lock().unwrap().as_ref() {
+            return now.clone();
+        }
+        ZonedDateTime::now()
+    }
+
     /// Wait for a running automatic backup, then keep the next one from starting
     /// while the guard is held.
     pub(crate) async fn hold(&self) -> MutexGuard<'_, ()> {
+        #[cfg(test)]
+        if self.running.try_lock().is_err() {
+            self.contended.notify_one();
+        }
         self.running.lock().await
-    }
-
-    /// Wake the scheduler to apply a changed setting.
-    pub(crate) fn setting_changed(&self) {
-        // One consumer; a stored permit covers a change made while a backup runs.
-        self.setting_changed.notify_one();
     }
 
     /// When the latest attempt failed, while none has succeeded since.
@@ -131,16 +156,24 @@ async fn run(state: ServerState, stop: CancellationToken, timing: Timing) {
         tokio::select! {
             biased;
             () = stop.cancelled() => return,
-            () = state.automatic_backups.setting_changed.notified() => {}
+            () = state.events.backup_settings_changed.notified() => {
+                schedule.kept_for = None;
+                schedule.blocked_since = None;
+            }
             () = timer => {}
         }
         // A started backup is not cancelled: shutdown waits for it, so nothing is
         // written into the profile after its lock is released.
-        let now = ZonedDateTime::now();
-        wait = match schedule.step(&state, now.date(), now.timestamp()).await {
+        let now = state.automatic_backups.now();
+        let step = schedule.step(&state, now.date(), now.timestamp()).await;
+        #[cfg(test)]
+        if step != Step::AlreadyKept {
+            state.automatic_backups.steps.send_replace(Some(step));
+        }
+        wait = match step {
             Step::Stopped => return,
             Step::Disabled => None,
-            Step::AlreadyKept | Step::Current | Step::Created => {
+            Step::AlreadyKept | Step::Current | Step::Created | Step::Skipped => {
                 Some(until_next_day(&now, timing.new_day_recheck))
             }
             Step::Busy => Some(timing.busy_retry),
@@ -165,6 +198,8 @@ pub(crate) enum Step {
     /// Today's backup was already on disk, from an earlier start.
     Current,
     Created,
+    /// The owner explicitly deleted backups on this day.
+    Skipped,
     Disabled,
     /// Another transfer owns the staging area.
     Busy,
@@ -198,7 +233,7 @@ impl Schedule {
         } else {
             self.blocked_since = None;
         }
-        if matches!(step, Step::Current | Step::Created) {
+        if matches!(step, Step::Current | Step::Created | Step::Skipped) {
             self.kept_for = Some(today);
         }
         step
@@ -210,14 +245,22 @@ async fn back_up(state: &ServerState, today: Date) -> Step {
     let Some(_admission) = state.maintenance().try_admit() else {
         return Step::Stopped;
     };
-    match state.service.get_settings().await {
-        Ok(settings) if !settings.automatic_backups => return Step::Disabled,
+    // Take the transfer lease before reading the delete decision. A deletion
+    // must not finish between a stale policy read and the start of a backup.
+    let _running = state.automatic_backups.hold().await;
+    let staging = state.try_acquire_staged_artifact();
+    match state
+        .automatic_backups
+        .repository
+        .automatic_backup_policy()
+        .await
+    {
+        Ok((false, _)) => return Step::Disabled,
+        Ok((true, Some(day))) if day == today => return Step::Skipped,
         Ok(_) => {}
         Err(error) => return failed(state, &error),
     }
-    // Dropped in reverse order: the staging permit is free before waiting transfers wake.
-    let _running = state.automatic_backups.hold().await;
-    let Some(_staging) = state.try_acquire_staged_artifact() else {
+    let Some(_staging) = staging else {
         return Step::Busy;
     };
     match create_unless_current(state, today).await {

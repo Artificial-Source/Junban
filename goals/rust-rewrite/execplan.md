@@ -54,6 +54,7 @@ Phase 1's final five-sample optimized run measured 8.79 MiB median / 9.23 MiB ma
 10. The retired repository remains private and archived.
 11. Implementation follows Google's code-health standard: make focused progress with simple, functional, maintainable code; do not pursue theoretical perfection or speculative abstraction.
 12. Phases 2–10 proceed sequentially without pausing at phase boundaries. Phase 10 performs a final evidence-driven codebase, developer-experience and documentation audit before any separately approved release tag.
+13. Turning daily backups back on makes a missing copy for today. Deleting the kept copies while daily backups stay enabled skips today, including after a restart. See the [backup guide](../../docs/backup-restore.md#automatic-daily-backups).
 
 ## Scope
 

@@ -287,7 +287,12 @@ async fn a_user_backup_waits_for_a_running_automatic_backup_instead_of_failing()
         .await
         .unwrap()
     });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::timeout(
+        BACKUP_WAIT_LIMIT,
+        context.state.automatic_backups.contended.notified(),
+    )
+    .await
+    .unwrap();
     assert!(!download.is_finished());
 
     drop(running);
@@ -474,39 +479,134 @@ async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-#[tokio::test]
-async fn the_running_scheduler_starts_again_when_the_setting_is_turned_back_on() {
-    let context = TestContext::new();
-    let off = context
-        .request(set_enabled(false, &Uuid::new_v4().to_string()))
-        .await;
-    assert_eq!(off.status(), StatusCode::OK);
+fn pin_backup_day(context: &TestContext, day: Date) {
+    *context.state.automatic_backups.clock.lock().unwrap() = Some(
+        day.at(12, 0, 0, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .unwrap(),
+    );
+}
 
+async fn await_step(steps: &mut tokio::sync::watch::Receiver<Option<Step>>, step: Step) {
+    tokio::time::timeout(
+        BACKUP_WAIT_LIMIT,
+        steps.wait_for(|seen| *seen == Some(step)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_disconnected_enable_wakes_the_disabled_scheduler_after_commit() {
+    let context = TestContext::new();
+    let day = date(2026, 8, 1);
+    pin_backup_day(&context, day);
+    assert_eq!(
+        context
+            .request(set_enabled(false, &Uuid::new_v4().to_string()))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let mut steps = context.state.automatic_backups.steps.subscribe();
     let scheduler = crate::automatic_backups::start(
         context.state.clone(),
         CancellationToken::new(),
         Timing::QUICK,
     );
-    // It looks once right away, finds the switch off, and then waits to be told.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    await_step(&mut steps, Step::Disabled).await;
     assert!(kept_days(&context).is_empty());
 
-    let on = context
-        .request(set_enabled(true, &Uuid::new_v4().to_string()))
-        .await;
-    assert_eq!(on.status(), StatusCode::OK);
-    wait_until("a backup after turning the setting on", || {
-        kept_days(&context).len() == 1
-    })
-    .await;
+    // The handler's first await dispatches the settings mutation. Hold the SQLite
+    // write lock so it cannot commit until after the requesting future is dropped.
+    let blocker =
+        rusqlite::Connection::open(context.state.profile_dir.join("junban.sqlite3")).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let request = set_enabled(true, &Uuid::new_v4().to_string());
+    let mut handler = Box::pin(crate::routes::automatic_backups::set_automatic_backups(
+        axum::extract::State(context.state.clone()),
+        axum::extract::Extension(RequestId("abandoned-enable".into())),
+        request.into_parts().0.headers,
+        Ok(axum::Json(crate::dto::SetAutomaticBackupsRequest {
+            enabled: true,
+        })),
+    ));
+    assert!(
+        handler
+            .as_mut()
+            .poll(&mut Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+    );
+    drop(handler);
+    blocker.execute_batch("COMMIT").unwrap();
+    await_step(&mut steps, Step::Created).await;
+    assert_eq!(kept_days(&context), [day]);
     assert!(staging_is_empty(&context));
     scheduler.stop().await;
 }
 
 #[tokio::test]
+async fn the_same_scheduler_rechecks_on_enable_but_honours_a_deletion_until_tomorrow() {
+    let context = TestContext::new();
+    let today = date(2026, 8, 1);
+    let tomorrow = date(2026, 8, 2);
+    pin_backup_day(&context, today);
+    let mut steps = context.state.automatic_backups.steps.subscribe();
+    let scheduler = crate::automatic_backups::start(
+        context.state.clone(),
+        CancellationToken::new(),
+        Timing::QUICK,
+    );
+    await_step(&mut steps, Step::Created).await;
+    let delete = || {
+        authenticated(Method::DELETE, STATUS)
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        context
+            .request(set_enabled(false, &Uuid::new_v4().to_string()))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    await_step(&mut steps, Step::Disabled).await;
+    assert_eq!(context.request(delete()).await.status(), StatusCode::OK);
+    assert!(kept_days(&context).is_empty());
+    assert_eq!(
+        context
+            .request(set_enabled(true, &Uuid::new_v4().to_string()))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    await_step(&mut steps, Step::Created).await;
+    assert_eq!(kept_days(&context), [today]);
+    assert_eq!(context.request(delete()).await.status(), StatusCode::OK);
+    await_step(&mut steps, Step::Skipped).await;
+    assert!(kept_days(&context).is_empty());
+    // A manual backup must remain possible with the local suppression recorded.
+    let backup = context.state.service.create_backup().await.unwrap();
+    drop(context.state.service.prepare_restore(backup).await.unwrap());
+    pin_backup_day(&context, tomorrow);
+    await_step(&mut steps, Step::Created).await;
+    assert_eq!(kept_days(&context), [tomorrow]);
+    scheduler.stop().await;
+    let reopened = context.reopen();
+    assert_eq!(
+        Schedule::default()
+            .step(&reopened.state, today, Timestamp::now())
+            .await,
+        Step::Skipped
+    );
+}
+
+#[tokio::test]
 async fn the_running_scheduler_retries_a_failed_backup_without_a_restart() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = date(2026, 8, 1);
+    pin_backup_day(&context, today);
     let blocker = context
         .state
         .profile_dir

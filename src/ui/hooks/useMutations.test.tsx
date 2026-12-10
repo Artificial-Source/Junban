@@ -35,7 +35,7 @@ afterEach(() => {
 
 const apiError = (status: number, code: string, retryable = true) =>
   new ApiError("failed", { status, code, retryable, requestId: "req-1" });
-const busy = () => apiError(503, "storage_unavailable");
+const busy = () => apiError(503, "storage_busy");
 
 function receipt(operationId: string): MutationResponse {
   return {
@@ -66,6 +66,7 @@ it("treats a busy refusal as rejected: nothing was saved, so it says so and keep
 
 it.each([
   ["a server fault", apiError(500, "internal_error", false)],
+  ["a storage worker that failed mid-command", apiError(503, "storage_unavailable")],
   ["a 503 that is not the busy signal", apiError(503, "recovery_required", false)],
   ["a lost connection", new NetworkError("Lost reply")],
 ])("keeps %s ambiguous: the save may have gone through", async (_name, error) => {

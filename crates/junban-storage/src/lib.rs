@@ -1247,9 +1247,7 @@ impl SqliteRepository {
             })?;
             let (reply_sender, reply_receiver) = oneshot::channel();
             let slot = reserve_slot(&sender).await.map_err(|error| match error {
-                QueueError::Full => {
-                    RepositoryError::Storage("database worker queue is full".to_owned())
-                }
+                QueueError::Full => RepositoryError::Busy,
                 QueueError::Stopped => {
                     RepositoryError::Storage("database worker has stopped".to_owned())
                 }

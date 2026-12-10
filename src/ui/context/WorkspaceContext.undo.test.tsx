@@ -378,7 +378,7 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
     undoOperationApi.mockRejectedValueOnce(
       new ApiError("busy", {
         status: 503,
-        code: "storage_unavailable",
+        code: "storage_busy",
         retryable: true,
         requestId: "req-1",
       }),
@@ -405,5 +405,36 @@ describe("WorkspaceContext undo/redo (P2-FINAL-002, P2-FINAL-003)", () => {
     expect(undoOperationApi).toHaveBeenCalledTimes(2);
     expect(ws.current!.undoStack).toEqual([]);
     expect(ws.current!.redoStack.map((entry) => entry.label)).toEqual(["Edit A"]);
+  });
+
+  it("keeps an undo ambiguous when storage failed mid-command, unlike a busy refusal", async () => {
+    const ws = captureWorkspace();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await ws.current!.runMutation(
+        async (op) =>
+          mutationResponse(op, makeTask("11111111-1111-4111-8111-111111111111", "A", 2), 2),
+        { undoLabel: "Edit A" },
+      );
+    });
+
+    undoOperationApi.mockRejectedValueOnce(
+      new ApiError("unavailable", {
+        status: 503,
+        code: "storage_unavailable",
+        retryable: true,
+        requestId: "req-1",
+      }),
+    );
+    await act(async () => {
+      await ws.current!.undo();
+    });
+
+    expect(ws.current!.toasts.at(-1)!.message).toContain("may have gone through");
+    expect(ws.current!.toasts.at(-1)!.message).not.toContain("nothing was saved");
+    await act(async () => ws.current!.undo());
+    expect(undoOperationApi).toHaveBeenCalledOnce();
   });
 });

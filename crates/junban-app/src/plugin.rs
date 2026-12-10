@@ -1636,7 +1636,8 @@ impl PluginGuestEffectRejection {
             RepositoryError::IdempotencyMismatch => Some(Self::IdempotencyMismatch),
             RepositoryError::OperationTooLarge => Some(Self::OperationTooLarge),
             RepositoryError::Validation(_) => Some(Self::Validation),
-            RepositoryError::Storage(_)
+            RepositoryError::Busy
+            | RepositoryError::Storage(_)
             | RepositoryError::RestoreRolledBack(_)
             | RepositoryError::CatastrophicRestore { .. } => None,
         }

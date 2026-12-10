@@ -70,11 +70,11 @@ type Options = {
 };
 
 /**
- * Storage turned the write away because its queue stayed full. Nothing ran, so unlike other 5xx
- * answers this one is safe to retry with a fresh request.
+ * Storage turned the write away before accepting it because its queue stayed full. Nothing ran, so
+ * unlike other 5xx answers (`storage_unavailable` included) it is safe to retry with a fresh request.
  */
 export function isBusy(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 503 && error.code === "storage_unavailable";
+  return error instanceof ApiError && error.status === 503 && error.code === "storage_busy";
 }
 
 export function isOutcomeUnknown(error: unknown): boolean {

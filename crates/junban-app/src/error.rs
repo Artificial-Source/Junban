@@ -15,6 +15,9 @@ pub enum RepositoryError {
     OperationTooLarge,
     #[error("{0}")]
     Validation(ValidationError),
+    /// The storage queue stayed full, so the command was refused before it was accepted. Nothing ran.
+    #[error("storage is busy")]
+    Busy,
     #[error("storage failed: {0}")]
     Storage(String),
     #[error("restore failed; the original database was restored: {0}")]
@@ -47,6 +50,9 @@ pub enum AppError {
     OperationTooLarge,
     #[error("query result exceeds the allowed limit")]
     ResultLimitExceeded,
+    /// Refused before it was accepted, so nothing ran and the caller may simply try again.
+    #[error("storage is busy")]
+    Busy,
     #[error("storage failed")]
     Storage,
     #[error("restore failed and the original database was restored")]
@@ -63,6 +69,7 @@ impl From<RepositoryError> for AppError {
             RepositoryError::IdempotencyMismatch => Self::IdempotencyMismatch,
             RepositoryError::OperationTooLarge => Self::OperationTooLarge,
             RepositoryError::Validation(error) => Self::Validation(error),
+            RepositoryError::Busy => Self::Busy,
             RepositoryError::Storage(_) => Self::Storage,
             RepositoryError::RestoreRolledBack(_) => Self::RestoreRolledBack,
             RepositoryError::CatastrophicRestore { .. } => Self::CatastrophicRestore,

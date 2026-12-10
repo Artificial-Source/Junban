@@ -1,5 +1,6 @@
 //! Authenticated `/api/v1` route handlers.
 
+pub(crate) mod automatic_backups;
 mod browser_events;
 pub(crate) mod recovery;
 pub(crate) mod recurrence_preview;
@@ -19,8 +20,8 @@ use axum::{
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{ambient_authority, fs::Dir};
 use httpdate::HttpDate;
-use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
-use junban_app::ExportFormat;
+use jiff::{Timestamp, ZonedDateTime, civil::Date};
+use junban_app::{ExportFormat, TemporalContext};
 use junban_domain::{
     CommentId, DailyCapacityMinutes, MAX_QUERY_PAGE_LIMIT, MAX_TAGS_PER_TASK, OperationId,
     ProjectId, SavedFilterId, SectionId, TagId, TaskId, TaskQuery, TaskSort, TaskStatus,
@@ -71,20 +72,10 @@ use staged_download::StagedDownload;
 // Re-export constants used by list activity defaults.
 use junban_app::{ACTIVITY_PAGE_DEFAULT, ACTIVITY_PAGE_MAX, TaskListAsOf};
 
-/// Server-authoritative local civil date for due/overdue evaluation.
-pub fn server_as_of_date() -> Date {
-    ZonedDateTime::now().date()
-}
-
-/// One local clock sample for task list evaluation (civil due date + recent-completion UTC bounds).
-pub fn server_list_as_of() -> Result<TaskListAsOf, junban_domain::ValidationError> {
-    TaskListAsOf::from_zoned(&ZonedDateTime::now())
-}
-
-/// One system-zone sample for planning/analytics reads (civil date + zone).
-pub fn server_planning_clock() -> (Date, TimeZone) {
-    let now = ZonedDateTime::now();
-    (now.date(), now.time_zone().clone())
+/// Task-list bounds (civil due date plus recent-completion UTC window) for the server's today.
+fn list_as_of(state: &ServerState) -> Result<TaskListAsOf, junban_domain::ValidationError> {
+    let temporal = state.temporal();
+    TaskListAsOf::for_local_date(temporal.sampled_completion_date, &temporal.server_time_zone)
 }
 
 pub(crate) fn static_assets(web_dir: &Path) -> MethodRouter {
@@ -713,7 +704,7 @@ pub async fn list_tasks(
     Extension(request_id): Extension<RequestId>,
     Query(params): Query<ListTasksQuery>,
 ) -> Result<Json<TaskListResponse>, ApiError> {
-    let as_of = server_list_as_of().map_err(|e| validation_error(e, &request_id))?;
+    let as_of = list_as_of(&state).map_err(|e| validation_error(e, &request_id))?;
     let (query, sort) = build_task_query(&params, &request_id)?;
     let page = state
         .service
@@ -757,6 +748,46 @@ pub async fn create_task(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok((StatusCode::CREATED, Json(mutation.into())))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureTaskRequest {
+    pub input: String,
+    /// An otherwise unscheduled task created from Today belongs on the owner's current day.
+    #[serde(default)]
+    pub today_default: bool,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/tasks/capture", operation_id = "capture_task",
+    request_body = CaptureTaskRequest,
+    params(("Idempotency-Key" = String, Header, format = Uuid)),
+    responses(
+        (status = 201, body = MutationResponse),
+        (status = 400, body = crate::error::ErrorEnvelope),
+        (status = 401, body = crate::error::ErrorEnvelope),
+        (status = 409, body = crate::error::ErrorEnvelope),
+        (status = 413, body = crate::error::ErrorEnvelope),
+        (status = 422, body = crate::error::ErrorEnvelope),
+        (status = 503, body = crate::error::ErrorEnvelope)
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn capture_task(
+    State(state): State<ServerState>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    payload: Result<Json<CaptureTaskRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
+    let op = operation_id(&headers, &request_id)?;
+    let payload = extract_json(payload, &request_id)?;
+    let receipt = state
+        .service
+        .capture_task(op, payload.input, payload.today_default)
+        .await
+        .map_err(|e| ApiError::from_app(e, &request_id))?;
+    Ok((StatusCode::CREATED, Json(receipt.into())))
 }
 
 #[utoipa::path(
@@ -1806,11 +1837,12 @@ pub async fn parse_quick_entry_route(
     security(("bearer_auth" = []))
 )]
 pub async fn parse_filter_route(
+    State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
     payload: Result<Json<ParseFilterRequest>, JsonRejection>,
 ) -> Result<Json<ParsedFilterResponse>, ApiError> {
     let payload = extract_json(payload, &request_id)?;
-    let as_of_date = server_as_of_date();
+    let as_of_date = state.temporal().sampled_completion_date;
     let query =
         parse_filter(&payload.input, as_of_date).map_err(|e| validation_error(e, &request_id))?;
     let mut response = ParsedFilterResponse::from(query);
@@ -2101,7 +2133,7 @@ pub async fn list_time_blocks(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<ListTimeBlocksQuery>,
 ) -> Result<Json<TimeBlockListResponse>, ApiError> {
-    let today = server_as_of_date();
+    let today = state.temporal().sampled_completion_date;
     let from = parse_date_param(query.from.as_deref(), "from", &request_id)?.unwrap_or(today);
     let to = parse_date_param(query.to.as_deref(), "to", &request_id)?.unwrap_or(from);
     let page = state
@@ -2323,7 +2355,7 @@ pub async fn preview_replan_time_blocks(
 ) -> Result<Json<ReplanTimeBlocksPreviewResponse>, ApiError> {
     let preview = state
         .service
-        .preview_replan_past_blocks()
+        .preview_replan_past_blocks_with(state.temporal())
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     Ok(Json(ReplanTimeBlocksPreviewResponse {
@@ -2369,11 +2401,12 @@ pub async fn replan_time_blocks(
         .collect::<Result<Vec<_>, _>>()?;
     let mutation = state
         .service
-        .replan_past_blocks(
+        .replan_past_blocks_with(
             operation_id,
             payload.action.into(),
             payload.expected_as_of_date,
             expected_candidate_ids,
+            state.temporal(),
         )
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
@@ -2399,7 +2432,7 @@ pub async fn list_time_slots(
     Query(query): Query<ListTimeSlotsQuery>,
 ) -> Result<Json<TimeSlotListResponse>, ApiError> {
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?
-        .unwrap_or_else(server_as_of_date);
+        .unwrap_or_else(|| state.temporal().sampled_completion_date);
     let project_filter =
         parse_nullable_id_filter(query.project_id.as_deref(), ProjectId::parse, &request_id)?;
     let page = state
@@ -2777,7 +2810,7 @@ pub async fn calendar_tasks(
         None => None,
         Some(raw) => Some(ProjectId::parse(raw).map_err(|e| validation_error(e, &request_id))?),
     };
-    let as_of = server_list_as_of().map_err(|error| validation_error(error, &request_id))?;
+    let as_of = list_as_of(&state).map_err(|error| validation_error(error, &request_id))?;
     let page = state
         .service
         .calendar_tasks(from, to, project_id, as_of)
@@ -2807,7 +2840,10 @@ pub async fn planning_daily(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<PlanningDateQuery>,
 ) -> Result<Json<DailyPlanResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let capacity = parse_capacity_param(query.capacity_minutes, &request_id)?;
     let page = state
@@ -2845,7 +2881,10 @@ pub async fn planning_end_of_day(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<PlanningDateQuery>,
 ) -> Result<Json<EndOfDayResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let capacity = parse_capacity_param(query.capacity_minutes, &request_id)?;
     let page = state
@@ -2887,7 +2926,10 @@ pub async fn planning_weekly(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<WeeklyReviewQuery>,
 ) -> Result<Json<WeeklyReviewResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let week_start = parse_week_start_param(query.week_start.as_deref(), &request_id)?;
     let page = state
@@ -3021,11 +3063,11 @@ pub async fn apply_import(
     Ok(Json(mutation.into()))
 }
 
-fn staged_artifact_permit(
+async fn staged_artifact_permit(
     state: &ServerState,
     request_id: &RequestId,
 ) -> Result<StagedArtifactPermit, ApiError> {
-    state.try_acquire_staged_artifact().ok_or_else(|| {
+    state.acquire_staged_artifact().await.ok_or_else(|| {
         ApiError::new(
             StatusCode::CONFLICT,
             "staged_artifact_conflict",
@@ -3064,7 +3106,7 @@ pub async fn export_tasks(
             &request_id,
         )
     })?;
-    let permit = staged_artifact_permit(&state, &request_id)?;
+    let permit = staged_artifact_permit(&state, &request_id).await?;
     let staged = state
         .service
         .export_tasks(format)
@@ -3102,7 +3144,10 @@ pub async fn stats(
 ) -> Result<Json<StatsResponse>, ApiError> {
     let from = require_date_param(query.from.as_deref(), "from", &request_id)?;
     let to = require_date_param(query.to.as_deref(), "to", &request_id)?;
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let page = state
         .service
         .stats(from, to, today, &zone)
@@ -3129,7 +3174,10 @@ pub async fn nudges(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<PlanningDateQuery>,
 ) -> Result<Json<NudgesResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let capacity = parse_capacity_param(query.capacity_minutes, &request_id)?;
     let page = state
@@ -3181,7 +3229,10 @@ pub async fn motivation_eat_the_frog(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<FrogQuery>,
 ) -> Result<Json<EatTheFrogResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let today_only = match query.scope.as_deref() {
         None | Some("all") => false,
@@ -3225,7 +3276,10 @@ pub async fn motivation_task_jar(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<MotivationDateQuery>,
 ) -> Result<Json<TaskJarResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let page = state
         .service
@@ -3257,7 +3311,10 @@ pub async fn motivation_dopamine_menu(
     Extension(request_id): Extension<RequestId>,
     Query(query): Query<MotivationDateQuery>,
 ) -> Result<Json<DopamineMenuResponse>, ApiError> {
-    let (today, zone) = server_planning_clock();
+    let TemporalContext {
+        sampled_completion_date: today,
+        server_time_zone: zone,
+    } = state.temporal();
     let date = parse_date_param(query.date.as_deref(), "date", &request_id)?.unwrap_or(today);
     let page = state
         .service
@@ -3820,10 +3877,9 @@ async fn prepare_backup_response(
             request_id,
         ));
     }
-    let permit = staged_artifact_permit(state, request_id)?;
-    let staged = state
-        .service
-        .create_backup()
+    let permit = staged_artifact_permit(state, request_id).await?;
+    let (staged, permit) = state
+        .create_staged_backup(permit)
         .await
         .map_err(|error| ApiError::from_app(error, request_id))?;
     let download = StagedDownload::open(staged, permit).await.map_err(|_| {

@@ -18,6 +18,11 @@ export async function describeRestoreError(
         kind: "error",
         text: "This version of Junban can’t restore this file. Your tasks haven’t changed.",
       };
+    case "not_found":
+      return {
+        kind: "error",
+        text: "That automatic backup is no longer kept. Your tasks haven’t changed.",
+      };
     case "payload_too_large":
     case "body_too_large":
       return {

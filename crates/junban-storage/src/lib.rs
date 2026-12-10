@@ -2,6 +2,7 @@
 
 mod ai_ops;
 mod ai_secrets;
+mod automatic_backups;
 mod backup_ops;
 mod catalog_ops;
 mod detail_ops;
@@ -28,6 +29,12 @@ mod tx;
 mod undo_ops;
 
 pub use ai_secrets::{AiSecretStore, AiSecretStoreError};
+pub use automatic_backups::{
+    AUTOMATIC_BACKUPS_DIR, AUTOMATIC_BACKUPS_KEPT, AutomaticBackup, AutomaticBackupRemoval,
+    copy_automatic_backup_for_restore, ensure_room_for_automatic_backup,
+    has_compatible_automatic_backup, keep_automatic_backup, list_automatic_backups,
+    rotate_automatic_backups,
+};
 pub use junban_app::AiSecretBytes;
 pub use package_store::{PackageStoreError, PluginPackageStore};
 #[cfg(windows)]
@@ -66,7 +73,7 @@ use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId, AiMessage,
     AiMessageContent, AiMessageId, AiMessageRole, AiMessageStatus, AiRunId, AiRunState,
     AiSecretKind, AiSecretMetadata, AiSession, AiSessionId, AiToolApproval, AiTurnId,
-    ClaimedReminder, Comment, CommentBody, CommentId, EntityName, OperationId, Project, ProjectId,
+    ClaimedReminder, Comment, CommentBody, CommentId, OperationId, Project, ProjectId,
     RelationKind, ReminderChannel, ReminderDeliveryLease, ReminderFailureCode, ReminderFenceTerm,
     ReminderOccurrence, SavedFilterId, SectionId, Tag, TagId, TagName, Task, TaskActivity,
     TaskDraft, TaskId, TaskQuery, TaskRelation, TemplateId, TimeBlockDraft, TimeBlockId,
@@ -77,7 +84,7 @@ use junban_plugin_sdk::private_body_types::{
 };
 use rusqlite::Connection;
 use thiserror::Error;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 const DATABASE_FILE: &str = "junban.sqlite3";
 const LOCK_FILE: &str = "profile.lock";
@@ -90,6 +97,14 @@ const RECOVERY_CUTOVER_VERSION: u8 = 1;
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2_500);
 /// Bounds pending commands retained ahead of the single SQLite owner.
 const WORKER_QUEUE_CAPACITY: usize = 8;
+/// How long a caller waits for a queue slot before giving up. A burst slows
+/// down instead of failing; a wedged worker still ends in a retryable error.
+/// The web app abandons a request after 8 s and a save that carries an event
+/// epoch waits for a slot twice, so each wait stays well under half of that.
+#[cfg(not(test))]
+const QUEUE_WAIT: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const QUEUE_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1086,7 +1101,8 @@ pub struct SqliteRepository {
 struct Worker {
     _lock: ProfileLock,
     commit_subscribers: Arc<tx::CommitSubscribers>,
-    sender: Mutex<Option<mpsc::SyncSender<Command>>>,
+    backup_changes: watch::Sender<()>,
+    sender: Mutex<Option<tokio::sync::mpsc::Sender<Command>>>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
@@ -1096,6 +1112,58 @@ impl Drop for Worker {
         if let Some(join) = self.join.lock().expect("worker join poisoned").take() {
             let _ = join.join();
         }
+    }
+}
+
+enum QueueError {
+    Full,
+    Stopped,
+}
+
+tokio::task_local! {
+    static FAIL_FAST: ();
+    static IMPORT_ADMISSION: std::cell::Cell<Option<tokio::sync::OwnedSemaphorePermit>>;
+}
+
+/// Runs `work` so that storage calls fail at once when the worker queue is
+/// full instead of waiting for a slot. Plugin callbacks have their own 1 s and
+/// 250 ms deadlines, and overrunning one counts as a plugin failure.
+pub async fn without_queue_wait<F: std::future::Future>(work: F) -> F::Output {
+    FAIL_FAST.scope((), work).await
+}
+
+/// Charge a decoded HTTP import until its storage command is consumed, even if the
+/// client drops its reply. Cancellation before dispatch simply drops the charge.
+pub async fn with_import_admission<F: Future>(
+    permit: tokio::sync::OwnedSemaphorePermit,
+    work: F,
+) -> F::Output {
+    IMPORT_ADMISSION
+        .scope(std::cell::Cell::new(Some(permit)), work)
+        .await
+}
+
+fn take_import_admission() -> Option<tokio::sync::OwnedSemaphorePermit> {
+    IMPORT_ADMISSION
+        .try_with(std::cell::Cell::take)
+        .ok()
+        .flatten()
+}
+
+/// Waits up to `QUEUE_WAIT` for a free worker queue slot. Dropping the caller
+/// abandons the wait, and slots are granted first come, first served.
+async fn reserve_slot(
+    sender: &tokio::sync::mpsc::Sender<Command>,
+) -> Result<tokio::sync::mpsc::Permit<'_, Command>, QueueError> {
+    let wait = if FAIL_FAST.try_with(|()| ()).is_ok() {
+        Duration::ZERO
+    } else {
+        QUEUE_WAIT
+    };
+    match tokio::time::timeout(wait, sender.reserve()).await {
+        Ok(Ok(slot)) => Ok(slot),
+        Ok(Err(_)) => Err(QueueError::Stopped),
+        Err(_) => Err(QueueError::Full),
     }
 }
 
@@ -1115,9 +1183,11 @@ impl SqliteRepository {
                 ))
             })?
             .to_path_buf();
-        let (sender, receiver) = mpsc::sync_channel(WORKER_QUEUE_CAPACITY);
+        let (sender, receiver) = tokio::sync::mpsc::channel(WORKER_QUEUE_CAPACITY);
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
         let commit_subscribers = Arc::new(tx::CommitSubscribers::default());
+        let backup_changes = watch::Sender::new(());
+        let scheduler_wake = backup_changes.clone();
         let live_subscribers = Arc::clone(&commit_subscribers);
         let join = thread::Builder::new()
             .name("junban-sqlite".to_owned())
@@ -1147,7 +1217,13 @@ impl SqliteRepository {
                         match startup {
                             Ok(package_store) => {
                                 let _ = ready_sender.send(Ok(()));
-                                run_worker(&mut connection, profile_dir, package_store, receiver);
+                                run_worker(
+                                    &mut connection,
+                                    profile_dir,
+                                    package_store,
+                                    receiver,
+                                    scheduler_wake,
+                                );
                             }
                             Err(error) => {
                                 let _ = ready_sender.send(Err(error.to_string()));
@@ -1165,6 +1241,7 @@ impl SqliteRepository {
                 worker: Arc::new(Worker {
                     _lock: lock,
                     commit_subscribers,
+                    backup_changes,
                     sender: Mutex::new(Some(sender)),
                     join: Mutex::new(Some(join)),
                 }),
@@ -1178,6 +1255,24 @@ impl SqliteRepository {
                 Err(OpenError::Database(error.to_string()))
             }
         }
+    }
+
+    /// Owner-local scheduling state, not a portable user preference.
+    pub fn automatic_backup_policy(
+        &self,
+        today: Date,
+    ) -> RepositoryFuture<'_, (bool, Option<Date>)> {
+        self.request(move |reply| Command::AutomaticBackupPolicy { today, reply })
+    }
+
+    /// Subscribe before starting the timer. Only committed changes to the daily
+    /// backup switch or the current deletion decision wake the scheduler.
+    pub fn automatic_backup_changes(&self) -> watch::Receiver<()> {
+        self.worker.backup_changes.subscribe()
+    }
+
+    pub fn skip_automatic_backup_on(&self, date: Date) -> RepositoryFuture<'_, ()> {
+        self.request(move |reply| Command::SkipAutomaticBackup { date, reply })
     }
 
     fn request<T>(
@@ -1199,19 +1294,18 @@ impl SqliteRepository {
                 RepositoryError::Storage("database worker has stopped".to_owned())
             })?;
             let (reply_sender, reply_receiver) = oneshot::channel();
-            match sender.try_send(command(reply_sender)) {
-                Ok(()) => {}
-                Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                    return Err(RepositoryError::Storage(
-                        "database worker queue is full".to_owned(),
-                    ));
+            let slot = reserve_slot(&sender).await.map_err(|error| match error {
+                QueueError::Full => {
+                    RepositoryError::Storage("database worker queue is full".to_owned())
                 }
-                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                    return Err(RepositoryError::Storage(
-                        "database worker has stopped".to_owned(),
-                    ));
+                QueueError::Stopped => {
+                    RepositoryError::Storage("database worker has stopped".to_owned())
                 }
-            }
+            })?;
+            slot.send(command(reply_sender));
+            // Release the sender now so a caller waiting only for its reply
+            // cannot keep the worker from stopping.
+            drop(sender);
             reply_receiver
                 .await
                 .map_err(|_| RepositoryError::Storage("database worker did not reply".to_owned()))?
@@ -1241,22 +1335,18 @@ impl SqliteRepository {
         Box::pin(async move {
             let sender = sender.ok_or(PluginQueryError::Unavailable)?;
             let (reply_sender, reply_receiver) = oneshot::channel();
-            match sender.try_send(Command::PluginQuery {
+            let slot = reserve_slot(&sender)
+                .await
+                .map_err(|_| PluginQueryError::Unavailable)?;
+            slot.send(Command::PluginQuery {
                 job: Box::new(move |connection, profile_dir, keys| {
                     let _ = reply_sender.send(
                         keys.ok_or(PluginQueryError::Unavailable)
                             .and_then(|keys| operation(connection, profile_dir, keys)),
                     );
                 }),
-            }) {
-                Ok(()) => {}
-                Err(
-                    std::sync::mpsc::TrySendError::Full(_)
-                    | std::sync::mpsc::TrySendError::Disconnected(_),
-                ) => {
-                    return Err(PluginQueryError::Unavailable);
-                }
-            }
+            });
+            drop(sender);
             reply_receiver
                 .await
                 .map_err(|_| PluginQueryError::Unavailable)?
@@ -1285,8 +1375,9 @@ impl SqliteRepository {
         })
     }
 
-    #[cfg(test)]
-    fn block_worker(
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn block_worker(
         &self,
         entered: std::sync::mpsc::Sender<()>,
         release: std::sync::mpsc::Receiver<()>,
@@ -1794,6 +1885,24 @@ impl Repository for SqliteRepository {
         self.worker.commit_subscribers.subscribe(sink);
     }
 
+    fn capture_task(
+        &self,
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+    ) -> RepositoryFuture<'_, CommittedMutation> {
+        mut_cmd!(
+            self,
+            CaptureTask {
+                operation_id,
+                input,
+                today_default,
+                clock
+            }
+        )
+    }
+
     fn create_task(
         &self,
         operation_id: OperationId,
@@ -2016,9 +2125,6 @@ impl Repository for SqliteRepository {
         project_ids: Vec<ProjectId>,
     ) -> RepositoryFuture<'_, ProjectListPage> {
         mut_cmd!(self, GetProjectsByIds { project_ids })
-    }
-    fn get_project_by_name(&self, name: EntityName) -> RepositoryFuture<'_, Project> {
-        mut_cmd!(self, GetProjectByName { name })
     }
     fn resolve_tags_by_names(&self, names: Vec<TagName>) -> RepositoryFuture<'_, Vec<Tag>> {
         mut_cmd!(self, ResolveTagsByNames { names })
@@ -2848,7 +2954,15 @@ impl Repository for SqliteRepository {
         format: TransferFormat,
         content: String,
     ) -> RepositoryFuture<'_, TransferPreview> {
-        mut_cmd!(self, PreviewImport { format, content })
+        let admission = take_import_admission();
+        mut_cmd!(
+            self,
+            PreviewImport {
+                format,
+                content,
+                admission
+            }
+        )
     }
     fn apply_import(
         &self,
@@ -2856,10 +2970,12 @@ impl Repository for SqliteRepository {
         apply: TransferApply,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
+        let admission = take_import_admission();
         mut_cmd!(
             self,
             ApplyImport {
                 operation_id,
+                admission,
                 apply,
                 now
             }
@@ -2869,7 +2985,13 @@ impl Repository for SqliteRepository {
         mut_cmd!(self, CreateExport { format })
     }
     fn create_backup(&self) -> RepositoryFuture<'_, StagedFile> {
-        mut_cmd!(self, CreateBackup {})
+        let start = mut_cmd!(self, CreateBackup {});
+        Box::pin(async move {
+            start
+                .await?
+                .await
+                .map_err(|_| RepositoryError::Storage("backup worker did not reply".into()))?
+        })
     }
     fn prepare_restore(&self, upload: StagedFile) -> RepositoryFuture<'_, StagedFile> {
         mut_cmd!(self, PrepareRestore { upload })
@@ -3351,6 +3473,13 @@ enum Command {
     PluginQuery {
         job: PluginQueryJob,
     },
+    CaptureTask {
+        operation_id: OperationId,
+        input: String,
+        today_default: bool,
+        clock: jiff::ZonedDateTime,
+        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
     CreateTask {
         operation_id: OperationId,
         task_id: TaskId,
@@ -3458,10 +3587,6 @@ enum Command {
     GetProjectsByIds {
         project_ids: Vec<ProjectId>,
         reply: oneshot::Sender<Result<ProjectListPage, RepositoryError>>,
-    },
-    GetProjectByName {
-        name: EntityName,
-        reply: oneshot::Sender<Result<Project, RepositoryError>>,
     },
     ResolveTagsByNames {
         names: Vec<TagName>,
@@ -3801,6 +3926,14 @@ enum Command {
         temporal: TemporalContext,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
+    AutomaticBackupPolicy {
+        today: Date,
+        reply: oneshot::Sender<Result<(bool, Option<Date>), RepositoryError>>,
+    },
+    SkipAutomaticBackup {
+        date: Date,
+        reply: oneshot::Sender<Result<(), RepositoryError>>,
+    },
     GetSettings {
         reply: oneshot::Sender<Result<AppSettings, RepositoryError>>,
     },
@@ -3813,11 +3946,13 @@ enum Command {
     PreviewImport {
         format: TransferFormat,
         content: String,
+        admission: Option<tokio::sync::OwnedSemaphorePermit>,
         reply: oneshot::Sender<Result<TransferPreview, RepositoryError>>,
     },
     ApplyImport {
         operation_id: OperationId,
         apply: TransferApply,
+        admission: Option<tokio::sync::OwnedSemaphorePermit>,
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
@@ -3826,7 +3961,7 @@ enum Command {
         reply: oneshot::Sender<Result<StagedFile, RepositoryError>>,
     },
     CreateBackup {
-        reply: oneshot::Sender<Result<StagedFile, RepositoryError>>,
+        reply: oneshot::Sender<Result<BackupResult, RepositoryError>>,
     },
     PrepareRestore {
         upload: StagedFile,
@@ -4054,20 +4189,123 @@ enum Command {
     },
 }
 
+/// At most one backup thread per profile. The command worker waits only until the
+/// reader has pinned its revision; restore and shutdown also join the finished file work.
+#[derive(Default)]
+struct BackupWorker {
+    job: Option<(thread::JoinHandle<()>, mpsc::Receiver<()>)>,
+}
+
+type BackupResult = oneshot::Receiver<Result<StagedFile, RepositoryError>>;
+
+impl BackupWorker {
+    fn start(&mut self, profile_dir: &Path) -> Result<BackupResult, RepositoryError> {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|(_, active)| active.try_recv() == Err(mpsc::TryRecvError::Empty))
+        {
+            return Err(RepositoryError::Storage(
+                "a backup is already running".into(),
+            ));
+        }
+        self.join();
+        let profile_dir = profile_dir.to_owned();
+        let (pinned, active) = mpsc::sync_channel(1);
+        let (reply, completed) = oneshot::channel();
+        let thread = thread::Builder::new()
+            .name("junban-backup".into())
+            .spawn(move || {
+                let result = backup_ops::create_snapshot_backup(
+                    &profile_dir.join(DATABASE_FILE),
+                    &profile_dir,
+                    || {
+                        let _ = pinned.send(());
+                        #[cfg(feature = "test-support")]
+                        pause_backup_for_test(&profile_dir);
+                    },
+                );
+                // A subsequent backup can start as soon as its caller sees this reply.
+                drop(pinned);
+                let _ = reply.send(result);
+            })
+            .map_err(rows::storage_error)?;
+        // BEGIN alone is deferred. This acknowledgment follows the first actual read.
+        let _ = active.recv();
+        self.job = Some((thread, active));
+        Ok(completed)
+    }
+
+    fn join(&mut self) {
+        if let Some((thread, _)) = self.job.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for BackupWorker {
+    fn drop(&mut self) {
+        self.join();
+    }
+}
+
+#[cfg(feature = "test-support")]
+type BackupCheckpoint = (oneshot::Sender<()>, mpsc::Receiver<()>);
+
+#[cfg(feature = "test-support")]
+static BACKUP_CHECKPOINTS: Mutex<std::collections::BTreeMap<PathBuf, BackupCheckpoint>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn pause_next_backup(profile: &Path, reached: oneshot::Sender<()>, resume: mpsc::Receiver<()>) {
+    let old = BACKUP_CHECKPOINTS
+        .lock()
+        .unwrap()
+        .insert(profile.to_owned(), (reached, resume));
+    assert!(old.is_none());
+}
+
+#[cfg(feature = "test-support")]
+fn pause_backup_for_test(profile: &Path) {
+    let checkpoint = BACKUP_CHECKPOINTS.lock().unwrap().remove(profile);
+    if let Some((reached, resume)) = checkpoint {
+        let _ = reached.send(());
+        let _ = resume.recv();
+    }
+}
+
 fn run_worker(
     connection: &mut Connection,
     profile_dir: PathBuf,
     package_store: Option<PluginPackageStore>,
-    receiver: mpsc::Receiver<Command>,
+    mut receiver: tokio::sync::mpsc::Receiver<Command>,
+    backup_changes: watch::Sender<()>,
 ) {
     let mut plugin_query_keys = package_store
         .as_ref()
         .map(|_| plugin_query_ops::PluginQueryKeyring::default());
-    for command in receiver {
+    let mut backup = BackupWorker::default();
+    while let Some(command) = receiver.blocking_recv() {
         match command {
             Command::Plugin { job } => job(connection, package_store.as_ref()),
             Command::PluginQuery { job } => {
                 job(connection, &profile_dir, plugin_query_keys.as_mut());
+            }
+            Command::CaptureTask {
+                operation_id,
+                input,
+                today_default,
+                clock,
+                reply,
+            } => {
+                let _ = reply.send(task_ops::capture_task(
+                    connection,
+                    operation_id,
+                    &input,
+                    today_default,
+                    &clock,
+                ));
             }
             Command::CreateTask {
                 operation_id,
@@ -4276,9 +4514,6 @@ fn run_worker(
             }
             Command::GetProjectsByIds { project_ids, reply } => {
                 let _ = reply.send(catalog_ops::get_projects_by_ids(connection, &project_ids));
-            }
-            Command::GetProjectByName { name, reply } => {
-                let _ = reply.send(catalog_ops::get_project_by_name(connection, &name));
             }
             Command::ResolveTagsByNames { names, reply } => {
                 let _ = reply.send(catalog_ops::resolve_tags_by_names(connection, &names));
@@ -4957,6 +5192,18 @@ fn run_worker(
                     temporal,
                 ));
             }
+            Command::AutomaticBackupPolicy { today, reply } => {
+                let _ = reply.send(settings_ops::automatic_backup_policy(connection, today));
+            }
+            Command::SkipAutomaticBackup { date, reply } => {
+                let result =
+                    settings_ops::skip_automatic_backup_on(connection, date).map(|changed| {
+                        if changed {
+                            backup_changes.send_replace(());
+                        }
+                    });
+                let _ = reply.send(result);
+            }
             Command::GetSettings { reply } => {
                 let _ = reply.send(settings_ops::get_settings(connection));
             }
@@ -4966,16 +5213,19 @@ fn run_worker(
                 now,
                 reply,
             } => {
-                let _ = reply.send(settings_ops::patch_settings(
-                    connection,
-                    operation_id,
-                    patch,
-                    now,
-                ));
+                let result = settings_ops::patch_settings(connection, operation_id, patch, now)
+                    .map(|(mutation, changed)| {
+                        if changed {
+                            backup_changes.send_replace(());
+                        }
+                        mutation
+                    });
+                let _ = reply.send(result);
             }
             Command::PreviewImport {
                 format,
                 content,
+                admission: _admission,
                 reply,
             } => {
                 let _ = reply.send(transfer_ops::preview_import(connection, format, &content));
@@ -4983,6 +5233,7 @@ fn run_worker(
             Command::ApplyImport {
                 operation_id,
                 apply,
+                admission: _admission,
                 now,
                 reply,
             } => {
@@ -5001,12 +5252,13 @@ fn run_worker(
                 ));
             }
             Command::CreateBackup { reply } => {
-                let _ = reply.send(backup_ops::create_backup(connection, &profile_dir));
+                let _ = reply.send(backup.start(&profile_dir));
             }
             Command::PrepareRestore { upload, reply } => {
                 let _ = reply.send(backup_ops::prepare_restore(&profile_dir, upload));
             }
             Command::RestoreBackup { candidate, reply } => {
+                backup.join();
                 let _ = reply.send(backup_ops::restore_backup(
                     connection,
                     &profile_dir,

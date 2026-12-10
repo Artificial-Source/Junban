@@ -688,8 +688,20 @@ pub struct WorkflowSettings {
     pub filters_enabled: bool,
 }
 
-impl Default for WorkflowSettings {
-    fn default() -> Self {
+impl WorkflowSettings {
+    /// A new profile starts without keyboard chords and saved filters; both stay
+    /// one switch away in Settings.
+    #[must_use]
+    pub fn default_settings() -> Self {
+        Self {
+            chords_enabled: false,
+            filters_enabled: false,
+            ..Self::all_enabled()
+        }
+    }
+
+    /// What settings saved without a workflow section keep: every workflow on.
+    fn all_enabled() -> Self {
         Self {
             sections_enabled: true,
             board_enabled: true,
@@ -798,11 +810,16 @@ const OPTIONAL_VIEWS: &[&str] = &[
     "dopamine-menu",
 ];
 
+/// The optional views a new profile shows. The rest stay available in Settings.
+const STARTER_VIEWS: &[&str] = &["calendar", "completed", "stats", "someday"];
+
+fn owned_views(views: &[&str]) -> Vec<String> {
+    views.iter().map(|view| (*view).to_owned()).collect()
+}
+
+/// What settings saved without a visible-views list keep: every optional view.
 fn all_optional_views() -> Vec<String> {
-    OPTIONAL_VIEWS
-        .iter()
-        .map(|view| (*view).to_owned())
-        .collect()
+    owned_views(OPTIONAL_VIEWS)
 }
 
 fn validate_views(
@@ -878,15 +895,21 @@ impl PlanningSettings {
     }
 }
 
+/// A new profile is nudged about overdue tasks and approaching deadlines. The
+/// other rules exist, switched off, so turning one on keeps its threshold.
 fn default_nudge_rules() -> Vec<NudgeRuleSettings> {
     NudgeRuleKind::ALL
         .into_iter()
         .map(|kind| {
+            let enabled = matches!(
+                kind,
+                NudgeRuleKind::Overdue | NudgeRuleKind::ApproachingDeadline
+            );
             let threshold = match kind {
                 NudgeRuleKind::StaleTask => Some(14),
                 _ => None,
             };
-            NudgeRuleSettings::new(kind, true, threshold)
+            NudgeRuleSettings::new(kind, enabled, threshold)
         })
         .collect()
 }
@@ -932,7 +955,7 @@ pub struct AppSettings {
     pub task_defaults: TaskDefaults,
     pub notifications: NotificationSettings,
     pub features: FeatureSettings,
-    #[serde(default)]
+    #[serde(default = "WorkflowSettings::all_enabled")]
     pub workflow: WorkflowSettings,
     #[serde(default)]
     pub timeblocking: TimeblockingSettings,
@@ -945,6 +968,10 @@ pub struct AppSettings {
     pub planning: PlanningSettings,
     #[serde(default)]
     pub capture_shortcut: CaptureShortcut,
+    /// Daily rotating workspace backups kept by the profile owner. On unless turned off;
+    /// the default is not written, so stored settings stay readable by earlier versions.
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub automatic_backups: bool,
     pub keyboard_shortcuts: Vec<KeyboardShortcut>,
     /// Defaults leave cloud AI disabled when absent from older snapshots.
     #[serde(default)]
@@ -955,7 +982,8 @@ pub struct AppSettings {
 }
 
 impl AppSettings {
-    /// Phase 3-preserving defaults for persisted settings authorities.
+    /// What a new profile starts with: the same choices as the "Standard"
+    /// workspace preset. Changing these never rewrites a stored profile.
     pub fn default_settings() -> Self {
         Self {
             appearance: AppearanceSettings::default_settings(),
@@ -964,17 +992,31 @@ impl AppSettings {
             notifications: NotificationSettings::default_settings()
                 .expect("default notification channels are valid"),
             features: FeatureSettings::default_settings(),
-            workflow: WorkflowSettings::default(),
+            workflow: WorkflowSettings::default_settings(),
             timeblocking: TimeblockingSettings::default(),
             favorite_views: Vec::new(),
-            visible_views: all_optional_views(),
+            visible_views: owned_views(STARTER_VIEWS),
             frog_morning_only: false,
             planning: PlanningSettings::default_settings(),
             keyboard_shortcuts: default_keyboard_shortcuts(),
             capture_shortcut: CaptureShortcut::default(),
+            automatic_backups: true,
             ai: AiSettings::default_settings(),
             voice: VoiceSettings::default_settings(),
         }
+    }
+
+    /// What profiles were given before new ones started simpler: every optional
+    /// view, keyboard chords, saved filters and every nudge. A profile older than
+    /// the settings row keeps this when it is upgraded.
+    pub fn everything_enabled() -> Self {
+        let mut settings = Self::default_settings();
+        settings.workflow = WorkflowSettings::all_enabled();
+        settings.visible_views = all_optional_views();
+        for rule in &mut settings.planning.nudge_rules {
+            rule.enabled = true;
+        }
+        settings
     }
 
     pub fn validate(&self) -> Result<(), ValidationError> {
@@ -1069,6 +1111,9 @@ impl AppSettings {
         if let Some(shortcut) = &patch.capture_shortcut {
             next.capture_shortcut = shortcut.clone();
         }
+        if let Some(enabled) = patch.automatic_backups {
+            next.automatic_backups = enabled;
+        }
         if let Some(ai) = &patch.ai {
             next.ai = ai.clone();
         }
@@ -1097,6 +1142,15 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self::default_settings()
     }
+}
+
+const fn enabled() -> bool {
+    true
+}
+
+// serde hands `skip_serializing_if` the field by reference.
+const fn is_enabled(value: &bool) -> bool {
+    *value
 }
 
 fn default_keyboard_shortcuts() -> Vec<KeyboardShortcut> {
@@ -1260,6 +1314,8 @@ pub struct SettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_shortcut: Option<CaptureShortcut>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_backups: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<AiSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<VoiceSettings>,
@@ -1325,6 +1381,7 @@ impl SettingsPatch {
             && self.planning.is_none()
             && self.keyboard_shortcuts.is_none()
             && self.capture_shortcut.is_none()
+            && self.automatic_backups.is_none()
             && self.ai.is_none()
             && self.voice.is_none()
     }
@@ -1334,6 +1391,101 @@ impl SettingsPatch {
 mod tests {
     use super::*;
     use crate::ReminderChannel;
+
+    #[test]
+    fn automatic_backups_default_on_and_only_a_change_is_stored() {
+        let defaults = AppSettings::default_settings();
+        assert!(defaults.automatic_backups);
+        let stored = serde_json::to_value(&defaults).unwrap();
+        assert!(stored.get("automatic_backups").is_none());
+        // Settings written before the option existed keep backups on.
+        let reread: AppSettings = serde_json::from_value(stored).unwrap();
+        assert!(reread.automatic_backups);
+
+        let off = defaults
+            .apply_patch(&SettingsPatch {
+                automatic_backups: Some(false),
+                ..SettingsPatch::default()
+            })
+            .unwrap();
+        assert!(!off.automatic_backups);
+        let stored = serde_json::to_string(&off).unwrap();
+        let reread: AppSettings = serde_json::from_str(&stored).unwrap();
+        assert!(!reread.automatic_backups);
+        // An unrelated change leaves the choice alone.
+        let later = off
+            .apply_patch(&SettingsPatch {
+                frog_morning_only: Some(true),
+                ..SettingsPatch::default()
+            })
+            .unwrap();
+        assert!(!later.automatic_backups);
+    }
+
+    #[test]
+    fn new_profile_defaults_match_the_standard_preset() {
+        let settings = AppSettings::default_settings();
+        assert_eq!(
+            settings.visible_views,
+            ["calendar", "completed", "stats", "someday"]
+        );
+        assert!(!settings.workflow.chords_enabled);
+        assert!(!settings.workflow.filters_enabled);
+        assert!(settings.workflow.sections_enabled);
+        assert!(settings.workflow.board_enabled);
+        assert!(settings.workflow.deadlines_enabled);
+        assert!(settings.workflow.duration_enabled);
+        assert!(settings.workflow.comments_enabled);
+        assert!(settings.features.nudges_enabled);
+        assert!(!settings.features.eat_the_frog_enabled);
+        assert!(!settings.frog_morning_only);
+        let enabled_nudges: Vec<_> = settings
+            .planning
+            .nudge_rules
+            .iter()
+            .filter(|rule| rule.enabled)
+            .map(|rule| rule.kind)
+            .collect();
+        assert_eq!(
+            enabled_nudges,
+            [NudgeRuleKind::Overdue, NudgeRuleKind::ApproachingDeadline]
+        );
+        assert_eq!(
+            settings.planning.nudge_rules.len(),
+            NudgeRuleKind::ALL.len()
+        );
+        settings.validate().unwrap();
+    }
+
+    #[test]
+    fn stored_settings_without_newer_sections_keep_everything_enabled() {
+        let mut json = serde_json::to_value(AppSettings::default_settings()).unwrap();
+        let stored = json.as_object_mut().unwrap();
+        stored.remove("workflow");
+        stored.remove("visible_views");
+        let settings: AppSettings = serde_json::from_value(json).unwrap();
+        assert!(settings.workflow.chords_enabled);
+        assert!(settings.workflow.filters_enabled);
+        assert_eq!(settings.visible_views, OPTIONAL_VIEWS);
+    }
+
+    #[test]
+    fn stored_everything_enabled_settings_reload_unchanged() {
+        let everything = AppSettings::everything_enabled();
+        assert!(everything.workflow.chords_enabled);
+        assert!(everything.workflow.filters_enabled);
+        assert_eq!(everything.visible_views, OPTIONAL_VIEWS);
+        assert!(
+            everything
+                .planning
+                .nudge_rules
+                .iter()
+                .all(|rule| rule.enabled)
+        );
+        let stored = serde_json::to_string(&everything).unwrap();
+        let reloaded: AppSettings = serde_json::from_str(&stored).unwrap();
+        assert_eq!(reloaded, everything);
+    }
 
     #[test]
     fn defaults_preserve_phase_3_temporal_behavior() {

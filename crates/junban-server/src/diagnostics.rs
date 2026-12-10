@@ -9,6 +9,8 @@ use utoipa::ToSchema;
 
 /// Maximum retained diagnostic entries for the process-local ring.
 pub const DIAGNOSTIC_RING_CAPACITY: usize = 1000;
+/// Maximum retained entries for requests the server refused to run.
+pub const REFUSED_REQUEST_CAPACITY: usize = 100;
 
 /// Severity of a diagnostic entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -34,16 +36,37 @@ pub struct DiagnosticEntry {
 }
 
 /// Bounded in-memory diagnostic ring buffer.
+///
+/// Refused requests are kept apart. Anyone who can reach the port can produce
+/// them without limit, so they may only push out each other, never what the
+/// server reported about its own work.
 pub struct DiagnosticRing {
-    entries: Mutex<VecDeque<DiagnosticEntry>>,
+    rings: Mutex<Rings>,
     max_entries: usize,
+}
+
+#[derive(Default)]
+struct Rings {
+    /// Arrival number of the next entry. It orders everything in one snapshot.
+    next: u64,
+    entries: VecDeque<(u64, DiagnosticEntry)>,
+    refused: VecDeque<(u64, DiagnosticEntry)>,
+    uncounted: Option<Tally>,
+}
+
+/// Refusals that got no entry each, reported as one running total.
+struct Tally {
+    arrival: u64,
+    latest: Timestamp,
+    code: &'static str,
+    count: u64,
 }
 
 impl DiagnosticRing {
     #[must_use]
     pub fn new(max_entries: usize) -> Self {
         Self {
-            entries: Mutex::new(VecDeque::with_capacity(max_entries.min(64))),
+            rings: Mutex::default(),
             max_entries: max_entries.max(1),
         }
     }
@@ -56,6 +79,42 @@ impl DiagnosticRing {
         request_id: Option<&str>,
         message: &str,
     ) {
+        self.push(false, severity, code, request_id, message);
+    }
+
+    /// Record a request the server refused, dropping the oldest refusal when full.
+    pub fn log_refused(&self, code: &str, request_id: &str, message: &str) {
+        self.push(
+            true,
+            DiagnosticSeverity::Warning,
+            code,
+            Some(request_id),
+            message,
+        );
+    }
+
+    /// Count a refusal that gets no entry of its own. The snapshot reports the
+    /// total since the last clear as one entry, dated by the latest refusal.
+    pub fn count_refused(&self, code: &'static str) {
+        let mut rings = self.rings.lock().expect("diagnostics ring poisoned");
+        let count = rings.uncounted.as_ref().map_or(0, |tally| tally.count);
+        rings.uncounted = Some(Tally {
+            arrival: rings.next,
+            latest: Timestamp::now(),
+            code,
+            count: count.saturating_add(1),
+        });
+        rings.next += 1;
+    }
+
+    fn push(
+        &self,
+        refused: bool,
+        severity: DiagnosticSeverity,
+        code: &str,
+        request_id: Option<&str>,
+        message: &str,
+    ) {
         let entry = DiagnosticEntry {
             timestamp: Timestamp::now().to_string(),
             severity,
@@ -63,30 +122,50 @@ impl DiagnosticRing {
             request_id: request_id.map(str::to_owned),
             message: message.to_owned(),
         };
-        let mut entries = self.entries.lock().expect("diagnostics ring poisoned");
-        while entries.len() >= self.max_entries {
-            entries.pop_front();
+        let mut rings = self.rings.lock().expect("diagnostics ring poisoned");
+        let rings = &mut *rings;
+        let (ring, capacity) = if refused {
+            (&mut rings.refused, REFUSED_REQUEST_CAPACITY)
+        } else {
+            (&mut rings.entries, self.max_entries)
+        };
+        while ring.len() >= capacity {
+            ring.pop_front();
         }
-        entries.push_back(entry);
+        ring.push_back((rings.next, entry));
+        rings.next += 1;
     }
 
     /// Snapshot entries from oldest to newest.
     #[must_use]
     pub fn snapshot(&self) -> Vec<DiagnosticEntry> {
-        self.entries
-            .lock()
-            .expect("diagnostics ring poisoned")
-            .iter()
-            .cloned()
-            .collect()
+        let rings = self.rings.lock().expect("diagnostics ring poisoned");
+        let tally = rings.uncounted.as_ref().map(|tally| {
+            let entry = DiagnosticEntry {
+                timestamp: tally.latest.to_string(),
+                severity: DiagnosticSeverity::Warning,
+                code: tally.code.to_owned(),
+                request_id: None,
+                message: format!(
+                    "{} more refused requests were counted without an entry each",
+                    tally.count
+                ),
+            };
+            (tally.arrival, entry)
+        });
+        let mut entries: Vec<_> = (rings.entries.iter().chain(&rings.refused).cloned())
+            .chain(tally)
+            .collect();
+        entries.sort_unstable_by_key(|(arrival, _)| *arrival);
+        entries.into_iter().map(|(_, entry)| entry).collect()
     }
 
     /// Drop all retained entries.
     pub fn clear(&self) {
-        self.entries
-            .lock()
-            .expect("diagnostics ring poisoned")
-            .clear();
+        let mut rings = self.rings.lock().expect("diagnostics ring poisoned");
+        rings.entries.clear();
+        rings.refused.clear();
+        rings.uncounted = None;
     }
 }
 
@@ -289,6 +368,25 @@ mod tests {
         assert_eq!(snap.len(), 2);
         assert_eq!(snap[0].code, "b");
         assert_eq!(snap[1].code, "c");
+        ring.clear();
+        assert!(ring.snapshot().is_empty());
+    }
+
+    #[test]
+    fn refused_requests_only_push_out_each_other() {
+        let ring = DiagnosticRing::new(2);
+        ring.log(DiagnosticSeverity::Error, "server_error", None, "first");
+        for request in 0..REFUSED_REQUEST_CAPACITY + 5 {
+            ring.log_refused("host_not_allowed", &request.to_string(), "refused");
+        }
+        ring.log(DiagnosticSeverity::Info, "later", None, "second");
+
+        let snap = ring.snapshot();
+        assert_eq!(snap.len(), 2 + REFUSED_REQUEST_CAPACITY);
+        // Still in arrival order: the early entry, the newest refusals, the late entry.
+        assert_eq!(snap[0].code, "server_error");
+        assert_eq!(snap[1].request_id.as_deref(), Some("5"));
+        assert_eq!(snap.last().unwrap().code, "later");
         ring.clear();
         assert!(ring.snapshot().is_empty());
     }

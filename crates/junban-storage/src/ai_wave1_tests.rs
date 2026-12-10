@@ -1075,7 +1075,6 @@ fn approval_consumption_failure_leaves_approval_and_run_unchanged() {
 
 #[tokio::test]
 async fn restore_and_restart_do_not_recover_imported_dispatch_authority() {
-    let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
     let profile = temp_profile();
     let mut connection = open_migrated(&profile);
     let session_id = AiSessionId::new();
@@ -1155,7 +1154,6 @@ async fn restore_and_restart_do_not_recover_imported_dispatch_authority() {
 
 #[tokio::test]
 async fn complete_backup_prepare_restore_accepts_and_sanitizes_all_approval_run_pairs() {
-    let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
     let profile = temp_profile();
     let mut connection = open_migrated(&profile);
     let session_id = AiSessionId::new();
@@ -1325,8 +1323,6 @@ async fn complete_backup_prepare_restore_accepts_and_sanitizes_all_approval_run_
 
 #[tokio::test]
 async fn restore_preflight_rejects_orphan_and_cross_bound_active_approval_authority() {
-    let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
-
     // A pending approval without its exact awaiting run is active orphan authority.
     {
         let profile = temp_profile();
@@ -2398,7 +2394,6 @@ fn secret_binding_is_receipt_first_and_reconciles_orphans() {
 
 #[tokio::test]
 async fn complete_backup_excludes_secrets_and_restore_clears_bindings() {
-    let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
     let profile = temp_profile();
     let mut connection = open_migrated(&profile);
     configure_openai(&mut connection, &profile);

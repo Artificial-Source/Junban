@@ -678,6 +678,33 @@ pub(crate) fn normalize_tag_name(name: &str) -> String {
     name.to_lowercase()
 }
 
+/// Projects a typed name refers to, in sidebar order. Every lookup by project name uses this.
+///
+/// A name matches when it is equal after trimming and Unicode lowercasing, like tag names.
+/// Project names are not unique. Saving a task needs exactly one match, so the caller reports
+/// an unknown or ambiguous name. Filters and imports use the first match.
+pub(crate) fn project_ids_named(
+    tx: &Connection,
+    name: &str,
+) -> Result<Vec<ProjectId>, RepositoryError> {
+    let key = name.trim().to_lowercase();
+    let mut statement = tx
+        .prepare_cached("SELECT id, name FROM projects ORDER BY sort_order, id")
+        .map_err(storage_error)?;
+    let mut rows = statement.query([]).map_err(storage_error)?;
+    let mut ids = Vec::new();
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        let stored = row.get_ref(1).map_err(storage_error)?;
+        let stored = stored.as_str().map_err(storage_error)?.trim();
+        if stored.chars().flat_map(char::to_lowercase).eq(key.chars()) {
+            let id = row.get_ref(0).map_err(storage_error)?;
+            let id = id.as_str().map_err(storage_error)?;
+            ids.push(ProjectId::parse(id).map_err(storage_error)?);
+        }
+    }
+    Ok(ids)
+}
+
 pub(crate) fn load_template(tx: &Connection, id: TemplateId) -> Result<Template, RepositoryError> {
     let mut template = tx
         .query_row(

@@ -56,6 +56,18 @@ fn quick_entry_keeps_the_extra_plus_project_visible() {
 }
 
 #[test]
+fn first_run_examples_are_understood_as_written() {
+    let books = parse_quick_entry("Return library books tomorrow p2", fixed_today()).unwrap();
+    assert_eq!(books.title.as_str(), "Return library books");
+    assert_eq!(books.due_date, Some(date(2026, 7, 16)));
+    assert_eq!(books.priority.unwrap().get(), 2);
+
+    let herbs = parse_quick_entry("Water herbs every week", fixed_today()).unwrap();
+    assert_eq!(herbs.title.as_str(), "Water herbs");
+    assert_eq!(herbs.recurrence_rule.unwrap().as_str(), "weekly");
+}
+
+#[test]
 fn quick_entry_spoken_repeats_remain_rules_without_an_invented_due_date() {
     for (input, title, expected) in [
         ("daily standup", "standup", "daily"),

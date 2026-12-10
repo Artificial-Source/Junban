@@ -15,7 +15,7 @@
 - **Your data is a file you own.** Tasks and settings are stored in a single SQLite database on the computer running Junban. Backups are one `.junban-backup` file that you can check before restoring.
 - **A small Rust core.** The server, storage, CLI, assistant connector and plugin host are Rust. Node is used only to build the interface.
 - **Your devices, one copy.** Use the desktop app, or open Junban in a browser on your phone and other computers through your private [Tailscale](https://tailscale.com) network (Tailnet). They all talk to the one computer that holds your tasks.
-- **Works with your terminal and AI assistants.** A `junban` command line and an [MCP](https://modelcontextprotocol.io) server for assistants such as Claude Desktop or Codex. Give an assistant a read-only key and revoke it whenever you like.
+- **Works with your terminal and AI assistants.** A `junban` command line and an [MCP](https://modelcontextprotocol.io) server for assistants such as Claude Desktop or Codex. Assistants get a read-only key and can change nothing until you turn writes on. Revoke the key whenever you like.
 - **Sandboxed plugins.** Plugins run in a separate WebAssembly sandbox and get only the permissions you approve.
 - **AI and voice are optional and off by default.** Use a local model (Ollama, LM Studio) or a cloud provider you choose, or none at all.
 
@@ -25,8 +25,8 @@
 - **Plan your day.** Today, Inbox, Upcoming, a Calendar (day, week, month), plus Plan My Day, End of Day and Weekly Review.
 - **Organize.** Projects with sections and a Board, subtasks, tags, notes, repeating tasks and reminders.
 - **Block out time.** Timeblocking with Auto-schedule (no AI needed) and a Focus timer.
-- **Stay safe.** Undo after completing a task, backups you can check without restoring, and import/export as JSON, CSV or Markdown (Todoist JSON import too).
-- **Make it yours.** Light, dark and Nord themes, keyboard shortcuts, and a Quick Capture window on desktop.
+- **Stay safe.** Undo after completing a task, a daily automatic backup, backups you can check without restoring, and import/export as JSON, CSV or Markdown (Todoist JSON import too).
+- **Make it yours.** Light, dark and Nord themes with your choice of accent color, keyboard shortcuts, and a Quick Capture window on desktop.
 
 <table>
   <tr>
@@ -83,7 +83,7 @@ cargo build --locked --release -p junban-cli
 ./target/release/junban --data-dir ./data task list
 ```
 
-**With an AI assistant.** Build `junban-mcp` and create a read-only key, then point your assistant (Claude Desktop, Codex or another MCP client) at `junban-mcp` with that key file. See [Connect an assistant](docs/mcp.md).
+**With an AI assistant.** Build `junban-mcp` and create a read-only key, then point your assistant (Claude Desktop, Codex or another MCP client) at `junban-mcp` with that key file. The assistant cannot change anything until you also [turn writes on](docs/mcp.md#let-the-assistant-make-changes). See [Connect an assistant](docs/mcp.md).
 
 ```sh
 cargo build --locked --release -p junban-cli -p junban-mcp
@@ -94,7 +94,7 @@ cargo build --locked --release -p junban-cli -p junban-mcp
 
 - Your tasks stay in one SQLite file on the computer running Junban. There's no account and no sync service.
 - The server listens only on this computer by default, and every data request needs a token. Access from other devices is opt-in, through your own Tailnet.
-- Assistants and plugins get only the access you grant. AI and voice send data only to a provider you choose. Report vulnerabilities [privately](SECURITY.md).
+- An assistant can only read until you [turn writes on](docs/mcp.md#let-the-assistant-make-changes), and plugins get only the permissions you approve. AI and voice send data only to a provider you choose. Report vulnerabilities [privately](SECURITY.md).
 
 ## Memory use
 

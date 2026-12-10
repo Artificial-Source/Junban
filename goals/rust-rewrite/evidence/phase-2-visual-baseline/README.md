@@ -118,3 +118,9 @@ for f in tests/e2e/visual-phase-2.spec.ts-snapshots/*.png; do
   cp "$f" "goals/rust-rewrite/evidence/phase-2-visual-baseline/$base"
 done
 ```
+
+## Font refresh
+
+Junban now ships the Outfit design font. Scenes whose text no longer matched the original
+Noto Sans fallback were recaptured from the release server in CI's pinned environment.
+Recaptured: cancelled-desktop-light, command-palette-desktop-light, filters-labels-desktop-dark.

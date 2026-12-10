@@ -325,6 +325,23 @@ pub struct ParsedAutomationToken {
     pub secret_hex: String,
 }
 
+/// Whether a presented bearer is the expected token.
+///
+/// Both are hashed and the digests compared in constant time, as automation
+/// credentials are, so timing reveals neither a matching prefix nor a length.
+pub(crate) fn bearer_matches(presented: &str, expected: &str) -> bool {
+    let presented = junban_domain::sha256_bytes(presented.as_bytes());
+    let expected = junban_domain::sha256_bytes(expected.as_bytes());
+    bool::from(presented.ct_eq(&expected))
+}
+
+/// Whether a presented bearer hashes to a stored lowercase SHA-256 hex digest.
+/// The digests are compared in constant time.
+pub(crate) fn bearer_has_digest(presented: &str, sha256_hex_digest: &str) -> bool {
+    let presented = sha256_hex(presented.as_bytes());
+    bool::from(presented.as_bytes().ct_eq(sha256_hex_digest.as_bytes()))
+}
+
 /// Build a high-entropy automation bearer for a credential id.
 #[must_use]
 pub fn mint_automation_token(id: &Uuid) -> String {
@@ -551,6 +568,24 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bearer_matches_only_the_whole_token() {
+        let token = "77".repeat(32);
+        assert!(bearer_matches(&token, &token));
+        let digest = sha256_hex(token.as_bytes());
+        assert!(bearer_has_digest(&token, &digest));
+        for wrong in [
+            "",
+            &token[..63],
+            &format!("{token}7"),
+            &format!("{}8", &token[..63]),
+            &format!("8{}", &token[1..]),
+        ] {
+            assert!(!bearer_matches(wrong, &token), "{wrong:?}");
+            assert!(!bearer_has_digest(wrong, &digest), "{wrong:?}");
+        }
+    }
 
     fn temp_profile() -> PathBuf {
         crate::temp_dir::unique_temp("credentials")

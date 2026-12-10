@@ -910,23 +910,8 @@ pub async fn put_ai_credential(
             )
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        let credential = result.credential_id.ok_or_else(|| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "credential_unavailable",
-                "confirmed credential metadata is unavailable",
-                true,
-                &commit_request_id,
-            )
-        })?;
-        let metadata = commit_state
-            .service
-            .list_ai_secret_metadata()
-            .await
-            .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        let credential = metadata
-            .into_iter()
-            .find(|entry| entry.id == credential)
+        let credential = result
+            .credential
             .ok_or_else(|| stale_credential(&commit_request_id))?;
         Ok(AiCredentialBindingResponse {
             target,

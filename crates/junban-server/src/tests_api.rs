@@ -7298,7 +7298,7 @@ async fn ai_operator_config_credentials_and_loopback_discovery_are_lazy_and_reda
         )
         .await;
     assert_eq!(replay.status(), StatusCode::OK);
-    assert_eq!(json(replay).await["credential"]["id"], credential_id);
+    assert_eq!(json(replay).await, credential);
 
     let connection =
         rusqlite::Connection::open(context.directory.join("profile").join("junban.sqlite3"))
@@ -7372,6 +7372,23 @@ async fn ai_operator_config_credentials_and_loopback_discovery_are_lazy_and_reda
         .await;
     assert_eq!(cleared.status(), StatusCode::OK);
     assert!(json(cleared).await["credential"].is_null());
+
+    let retired = context
+        .request(
+            operation_header_key(
+                authenticated(Method::PUT, "/api/v1/ai/credentials/ai_provider"),
+                &credential_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(credential_body.to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(retired.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(retired).await["error"]["code"],
+        "credential_unavailable"
+    );
 
     let deleted = context
         .request(

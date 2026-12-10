@@ -8,10 +8,10 @@ use std::fmt;
 use jiff::Timestamp;
 use junban_domain::{
     AI_CONTEXT_MEMORIES_MAX, AI_MEMORY_PAGE_MAX, AI_MESSAGE_PAGE_MAX, AI_SECRET_BYTES_MAX,
-    AI_SESSION_PAGE_MAX, AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId,
-    AiMessage, AiMessageContent, AiMessageId, AiMessageRole, AiMessageStatus,
-    AiResponseRewriteKind, AiRunId, AiRunState, AiSecretKind, AiSession, AiSessionId, AiTurnId,
-    OperationId, TaskId, ValidationError,
+    AI_SESSION_PAGE_MAX, AiApprovalId, AiApprovalStatus, AiMemory, AiMemoryId, AiMessage,
+    AiMessageContent, AiMessageId, AiMessageRole, AiMessageStatus, AiResponseRewriteKind, AiRunId,
+    AiRunState, AiSecretKind, AiSecretMetadata, AiSession, AiSessionId, AiTurnId, OperationId,
+    TaskId, ValidationError,
 };
 use serde::{Deserialize, Serialize};
 
@@ -321,7 +321,7 @@ pub struct ClearAiCredentialRequest {
 #[derive(Debug, Clone)]
 pub struct AiCredentialBindResult {
     pub mutation: CommittedMutation,
-    pub credential_id: Option<AiCredentialId>,
+    pub credential: Option<AiSecretMetadata>,
 }
 
 fn validate_ai_page_limit(

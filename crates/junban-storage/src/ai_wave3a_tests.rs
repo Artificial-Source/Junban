@@ -483,7 +483,7 @@ async fn credential_bind_and_clear_replay_without_secret_multiplication() {
         .await
         .unwrap();
     assert!(bound.mutation.newly_committed);
-    assert!(bound.credential_id.is_some());
+    let credential = bound.credential.as_ref().unwrap();
     assert_eq!(sink.0.lock().unwrap().len(), 1);
     let debug = format!("{bound:?}");
     assert!(!debug.contains(marker));
@@ -492,12 +492,9 @@ async fn credential_bind_and_clear_replay_without_secret_multiplication() {
     let event_count = sink.0.lock().unwrap().len();
     let metadata = service.list_ai_secret_metadata().await.unwrap();
     assert_eq!(metadata.len(), 1);
-    assert_eq!(metadata[0].id, bound.credential_id.unwrap());
+    assert_eq!(&metadata[0], credential);
     assert!(metadata[0].present);
-    let resolved = service
-        .resolve_ai_secret(bound.credential_id.unwrap())
-        .await
-        .unwrap();
+    let resolved = service.resolve_ai_secret(credential.id).await.unwrap();
     assert_eq!(resolved.expose(), marker);
     assert!(matches!(
         service
@@ -519,7 +516,7 @@ async fn credential_bind_and_clear_replay_without_secret_multiplication() {
         .await
         .unwrap();
     assert!(!replay.mutation.newly_committed);
-    assert_eq!(replay.credential_id, bound.credential_id);
+    assert_eq!(replay.credential.as_ref(), Some(credential));
     assert_eq!(sink.0.lock().unwrap().len(), 1);
     assert_eq!(AiSecretStore::load(&profile).unwrap().len_for_test(), 1);
 

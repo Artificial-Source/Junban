@@ -7,7 +7,7 @@ use junban_app::{
     AffectedIds, AiCredentialBindingTarget, AiSecretBytes, AppSettings, CommittedMutation,
     EventType, RepositoryError, ResourceRef, ResyncScope, SettingsPatch,
 };
-use junban_domain::{AiCredentialId, AiSecretKind, OperationId};
+use junban_domain::{AiCredentialId, AiSecretKind, AiSecretMetadata, OperationId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
@@ -141,6 +141,17 @@ pub(crate) fn patch_settings(
     Ok((mutation, policy_changed))
 }
 
+fn bound_credential(
+    settings: &AppSettings,
+    target: AiCredentialBindingTarget,
+) -> Option<AiCredentialId> {
+    match target {
+        AiCredentialBindingTarget::AiProvider => settings.ai.credential_id,
+        AiCredentialBindingTarget::VoiceStt => settings.voice.stt_credential_id,
+        AiCredentialBindingTarget::VoiceTts => settings.voice.tts_credential_id,
+    }
+}
+
 /// Receipt-first secret binding:
 /// 1. publish new unreferenced secret durably (when `secret` is `Some`)
 /// 2. commit one settings binding/event under `operation_id`
@@ -156,7 +167,7 @@ pub(crate) fn bind_ai_credential(
     kind: AiSecretKind,
     secret: Option<AiSecretBytes>,
     now: Timestamp,
-) -> Result<(CommittedMutation, Option<AiCredentialId>), RepositoryError> {
+) -> Result<(CommittedMutation, Option<AiSecretMetadata>), RepositoryError> {
     let target_name = match target {
         AiCredentialBindingTarget::AiProvider => "ai_provider",
         AiCredentialBindingTarget::VoiceStt => "voice_stt",
@@ -166,7 +177,7 @@ pub(crate) fn bind_ai_credential(
     // reference it. The HMAC preserves exact-request mismatch protection without
     // leaving an offline secret verifier in SQLite or complete backups.
     let has_secret = secret.is_some();
-    let preloaded_store = secret
+    let mut preloaded_store = secret
         .as_ref()
         .map(|_| AiSecretStore::load_or_create(profile_dir))
         .transpose()
@@ -193,22 +204,18 @@ pub(crate) fn bind_ai_credential(
     let mutation = mutate(connection, operation_id, request, now, |tx, _| {
         // Receipt replay returns before this closure, so a lost response can never
         // publish another random credential entry.
-        let store = match preloaded_store {
+        let store = match &mut preloaded_store {
             Some(store) => store,
-            None => AiSecretStore::load(profile_dir).map_err(|error| {
+            None => preloaded_store.insert(AiSecretStore::load(profile_dir).map_err(|error| {
                 RepositoryError::Storage(format!("ai-secrets load failed: {error}"))
-            })?,
+            })?),
         };
         let current = get_settings(tx)?;
-        previous_id = Some(match target {
-            AiCredentialBindingTarget::AiProvider => current.ai.credential_id,
-            AiCredentialBindingTarget::VoiceStt => current.voice.stt_credential_id,
-            AiCredentialBindingTarget::VoiceTts => current.voice.tts_credential_id,
-        });
+        previous_id = bound_credential(&current, target);
         let new_id = secret
             .map(|secret| store.publish(kind, secret, now).map_err(map_secret_error))
             .transpose()?;
-        published_id = Some(new_id);
+        published_id = new_id;
 
         let mut next = current;
         match target {
@@ -263,7 +270,7 @@ pub(crate) fn bind_ai_credential(
     })?;
 
     let new_id = if mutation.newly_committed {
-        published_id.flatten()
+        published_id
     } else if has_secret {
         let raw: String = connection
             .query_row(
@@ -276,7 +283,9 @@ pub(crate) fn bind_ai_credential(
                 |row| row.get(0),
             )
             .map_err(storage_error)?;
-        Some(AiCredentialId::parse(&raw).map_err(storage_error)?)
+        let recorded = AiCredentialId::parse(&raw).map_err(storage_error)?;
+        // A later rotation or clear revoked this binding, even if orphan cleanup failed.
+        bound_credential(&get_settings(connection)?, target).filter(|id| *id == recorded)
     } else {
         None
     };
@@ -284,14 +293,15 @@ pub(crate) fn bind_ai_credential(
     // Remove superseded unreferenced secret after successful binding. Cleanup
     // failure is diagnostic-only because only the new ID is reachable.
     if mutation.newly_committed
-        && let Some(previous) = previous_id.flatten()
+        && let Some(previous) = previous_id
         && Some(previous) != new_id
-        && let Ok(store) = AiSecretStore::load(profile_dir)
+        && let Some(store) = &preloaded_store
     {
         let _ = store.delete(&previous);
     }
 
-    Ok((mutation, new_id))
+    let credential = new_id.and_then(|id| preloaded_store.as_ref()?.metadata(id));
+    Ok((mutation, credential))
 }
 
 /// Clear a credential binding in settings first, then delete private bytes.

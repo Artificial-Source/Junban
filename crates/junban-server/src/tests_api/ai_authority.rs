@@ -94,6 +94,37 @@ fn tool_results(events: &[Value]) -> Vec<Value> {
 }
 
 #[tokio::test]
+async fn binding_returns_credential_metadata_even_if_storage_fills_after_commit() {
+    let context = TestContext::new();
+    configure(&context, "http://127.0.0.1:9111/v1", default_voice_config()).await;
+    let secret = "queue-full-fixture-key";
+    let body = confirmed_credential(&context, "ai_provider", "api_key", secret)
+        .await
+        .to_string();
+    let operation = Uuid::now_v7().to_string();
+    let request = || {
+        operation_header_key(
+            authenticated(Method::PUT, "/api/v1/ai/credentials/ai_provider"),
+            &operation,
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.clone()))
+        .unwrap()
+    };
+    let response = request_with_full_storage_after_commit(&context, request()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let metadata = json(response).await;
+    assert_eq!(metadata["credential"]["present"], true);
+    assert_eq!(metadata["credential"]["kind"], "api_key");
+    assert!(metadata["credential"]["id"].is_string());
+    assert!(!metadata.to_string().contains(secret));
+
+    let replay = context.request(request()).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(json(replay).await, metadata);
+}
+
+#[tokio::test]
 async fn stale_credential_destination_preserves_binding() {
     let context = TestContext::new();
     let mut voice = default_voice_config();

@@ -5654,9 +5654,9 @@ fn run_worker(
                     secret,
                     now,
                 )
-                .map(|(mutation, credential_id)| AiCredentialBindResult {
+                .map(|(mutation, credential)| AiCredentialBindResult {
                     mutation,
-                    credential_id,
+                    credential,
                 });
                 let _ = reply.send(result);
             }

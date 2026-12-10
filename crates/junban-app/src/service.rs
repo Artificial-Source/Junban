@@ -3891,7 +3891,7 @@ mod tests {
             Box::pin(async move {
                 mutation.map(|mutation| AiCredentialBindResult {
                     mutation,
-                    credential_id: None,
+                    credential: None,
                 })
             })
         }

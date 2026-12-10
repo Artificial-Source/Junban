@@ -11259,6 +11259,15 @@ async fn ai_response_executes_read_tool_and_continues_with_exact_registry() {
 
 #[tokio::test]
 async fn ai_mutation_approval_dispatches_detached_and_terminalizes_exactly_once() {
+    assert_approval_under_contention(false).await;
+}
+
+#[tokio::test]
+async fn ai_approval_saved_before_dispatch_reports_partial_completion() {
+    assert_approval_under_contention(true).await;
+}
+
+async fn assert_approval_under_contention(block_after_approval: bool) {
     use tokio::net::TcpListener;
 
     let context = TestContext::new();
@@ -11328,19 +11337,41 @@ async fn ai_mutation_approval_dispatches_detached_and_terminalizes_exactly_once(
     let action_hash = proposal["payload"]["action_hash"].as_str().unwrap();
     let decision_operation = Uuid::now_v7().to_string();
     let decision_body = json!({"action_hash":action_hash}).to_string();
-    let approved = context
-        .request(
-            operation_header_key(
-                authenticated(
-                    Method::POST,
-                    &format!("/api/v1/ai/approvals/{approval_id}/approve"),
-                ),
-                &decision_operation,
-            )
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(decision_body.clone()))
-            .unwrap(),
-        )
+    let request = operation_header_key(
+        authenticated(
+            Method::POST,
+            &format!("/api/v1/ai/approvals/{approval_id}/approve"),
+        ),
+        &decision_operation,
+    )
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(decision_body.clone()))
+    .unwrap();
+    let approval_key = junban_domain::AiApprovalId::parse(approval_id).unwrap();
+    if block_after_approval {
+        let partial = request_with_full_storage_after_commit(&context, request).await;
+        assert_eq!(partial.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            json(partial).await["error"]["code"],
+            "ai_approval_incomplete"
+        );
+        let durable = context
+            .state
+            .service
+            .get_ai_approval(approval_key)
+            .await
+            .unwrap();
+        assert_eq!(durable.status, junban_domain::AiApprovalStatus::Approved);
+        assert!(durable.operation_id.is_none(), "dispatch was not consumed");
+        fixture.await.unwrap();
+        return;
+    }
+    let finish =
+        crate::ai_identity::AiApprovalDecisionIdentity::derive(approval_key).finish_operation_id;
+    let approved =
+        request_with_full_storage_after_matching_commit(&context, request, move |event| {
+            event.operation_id == finish
+        })
         .await;
     assert_eq!(approved.status(), StatusCode::OK);
     let approved_json = json(approved).await;
@@ -11753,22 +11784,24 @@ async fn rejected_ai_mutation_returns_stable_result_and_continues_provider_loop(
     let action_hash = proposal["payload"]["action_hash"].as_str().unwrap();
     let reject_operation = Uuid::new_v4().to_string();
     let reject_body = json!({"action_hash":action_hash}).to_string();
-    let rejected = context
-        .request(
-            operation_header_key(
-                authenticated(
-                    Method::POST,
-                    &format!("/api/v1/ai/approvals/{approval_id}/reject"),
-                ),
-                &reject_operation,
-            )
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(reject_body.clone()))
-            .unwrap(),
+    let rejected = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(
+            authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/approvals/{approval_id}/reject"),
+            ),
+            &reject_operation,
         )
-        .await;
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(reject_body.clone()))
+        .unwrap(),
+    )
+    .await;
     assert_eq!(rejected.status(), StatusCode::OK);
     let rejected_json = json(rejected).await;
+    assert_eq!(rejected_json["approval"]["status"], "rejected");
+    assert_eq!(rejected_json["run"]["state"], "running");
     assert_eq!(rejected_json["result"]["data"]["code"], "tool_rejected");
     streamed.extend_from_slice(&body.collect().await.unwrap().to_bytes());
     let envelopes = ai_sse_envelopes(&streamed);

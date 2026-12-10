@@ -3277,6 +3277,22 @@ impl Repository for SqliteRepository {
         )
     }
 
+    fn write_ai_approval(
+        &self,
+        operation_id: OperationId,
+        write: junban_app::AiApprovalWrite,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, junban_app::AiApprovalSnapshot> {
+        mut_cmd!(
+            self,
+            WriteAiApproval {
+                operation_id,
+                write,
+                now
+            }
+        )
+    }
+
     fn get_ai_approval(&self, approval_id: AiApprovalId) -> RepositoryFuture<'_, AiToolApproval> {
         mut_cmd!(self, GetAiApproval { approval_id })
     }
@@ -4109,6 +4125,12 @@ enum Command {
         assistant_content: Option<AiMessageContent>,
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+    },
+    WriteAiApproval {
+        operation_id: OperationId,
+        write: junban_app::AiApprovalWrite,
+        now: Timestamp,
+        reply: oneshot::Sender<Result<junban_app::AiApprovalSnapshot, RepositoryError>>,
     },
     GetAiApproval {
         approval_id: AiApprovalId,
@@ -5527,6 +5549,19 @@ fn run_worker(
                     status,
                     dispatch_operation_id,
                     assistant_content,
+                    now,
+                ));
+            }
+            Command::WriteAiApproval {
+                operation_id,
+                write,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(ai_ops::write_ai_approval(
+                    connection,
+                    operation_id,
+                    write,
                     now,
                 ));
             }

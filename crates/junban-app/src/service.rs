@@ -1716,6 +1716,17 @@ where
             .map_err(AppError::from)
     }
 
+    pub async fn write_ai_approval(
+        &self,
+        operation_id: OperationId,
+        write: crate::AiApprovalWrite,
+    ) -> Result<crate::AiApprovalSnapshot, AppError> {
+        self.repository
+            .write_ai_approval(operation_id, write, Timestamp::now())
+            .await
+            .map_err(AppError::from)
+    }
+
     pub async fn get_ai_approval(
         &self,
         approval_id: AiApprovalId,
@@ -3802,6 +3813,15 @@ mod tests {
             _: Timestamp,
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("set_ai_approval_status")
+        }
+        fn write_ai_approval(
+            &self,
+            _: OperationId,
+            _: crate::AiApprovalWrite,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, crate::AiApprovalSnapshot> {
+            self.calls.lock().unwrap().push("write_ai_approval");
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn get_ai_approval(&self, _: AiApprovalId) -> crate::RepositoryFuture<'_, AiToolApproval> {
             self.calls.lock().unwrap().push("get_ai_approval");

@@ -772,6 +772,13 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 
+    fn write_ai_approval(
+        &self,
+        operation_id: OperationId,
+        write: crate::AiApprovalWrite,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, crate::AiApprovalSnapshot>;
+
     fn get_ai_approval(&self, approval_id: AiApprovalId) -> RepositoryFuture<'_, AiToolApproval>;
 
     /// Bounded exact consumed-approval rows whose run is durably dispatching.

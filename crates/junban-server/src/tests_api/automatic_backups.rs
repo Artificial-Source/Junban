@@ -547,6 +547,14 @@ async fn turning_backups_off_keeps_the_copies_until_the_owner_deletes_them() {
         .await
         .unwrap()
         .unwrap();
+    // Toggle from a second client while the deletion is paused with files still on disk.
+    let on = context
+        .request(set_enabled(true, &Uuid::new_v4().to_string()))
+        .await;
+    assert_eq!(on.status(), StatusCode::OK);
+    let on = json(on).await;
+    assert_eq!(on["enabled"], true);
+    assert_eq!(on["backups"][0]["date"], "2026-08-01");
     let deleted = with_full_storage(&context, async {
         release.send(()).unwrap();
         deleting.await.unwrap().unwrap()
@@ -554,7 +562,7 @@ async fn turning_backups_off_keeps_the_copies_until_the_owner_deletes_them() {
     .await;
     assert_eq!(deleted.status(), StatusCode::OK);
     let deleted = json(deleted).await;
-    assert_eq!(deleted["enabled"], false);
+    assert_eq!(deleted["enabled"], true);
     assert_eq!(deleted["backups"], json!([]));
     assert!(kept_days(&context).is_empty());
     assert!(stranger.exists());

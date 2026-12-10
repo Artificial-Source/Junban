@@ -137,11 +137,7 @@ pub async fn delete_automatic_backups(
     .await
     .map_err(|_| storage_error(&request_id, UNCERTAIN))?;
     let enabled = deleted.map_err(|message| storage_error(&request_id, &message))?;
-    Ok(Json(AutomaticBackupsResponse {
-        enabled,
-        backups: Vec::new(),
-        last_failure_at: state.automatic_backups.last_failure(),
-    }))
+    status(&state, &request_id, enabled).await.map(Json)
 }
 
 #[utoipa::path(
@@ -184,7 +180,12 @@ async fn status(
         .and_then(|listed| listed)
         .map_err(|_| storage_error(request_id, "could not list automatic backups"))?;
     Ok(AutomaticBackupsResponse {
-        enabled,
+        // A toggle may have committed while the files were being removed or listed.
+        enabled: state
+            .automatic_backups
+            .repository
+            .latest_automatic_backup_setting()
+            .unwrap_or(enabled),
         backups: backups.into_iter().map(Into::into).collect(),
         last_failure_at: state.automatic_backups.last_failure(),
     })

@@ -1101,7 +1101,7 @@ pub struct SqliteRepository {
 struct Worker {
     _lock: ProfileLock,
     commit_subscribers: Arc<tx::CommitSubscribers>,
-    backup_changes: watch::Sender<()>,
+    backup_changes: watch::Sender<Option<bool>>,
     sender: Mutex<Option<tokio::sync::mpsc::Sender<Command>>>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -1186,7 +1186,7 @@ impl SqliteRepository {
         let (sender, receiver) = tokio::sync::mpsc::channel(WORKER_QUEUE_CAPACITY);
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
         let commit_subscribers = Arc::new(tx::CommitSubscribers::default());
-        let backup_changes = watch::Sender::new(());
+        let backup_changes = watch::Sender::new(None);
         let scheduler_wake = backup_changes.clone();
         let live_subscribers = Arc::clone(&commit_subscribers);
         let join = thread::Builder::new()
@@ -1267,8 +1267,13 @@ impl SqliteRepository {
 
     /// Subscribe before starting the timer. Only committed changes to the daily
     /// backup switch or the current deletion decision wake the scheduler.
-    pub fn automatic_backup_changes(&self) -> watch::Receiver<()> {
+    pub fn automatic_backup_changes(&self) -> watch::Receiver<Option<bool>> {
         self.worker.backup_changes.subscribe()
+    }
+
+    /// The enabled switch at the latest committed policy change since opening this owner.
+    pub fn latest_automatic_backup_setting(&self) -> Option<bool> {
+        *self.worker.backup_changes.borrow()
     }
 
     /// Set the daily-backup switch and return its current value, including on receipt replay.
@@ -4299,7 +4304,7 @@ fn run_worker(
     profile_dir: PathBuf,
     package_store: Option<PluginPackageStore>,
     mut receiver: tokio::sync::mpsc::Receiver<Command>,
-    backup_changes: watch::Sender<()>,
+    backup_changes: watch::Sender<Option<bool>>,
 ) {
     let mut plugin_query_keys = package_store
         .as_ref()
@@ -5218,7 +5223,7 @@ fn run_worker(
                 let result =
                     settings_ops::skip_automatic_backup_on(connection, date).map(|policy| {
                         if policy.changed {
-                            backup_changes.send_replace(());
+                            backup_changes.send_replace(Some(policy.enabled));
                         }
                         policy.enabled
                     });
@@ -5237,7 +5242,7 @@ fn run_worker(
                 if let Ok((_, Some(policy))) = &result
                     && policy.changed
                 {
-                    backup_changes.send_replace(());
+                    backup_changes.send_replace(Some(policy.enabled));
                 }
                 match reply {
                     SettingsReply::Mutation(reply) => {

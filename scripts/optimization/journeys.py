@@ -18,7 +18,7 @@ import uuid
 
 from personas import owner, digest, dogfood
 
-conformance = importlib.import_module('check-phase5-conformance')
+conformance = importlib.import_module('check-conformance')
 bench = importlib.import_module('bench-hosted-server')
 HERE = Path(__file__).resolve().parent
 

@@ -21,7 +21,7 @@ Phase 6 changes only the head schema authority and evidence labeling:
 | Expected final revision / events | 17                                    | 17                             |
 | Surfaces                         | HTTP, attached CLI, no-owner CLI, MCP | same                           |
 
-Fresh profiles are created by current optimized binaries, so they open at schema v6 with default typed settings (including typed AI/voice defaults). The corpus still performs only accepted Phase 1–5 operations plus the shared catalog path; it does not exercise AI provider runs, voice engines, or plugin hosts.
+Fresh profiles are created by Phase 6 optimized binaries, so they open at schema v6 with default typed settings (including typed AI/voice defaults). The corpus still performs only accepted Phase 1–5 operations plus the shared catalog path; it does not exercise AI provider runs, voice engines, or plugin hosts.
 
 ## Surfaces and corpus
 
@@ -36,7 +36,7 @@ Corpus steps, aliases, normalization, final observation, export formats, backup 
 
 ## Harness and evidence
 
-`scripts/check-phase5-conformance.py --phase6` must:
+The frozen harness requirements at the original revision were:
 
 - reject a dirty tree for authoritative mode and record exact binary hashes/sizes and commit;
 - build nothing and launch optimized binaries only unless `--build` is passed;
@@ -46,7 +46,7 @@ Corpus steps, aliases, normalization, final observation, export formats, backup 
 - preserve the exact 17-revision corpus and HTTP / attached CLI / no-owner CLI / MCP comparison;
 - exit nonzero on any skipped call, normalization omission, schema/state/revision/event/error/artifact mismatch, stdout contamination, retained process/listener/lock, or secret occurrence.
 
-Authoritative invocation:
+Historical invocation in the Phase 6 checkout:
 
 ```bash
 cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp
@@ -54,7 +54,12 @@ python3 scripts/check-phase5-conformance.py --phase6 --authoritative \
   --output goals/rust-rewrite/evidence/phase-6-conformance.json
 ```
 
-Or `pnpm conformance:phase6`.
+To reproduce with today's driver, set `phase6` to the clean Phase 6 checkout with the matching release binaries and built web assets. Write a fresh result outside the checkout:
+
+```bash
+results=$(mktemp -d)
+pnpm run conformance:phase6 --repo "$phase6" --web-dir "$phase6/dist" --output "$results/historical-schema6.json"
+```
 
 A `--self-check` mode may validate harness rejection paths, including Phase 5/Phase 6 authority separation. It is not acceptance evidence.
 

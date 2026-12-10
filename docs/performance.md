@@ -188,7 +188,7 @@ python3 scripts/bench-hosted-server.py \
   --output "$results/data.json"
 ```
 
-Or use `pnpm run bench:phase4 --output "$results/data.json"`.
+Or use `pnpm run bench:backup-restore --output "$results/data.json"`.
 
 | Knob       |                                   Authoritative | Quick | Notes                                           |
 | ---------- | ----------------------------------------------: | ----: | ----------------------------------------------- |
@@ -206,7 +206,8 @@ The accepted three-sample 10,000-task run exported JSON at 506.48 ms p50 / 510.1
 
 ```bash
 python3 scripts/bench-hosted-server.py --mode phase4 --quick
-pnpm bench:phase4:quick
+# Or:
+pnpm bench:backup-restore:quick
 ```
 
 ## Cross-surface conformance
@@ -217,7 +218,7 @@ For a historical reproduction only, use `--phase5` or `--phase6` with matching h
 
 ## Phase 5 automation harness (`junban-phase5-automation-v1`)
 
-Protocol authority: [`rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`](rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md). Cross-surface state parity is measured separately by [`../scripts/check-phase5-conformance.py`](../scripts/check-phase5-conformance.py) under the frozen conformance protocol.
+Protocol authority: [`rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`](rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md). Cross-surface state parity is measured separately by the [conformance harness](../scripts/check-conformance.py) under the frozen conformance protocol.
 
 The harness runs optimized binaries in transient cgroup-v2 user services. It measures:
 
@@ -228,8 +229,7 @@ The harness runs optimized binaries in transient cgroup-v2 user services. It mea
 ```bash
 cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp
 pnpm run conformance --output "$results/conformance.json"
-python3 scripts/check-phase5-automation-budget.py \
-  --output "$results/automation-raw.json"
+pnpm run bench:automation --output "$results/automation-raw.json"
 ```
 
 `--quick` is a development smoke only. Authoritative mode requires Linux cgroup v2, `systemd --user`, a clean tracked worktree, optimized binaries built from that tree, and no environment-carried operator token.
@@ -239,7 +239,7 @@ The frozen ceilings are active-owner CLI p95 ≤150 ms, no-owner CLI p95 ≤350 
 If, and only if, the raw run fails solely for that explained delta and all required predicates pass, record the explicit decision:
 
 ```bash
-python3 scripts/check-phase5-automation-budget.py \
+pnpm run bench:automation \
   --accept-explained-owner-delta durable-sqlite-state-growth \
   --output "$results/automation.json"
 ```
@@ -249,8 +249,8 @@ The accepted Phase 5 run measured 22.092 ms active-owner CLI p95, 62.535 ms no-o
 ### Quick Phase 5 smoke (not evidence)
 
 ```bash
-python3 scripts/check-phase5-conformance.py --self-check
-python3 scripts/check-phase5-automation-budget.py --quick --output "$results/automation-quick.json"
+python3 scripts/check-conformance.py --self-check
+pnpm run bench:automation:quick --output "$results/automation-quick.json"
 ```
 
 ## Phase 6 schema-v6 conformance rerun (`junban-phase6-conformance-v1`)
@@ -258,8 +258,8 @@ python3 scripts/check-phase5-automation-budget.py --quick --output "$results/aut
 Protocol authority: [`rust-rewrite/evidence/phase-6-conformance-protocol.md`](rust-rewrite/evidence/phase-6-conformance-protocol.md). This is the same frozen 17-revision Phase 5 corpus and four-surface comparison, using matching Phase 6 optimized binaries and requiring schema version 6. It does not regenerate or weaken `phase-5-conformance.json`.
 
 ```bash
-# In the matching historical checkout, with that revision's optimized binaries and web assets:
-python3 scripts/check-phase5-conformance.py --phase6 --authoritative \
+# Set phase6 to the clean historical checkout containing the matching release binaries and dist/.
+python3 scripts/check-conformance.py --phase6 --authoritative --repo "$phase6" --web-dir "$phase6/dist" \
   --output "$results/historical-schema6.json"
 ```
 

@@ -15,6 +15,7 @@ import type {
   BulkTasksRequest,
   CalendarTasksParams,
   CalendarTasksResponse,
+  CaptureTaskRequest,
   CatalogResponse,
   ClaimRemindersRequest,
   ClaimRemindersResponse,
@@ -740,8 +741,18 @@ export async function createTask(
   return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
-export function captureTask(input: string, operationId: string): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tasks/capture", { method: "POST", operationId, body: { input } });
+/** Parse typed text and save it as one task on the owner, creating its new tags with it. */
+export function captureTask(
+  body: CaptureTaskRequest,
+  operationId: string,
+  expectedEventEpoch?: string,
+): Promise<MutationResponse> {
+  return sendMutation("/api/v1/tasks/capture", {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function duplicateTask(

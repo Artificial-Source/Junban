@@ -363,6 +363,51 @@ test("recovered capture text is not replayed and is cleared only after the user 
   expect(tasks.map((task) => task.title)).toEqual([title]);
 });
 
+test("the in-app box and Quick Capture save the same task from the same words", async ({
+  page,
+  request,
+  browser,
+}) => {
+  const project = await request.post(`${server.baseUrl}/api/v1/projects`, {
+    headers: { ...auth(), "Idempotency-Key": crypto.randomUUID() },
+    data: { name: "Events", color: "#6366f1", view: "list" },
+  });
+  await expect(project).toBeOK();
+  const words = "Bring lunch tomorrow at 3pm p2 +events #Fieldwork every 2 weeks";
+
+  await page.setViewportSize({ width: 680, height: 140 });
+  await wireNativeBoundary(page);
+  await page.goto(`${server.baseUrl}/capture.html`);
+  const capture = page.getByRole("textbox", { name: "Task" });
+  await capture.fill(words);
+  await capture.press("Enter");
+  await expect(capture).toHaveValue("");
+
+  const hosted = await browser.newPage();
+  try {
+    await hosted.goto(appUrlWithToken(server.baseUrl, server.token, "/inbox"));
+    const box = hosted.getByRole("main").getByRole("textbox", { name: "Task", exact: true });
+    await box.fill(words);
+    await expect(hosted.getByRole("button", { name: /#Fieldwork/i }).first()).toBeVisible();
+    await box.press("Enter");
+    await expect(box).toHaveValue("");
+  } finally {
+    await hosted.close();
+  }
+
+  const response = await request.get(`${server.baseUrl}/api/v1/tasks`, { headers: auth() });
+  await expect(response).toBeOK();
+  const { tasks } = (await response.json()) as TaskListResponse;
+  expect(tasks).toHaveLength(2);
+  const [first, second] = tasks;
+  // Only identity, timestamps and list position may differ.
+  const { id, created_at, updated_at, sort_order, revision } = first;
+  expect({ ...second, id, created_at, updated_at, sort_order, revision }).toEqual(first);
+  expect(first).toMatchObject({ title: "Bring lunch", priority: 2 });
+  expect(first.tag_ids).toHaveLength(1);
+  expect(first.project_id).toBeTruthy();
+});
+
 test("desktop settings use OS readback, preserve rejected drafts and bindings, and retain the install warning", async ({
   page,
 }) => {

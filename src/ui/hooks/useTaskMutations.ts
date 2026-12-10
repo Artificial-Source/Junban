@@ -2,25 +2,23 @@
  * Task mutation helpers bound to the workspace context.
  * Each helper mints one operation ID, runs the mutation, and tracks undo.
  *
- * Quick-entry parsing is read-only; a confirmed submission freezes all writes.
+ * Quick entry sends the typed text once; the owner parses it and saves its tags and task together.
  */
 import { useCallback } from "react";
 import type {
   AddRelationRequest,
+  CaptureTaskRequest,
   CreateTaskRequest,
   PatchTaskRequest,
   MoveTaskRequest,
   ReorderTasksRequest,
   BulkTasksRequest,
-  QuickEntryDto,
   TaskDto,
 } from "../api/client";
 import {
-  ApiError,
   NetworkError,
+  captureTask as captureTaskApi,
   createTask as createTaskApi,
-  createTag as createTagApi,
-  getCatalog,
   patchTask as patchTaskApi,
   deleteTask as deleteTaskApi,
   completeTask as completeTaskApi,
@@ -36,17 +34,8 @@ import {
   removeRelation as removeRelationApi,
 } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
-import {
-  catalogNameKey,
-  formatCatalogResolveError,
-  resolveCatalogEntity,
-  trimCatalogName,
-} from "../lib/catalogResolve";
 import { appHref } from "../lib/routeLocation";
 import { routeToPath, type AppRoute } from "./useRouting";
-import type { MutationOutcome } from "./useMutations";
-
-import { prepareQuickEntry, QUICK_ENTRY_TAG_COLOR, tagFromReceipt } from "./prepareQuickEntry";
 
 export type CaptureResult =
   | { status: "confirmed" }
@@ -126,7 +115,6 @@ export function useTaskMutations() {
   const {
     runMutation,
     catalog,
-    refreshCatalog,
     showToast,
     getMutationScope,
     submitMutation,
@@ -145,127 +133,58 @@ export function useTaskMutations() {
 
   const prepareCapture = useCallback(
     (
-      parsed: QuickEntryDto,
-      defaults: Partial<CreateTaskRequest>,
+      request: CaptureTaskRequest,
       origin: AppRoute | null,
       asOfDate: string | null,
       callbacks?: CaptureCallbacks,
     ): PreparedCapture => {
       const scope = getMutationScope();
       const projects = catalog?.projects ?? [];
-      const tags = catalog?.tags ?? [];
-      const resolvedTagIds = new Map<string, string>();
-      let body: CreateTaskRequest | undefined;
       let pendingOperationId: string | undefined;
-
-      function confirm(outcome: MutationOutcome) {
-        if (outcome.status === "confirmed") {
-          if (pendingOperationId) forgetMutation(pendingOperationId);
-          pendingOperationId = undefined;
-          return outcome.receipt;
-        }
-        if (outcome.status === "outcome-unknown") {
-          pendingOperationId = outcome.operationId;
-          throw new Error("Unconfirmed capture");
-        }
-        throw outcome.error;
-      }
-
-      async function resolveTag(name: string): Promise<string> {
-        const key = catalogNameKey(name);
-        const frozen = resolvedTagIds.get(key);
-        if (frozen) return frozen;
-        const existing = resolveCatalogEntity(tags, name);
-        let id: string;
-        if (existing.kind === "found") {
-          id = existing.id;
-        } else if (existing.kind === "ambiguous") {
-          throw new Error(formatCatalogResolveError("tag", name, existing));
-        } else {
-          if (!scope) throw new Error("Wait for Junban to reconnect before adding a new tag.");
-          const tagBody = { name: trimCatalogName(name), color: QUICK_ENTRY_TAG_COLOR };
-          try {
-            const outcome = pendingOperationId
-              ? await retryMutation(pendingOperationId)
-              : await submitMutation(
-                  async (operationId, epoch) => {
-                    callbacks?.onDispatch(operationId);
-                    const receipt = await createTagApi(tagBody, operationId, epoch);
-                    if (!tagFromReceipt(receipt)?.id) {
-                      throw new NetworkError("The tag receipt could not be verified.");
-                    }
-                    return receipt;
-                  },
-                  { scope, replay: true, onExpired: callbacks?.onExpired },
-                );
-            const tag = tagFromReceipt(confirm(outcome));
-            if (!tag) throw new Error("Couldn’t confirm the new tag.");
-            id = tag.id;
-          } catch (error) {
-            // Only a definitive collision permits using an independently created tag.
-            if (pendingOperationId || !(error instanceof ApiError) || error.code !== "conflict") {
-              throw error;
-            }
-            const found = resolveCatalogEntity((await getCatalog()).tags, name);
-            refreshCatalog();
-            if (found.kind !== "found") {
-              throw new Error(formatCatalogResolveError("tag", name, found));
-            }
-            id = found.id;
-          }
-        }
-        resolvedTagIds.set(key, id);
-        return id;
-      }
 
       return {
         async save() {
-          try {
-            const frozen = (body ??= await prepareQuickEntry(
-              parsed,
-              projects,
-              resolveTag,
-              defaults,
-            ));
-            const outcome = pendingOperationId
-              ? await retryMutation(pendingOperationId)
-              : await submitMutation(
-                  async (operationId, epoch) => {
-                    callbacks?.onDispatch(operationId);
-                    const receipt = await createTaskApi(frozen, operationId, epoch);
-                    if (!taskFromCommittedEvent(receipt.event)?.id) {
-                      throw new NetworkError("The task receipt could not be verified.");
-                    }
-                    return receipt;
+          const outcome = pendingOperationId
+            ? await retryMutation(pendingOperationId)
+            : await submitMutation(
+                async (operationId, epoch) => {
+                  callbacks?.onDispatch(operationId);
+                  const receipt = await captureTaskApi(request, operationId, epoch);
+                  if (!taskFromCommittedEvent(receipt.event)?.id) {
+                    throw new NetworkError("The task receipt could not be verified.");
+                  }
+                  return receipt;
+                },
+                {
+                  scope: scope ?? undefined,
+                  replay: true,
+                  onExpired: callbacks?.onExpired,
+                  onConfirmed: ({ event }) => {
+                    callbacks?.onTaskSaved(event.operation_id);
+                    forgetMutation(event.operation_id);
                   },
-                  {
-                    scope: scope ?? undefined,
-                    replay: true,
-                    onExpired: callbacks?.onExpired,
-                    onConfirmed: ({ event }) => {
-                      callbacks?.onTaskSaved(event.operation_id);
-                      forgetMutation(event.operation_id);
-                    },
-                    undoLabel: "Add task",
-                    successToast: (receipt) => {
-                      const task = taskFromCommittedEvent(receipt.event);
-                      return task
-                        ? captureConfirmation(task, origin, asOfDate, projects)
-                        : { message: "Task added" };
-                    },
+                  undoLabel: "Add task",
+                  successToast: (receipt) => {
+                    const task = taskFromCommittedEvent(receipt.event);
+                    return task
+                      ? captureConfirmation(task, origin, asOfDate, projects)
+                      : { message: "Task added" };
                   },
-                );
-            confirm(outcome);
+                },
+              );
+          if (outcome.status === "confirmed") {
+            if (pendingOperationId) forgetMutation(pendingOperationId);
+            pendingOperationId = undefined;
             return { status: "confirmed" };
-          } catch (error) {
-            return pendingOperationId
-              ? { status: "unconfirmed", operationId: pendingOperationId }
-              : { status: "rejected", error };
           }
+          // Once a save may have landed, only a retry of the same operation can settle it.
+          if (outcome.status === "outcome-unknown") pendingOperationId = outcome.operationId;
+          else if (!pendingOperationId) return { status: "rejected", error: outcome.error };
+          return { status: "unconfirmed", operationId: pendingOperationId };
         },
       };
     },
-    [getMutationScope, catalog, retryMutation, submitMutation, forgetMutation, refreshCatalog],
+    [getMutationScope, catalog, retryMutation, submitMutation, forgetMutation],
   );
 
   const patchTask = useCallback(

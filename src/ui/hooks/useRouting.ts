@@ -8,7 +8,7 @@
 
 import { isDesktop } from "../desktop/bridge";
 import { appHref, appPathname, appSearch } from "../lib/routeLocation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -41,26 +41,6 @@ export const SETTINGS_TAB_IDS: readonly SettingsTabId[] = [
   "diagnostics",
 ] as const;
 
-export type View =
-  | "today"
-  | "inbox"
-  | "upcoming"
-  | "someday"
-  | "completed"
-  | "cancelled"
-  | "search"
-  | "filters-labels"
-  | "saved-filter"
-  | "project"
-  | "task"
-  | "calendar"
-  | "matrix"
-  | "stats"
-  | "dopamine-menu"
-  | "timeblocking"
-  | "ai-chat"
-  | "plugin-view";
-
 /** Structured application route (never the Settings overlay itself). */
 export type AppRoute =
   | { name: "today" }
@@ -81,6 +61,8 @@ export type AppRoute =
   | { name: "timeblocking" }
   | { name: "ai-chat" }
   | { name: "plugin-view"; pluginId: string; surfaceId: string };
+
+export type View = AppRoute["name"];
 
 /** Settings overlay location derived from the URL. */
 export type SettingsLocation =
@@ -313,10 +295,6 @@ export function viewToRoute(view: View): AppRoute | null {
   }
 }
 
-export function routeToView(route: AppRoute): View {
-  return route.name;
-}
-
 function readHistoryState(): HistoryState {
   const state = window.history.state;
   if (!state || typeof state !== "object") return null;
@@ -487,12 +465,11 @@ export function useRouting(): {
     setFocusModeOpenState(open);
   }, []);
 
-  const view = useMemo(() => routeToView(route), [route]);
   const settingsOpen = settings.open;
 
   return {
     route,
-    view,
+    view: route.name,
     settings,
     settingsOpen,
     navigate,

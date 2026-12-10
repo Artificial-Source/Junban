@@ -51,10 +51,7 @@ pub use error::{
 pub type AiError = ProviderError;
 pub use ids::{ModelId, ProviderId, ProviderKind};
 pub use junban_domain::{AiProviderPreset, SpeechProviderPreset};
-pub use normalize::{
-    FrameNormalizer, NormalizedProviderFrame, bound_redact_error_body,
-    normalize_openai_compatible_data,
-};
+pub use normalize::{FrameNormalizer, NormalizedProviderFrame, normalize_openai_compatible_data};
 pub use registry::{
     ProviderDescriptor, ProviderPreset, builtin_providers, descriptor, descriptor_by_id,
 };

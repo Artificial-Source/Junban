@@ -972,6 +972,131 @@ fn completion_headers_deny_oversized_bodies_before_transport_reads_them() {
     ));
 }
 
+#[test]
+fn admitted_parent_bodies_carry_the_decoded_value() {
+    let permission_hash = canonical_permission_hash(&[]).unwrap();
+    let (frame, body) = InvocationRequest::activate(None)
+        .into_parent_message(fence(), permission_hash)
+        .unwrap()
+        .into_parts();
+    let admitted = admit_parent_body(&frame, body.clone()).unwrap();
+    assert_eq!(
+        admitted,
+        ParentBody::Invocation(decode_invocation_request(InvocationKind::Activate, &body).unwrap())
+    );
+    assert_eq!(
+        read_admitted_parent_body(&mut std::io::Cursor::new(&body), &frame),
+        Ok(admitted)
+    );
+
+    let reply = HostCallReply::QueryTasks(WitResult::Err(host_error()));
+    let (frame, body) = reply
+        .clone()
+        .into_parent_message(callback())
+        .unwrap()
+        .into_parts();
+    assert_eq!(
+        admit_parent_body(&frame, body).unwrap(),
+        ParentBody::CapabilityReply(reply)
+    );
+
+    let (frame, body) = HostCallReply::Cancelled(HostCallKind::QueryTasks)
+        .into_parent_message(callback())
+        .unwrap()
+        .into_parts();
+    assert_eq!(
+        admit_parent_body(&frame, body).unwrap(),
+        ParentBody::CapabilityReply(HostCallReply::Cancelled(HostCallKind::QueryTasks))
+    );
+
+    let cancel = ParentFrame::Cancel { fence: fence() };
+    assert_eq!(
+        admit_parent_body(&cancel, Vec::new()).unwrap(),
+        ParentBody::Raw(Vec::new())
+    );
+    assert!(admit_parent_body(&cancel, vec![0]).is_err());
+}
+
+#[test]
+fn admission_rejects_exactly_what_validation_rejects() {
+    let activate = br#"{"tag":"activate","val":{"entry-id":null,"argument":null}}"#.as_slice();
+    let mut tampered = activate.to_vec();
+    *tampered.last_mut().unwrap() ^= 1;
+    let shorter = activate[..activate.len() - 1].to_vec();
+    let spaced = br#"{ "tag":"activate","val":{"entry-id":null,"argument":null}}"#.as_slice();
+    let (mut wrong_branch, error_body) = HostCallReply::QueryTasks(WitResult::Err(host_error()))
+        .into_parent_message(callback())
+        .unwrap()
+        .into_parts();
+    if let ParentFrame::CapabilityReply { result, .. } = &mut wrong_branch {
+        *result = CapabilityReplyKind::Success;
+    }
+    let oversized = vec![b' '; HOST_REQUEST_BODY_BYTES_MAX + 1];
+
+    let cases = [
+        (
+            "digest mismatch",
+            invoke_frame(InvocationKind::Activate, activate),
+            tampered,
+            Some("body hash"),
+        ),
+        (
+            "length mismatch",
+            invoke_frame(InvocationKind::Activate, activate),
+            shorter,
+            Some("body length"),
+        ),
+        (
+            "noncanonical json",
+            invoke_frame(InvocationKind::Activate, spaced),
+            spaced.to_vec(),
+            Some("canonical body"),
+        ),
+        (
+            "body of another kind",
+            invoke_frame(InvocationKind::Deactivate, activate),
+            activate.to_vec(),
+            Some("body kind"),
+        ),
+        (
+            "reply of another branch",
+            wrong_branch,
+            error_body,
+            Some("body branch"),
+        ),
+        (
+            "cancelled reply with a body",
+            host_reply_frame(
+                HostCallKind::QueryTasks,
+                CapabilityReplyKind::Cancelled,
+                b"null",
+            ),
+            b"null".to_vec(),
+            None,
+        ),
+        (
+            "over the request ceiling",
+            invoke_frame(InvocationKind::Activate, &oversized),
+            oversized.clone(),
+            None,
+        ),
+    ];
+    for (name, frame, body, field) in cases {
+        let validated = validate_parent_body(&frame, &body);
+        let admitted = admit_parent_body(&frame, body.clone()).map(|_| ());
+        assert!(validated.is_err(), "{name}");
+        assert_eq!(validated, admitted, "{name}");
+        if let Some(field) = field {
+            assert_eq!(validated, Err(SdkError::Protocol { field }), "{name}");
+        }
+        // The streamed path refuses before any consumer sees the message.
+        let raw = read_parent_body(&mut std::io::Cursor::new(&body), &frame);
+        let typed = read_admitted_parent_body(&mut std::io::Cursor::new(&body), &frame);
+        assert_eq!(raw, Err(ProtocolIoError::Input), "{name}");
+        assert_eq!(typed, Err(ProtocolIoError::Input), "{name}");
+    }
+}
+
 proptest! {
     #[test]
     fn bounded_private_body_decoders_never_panic(

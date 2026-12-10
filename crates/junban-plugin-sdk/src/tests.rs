@@ -617,6 +617,106 @@ fn package_rejects_component_hash_key_signature_domain_and_wrong_key() {
 }
 
 #[test]
+fn byte_and_reader_verification_reject_tampered_unsigned_and_oversized_packages_alike() {
+    let valid = valid_package();
+    let manifest_len = u32::from_be_bytes(valid[8..12].try_into().unwrap()) as usize;
+    let key_at = 12 + manifest_len;
+    let signature_at = key_at + 32;
+    let tamper = |edit: &dyn Fn(&mut Vec<u8>)| {
+        let mut bytes = valid.clone();
+        edit(&mut bytes);
+        bytes
+    };
+
+    let cases = [
+        (
+            "component byte flipped",
+            tamper(&|bytes| *bytes.last_mut().unwrap() ^= 1),
+            Some(SdkError::Identity {
+                field: "component_sha256",
+            }),
+        ),
+        (
+            "publisher key replaced (wrong identity)",
+            tamper(&|bytes| {
+                let other = SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes();
+                bytes[key_at..key_at + 32].copy_from_slice(&other);
+            }),
+            Some(SdkError::Identity {
+                field: "publisher.key_id",
+            }),
+        ),
+        (
+            "unsigned (zero signature)",
+            tamper(&|bytes| bytes[signature_at..signature_at + 64].fill(0)),
+            Some(SdkError::Signature),
+        ),
+        (
+            "signature bit flipped",
+            tamper(&|bytes| bytes[signature_at] ^= 1),
+            Some(SdkError::Signature),
+        ),
+        (
+            "signature over another domain",
+            tamper(&|bytes| {
+                let wrong = test_key().sign(b"junban.plugin.package.v0\0").to_bytes();
+                bytes[signature_at..signature_at + 64].copy_from_slice(&wrong);
+            }),
+            Some(SdkError::Signature),
+        ),
+        (
+            "manifest byte flipped",
+            tamper(&|bytes| bytes[12 + manifest_len / 2] ^= 1),
+            None,
+        ),
+        (
+            "trailing byte",
+            tamper(&|bytes| bytes.push(0)),
+            Some(SdkError::Trailing { format: "JBP1" }),
+        ),
+        (
+            "truncated by one byte",
+            tamper(&|bytes| {
+                bytes.pop();
+            }),
+            Some(SdkError::Truncated { format: "JBP1" }),
+        ),
+        (
+            "over the package ceiling",
+            vec![0; PACKAGE_BYTES_MAX + 1],
+            Some(SdkError::Length { field: "package" }),
+        ),
+    ];
+    for (name, bytes, expected) in cases {
+        let from_bytes = verify_package(&bytes).err().expect(name);
+        let from_reader = verify_package_reader(&mut Cursor::new(&bytes), bytes.len() as u64)
+            .err()
+            .expect(name);
+        assert_eq!(from_bytes, from_reader, "{name}");
+        if let Some(expected) = expected {
+            assert_eq!(from_bytes, expected, "{name}");
+        }
+    }
+}
+
+#[test]
+fn verified_publisher_key_matches_the_envelope_and_reader_stops_at_the_component() {
+    let bytes = valid_package();
+    let parsed = parse_package(&bytes).unwrap();
+    let (verified, key) = crate::package::verify_package_with_key(&bytes).unwrap();
+    assert_eq!(key, parsed.public_key);
+    assert_eq!(verified.identities.key_id, hex(&sha256(key)));
+
+    let mut reader = Cursor::new(&bytes);
+    let streamed = verify_package_reader(&mut reader, bytes.len() as u64).unwrap();
+    assert_eq!(&streamed.publisher_public_key, key);
+    assert_eq!(
+        reader.position() as usize,
+        bytes.len() - parsed.component_bytes.len()
+    );
+}
+
+#[test]
 fn manifest_rejects_ids_text_semver_license_runtime_and_wit_authority() {
     let component = valid_component();
     let base = valid_manifest(&component);

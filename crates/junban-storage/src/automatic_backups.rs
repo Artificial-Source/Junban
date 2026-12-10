@@ -69,6 +69,9 @@ fn backup_directory(profile: &Path, create: bool) -> io::Result<Option<Dir>> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::*;
+        if create {
+            options.access_mode(READ_CONTROL | WRITE_DAC);
+        }
         // Also pin the directory name for MoveFileExW's write-through publication.
         options
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
@@ -95,6 +98,11 @@ fn backup_directory(profile: &Path, create: bool) -> io::Result<Option<Dir>> {
             )
         },
     )?;
+    #[cfg(windows)]
+    if create {
+        // Harden the validated handle, not a pathname that could now name a link.
+        crate::protect_owner_only_windows(&directory, true)?;
+    }
     Ok(Some(Dir::from_std_file(directory)))
 }
 

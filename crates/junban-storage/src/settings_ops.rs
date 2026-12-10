@@ -49,12 +49,20 @@ pub(crate) fn automatic_backup_policy(
     Ok((enabled, day))
 }
 
+pub(crate) struct BackupPolicyUpdate {
+    pub enabled: bool,
+    pub changed: bool,
+}
+
 pub(crate) fn skip_automatic_backup_on(
     connection: &Connection,
     date: jiff::civil::Date,
-) -> Result<bool, RepositoryError> {
+) -> Result<BackupPolicyUpdate, RepositoryError> {
     if !get_settings(connection)?.automatic_backups {
-        return Ok(false);
+        return Ok(BackupPolicyUpdate {
+            enabled: false,
+            changed: false,
+        });
     }
     // Persist the owner's intent before unlinking: a crash during a deletion must
     // not cause the next owner to recreate files the user just removed.
@@ -62,7 +70,10 @@ pub(crate) fn skip_automatic_backup_on(
         ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
         WHERE value_json <> excluded.value_json",
         params![SKIPPED_BACKUP_DATE, serde_json::to_string(&date).map_err(storage_error)?, Timestamp::now().to_string()]).map_err(storage_error)?;
-    Ok(changed != 0)
+    Ok(BackupPolicyUpdate {
+        enabled: true,
+        changed: changed != 0,
+    })
 }
 
 #[derive(Serialize)]

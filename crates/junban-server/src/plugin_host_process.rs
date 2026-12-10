@@ -1126,6 +1126,8 @@ impl PluginHostProcess {
         if self.pending_body.is_some() {
             return Err(PluginHostProcessError::ProtocolRejected);
         }
+        #[cfg(all(test, unix))]
+        let deadline = tests::wait_deadline(tests::Wait::Header, deadline);
         let event = recv_until(self.reader_events.as_ref(), deadline, timeout_error)?;
         match event {
             ReaderEvent::Header(frame, completed) => {
@@ -1244,6 +1246,8 @@ impl PluginHostProcess {
         let Some(child) = self.child.as_mut() else {
             return Ok(None);
         };
+        #[cfg(all(test, unix))]
+        let deadline = tests::wait_deadline(tests::Wait::Exit, deadline);
         wait_for_child_status_until(
             deadline,
             Instant::now,

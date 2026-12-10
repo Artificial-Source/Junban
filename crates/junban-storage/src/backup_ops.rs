@@ -28,7 +28,7 @@ use junban_domain::{
     ai_approval_action_hash, decode_sha256_hex, read_backup_header, sha256_bytes,
     validate_backup_header, write_backup_header,
 };
-use rusqlite::backup::{Backup, NO_PROGRESS};
+use rusqlite::backup::{Backup, NO_PROGRESS, StepResult};
 use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, MAIN_DB, OpenFlags, OptionalExtension, Transaction, params};
@@ -37,28 +37,154 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 use std::{fs, io};
 
-const BACKUPS_DIR: &str = "backups";
+pub(crate) const BACKUPS_DIR: &str = "backups";
 const SETTINGS_KEY: &str = "settings_json";
 const BACKUP_STEP_PAGES: i32 = 64;
 const BACKUP_STEP_PAUSE: Duration = Duration::from_millis(0);
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
-/// Create one complete framed `.junban-backup` staged file without a payload-sized buffer.
+// A slow read on a quiet profile does not starve a checkpoint. Bound its age
+// only after it pins more than about one normal checkpoint's worth of writes.
+const MAX_SNAPSHOT_AGE: Duration = Duration::from_secs(120);
+const AGED_SNAPSHOT_WAL_GROWTH: u64 = 1024 * 1024;
+const MAX_PINNED_WAL_GROWTH: u64 = 64 * 1024 * 1024;
+const SNAPSHOT_BUDGET_ERROR: &str = "live snapshot exceeded its time or WAL budget";
+
+struct SnapshotBudget {
+    wal: PathBuf,
+    deadline: Instant,
+    aged_wal_len: u64,
+    max_wal_len: u64,
+    interrupted: OnceLock<RepositoryError>,
+}
+
+impl SnapshotBudget {
+    fn new(database: &Path) -> Result<Self, RepositoryError> {
+        let mut wal = database.as_os_str().to_owned();
+        wal.push("-wal");
+        let wal = PathBuf::from(wal);
+        let initial_len = Self::wal_len(&wal)?;
+        Ok(Self {
+            wal,
+            deadline: Instant::now() + MAX_SNAPSHOT_AGE,
+            aged_wal_len: initial_len.saturating_add(AGED_SNAPSHOT_WAL_GROWTH),
+            max_wal_len: initial_len.saturating_add(MAX_PINNED_WAL_GROWTH),
+            interrupted: OnceLock::new(),
+        })
+    }
+
+    fn wal_len(path: &Path) -> Result<u64, RepositoryError> {
+        match fs::metadata(path) {
+            Ok(file) => Ok(file.len()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(storage_error(error)),
+        }
+    }
+
+    fn check(&self) -> Result<(), RepositoryError> {
+        let wal_len = Self::wal_len(&self.wal)?;
+        if wal_len > self.max_wal_len
+            || (wal_len > self.aged_wal_len && Instant::now() >= self.deadline)
+        {
+            return Err(RepositoryError::Storage(SNAPSHOT_BUDGET_ERROR.into()));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn create_backup(
-    connection: &Connection,
+    source: &Connection,
     profile_dir: &Path,
 ) -> Result<StagedFile, RepositoryError> {
-    ensure_backup_dir(profile_dir)?;
-    assert_canonical_schema(connection, profile_dir)?;
-    assert_integrity(connection)?;
-    assert_foreign_keys_clean(connection)?;
-    validate_authoritative_rows(connection)?;
+    create_snapshot_backup(
+        Path::new(source.path().expect("file-backed backup fixture")),
+        profile_dir,
+        || {},
+    )
+}
 
-    let inventory = read_inventory(connection)?;
-    let schema_version = read_schema_version(connection)?;
+/// Validate and copy the very same live read transaction. Release it before
+/// touching runtime state, validating the normalized copy or doing file I/O for delivery.
+pub(super) fn create_snapshot_backup(
+    database: &Path,
+    profile_dir: &Path,
+    pinned: impl FnOnce(),
+) -> Result<StagedFile, RepositoryError> {
+    backup_with_budget(
+        database,
+        profile_dir,
+        SnapshotBudget::new(database)?,
+        pinned,
+    )
+}
+
+fn backup_with_budget(
+    database: &Path,
+    profile_dir: &Path,
+    budget: SnapshotBudget,
+    pinned: impl FnOnce(),
+) -> Result<StagedFile, RepositoryError> {
+    let mut reader = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(storage_error)?;
+    reader.busy_timeout(Duration::ZERO).map_err(storage_error)?;
+    let budget = Arc::new(budget);
+    let sql_budget = Arc::clone(&budget);
+    // Short keyset queries must see the deadline too, without stat-ing the WAL
+    // on every row. The page copy below checks separately (it runs no SQL VM).
+    let mut next_check = Instant::now();
+    reader
+        .progress_handler(
+            256,
+            Some(move || {
+                let now = Instant::now();
+                if now < next_check {
+                    return false;
+                }
+                next_check = now + Duration::from_millis(50);
+                if let Err(error) = sql_budget.check() {
+                    // SQLite only reports "interrupted"; keep the actual reason.
+                    let _ = sql_budget.interrupted.set(error);
+                    return true;
+                }
+                false
+            }),
+        )
+        .map_err(storage_error)?;
+    backup_from_reader(reader, profile_dir, &budget, pinned)
+        .map_err(|error| budget.interrupted.get().cloned().unwrap_or(error))
+}
+
+fn backup_from_reader(
+    mut reader: Connection,
+    profile_dir: &Path,
+    budget: &SnapshotBudget,
+    pinned: impl FnOnce(),
+) -> Result<StagedFile, RepositoryError> {
+    let source = reader.transaction().map_err(storage_error)?;
+    let revision = crate::read_sync_state(&source)?.revision;
+    pinned();
+    ensure_backup_dir(profile_dir)?;
+    let source_len: i64 = source
+        .query_row(
+            "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage_error)?;
+    let source_len = u64::try_from(source_len).map_err(storage_error)?;
+    if source_len > MAX_BACKUP_PAYLOAD_BYTES {
+        return Err(map_backup_error(BackupError::PayloadTooLarge(source_len)));
+    }
+    assert_canonical_schema(&source, profile_dir)?;
+    assert_integrity(&source)?;
+    assert_foreign_keys_clean(&source)?;
+    validate_authoritative_transaction(&source)?;
+    let schema_version = read_schema_version(&source)?;
     if schema_version != CURRENT_SCHEMA_VERSION {
         return Err(RepositoryError::Storage(format!(
             "cannot backup schema version {schema_version}; expected {CURRENT_SCHEMA_VERSION}"
@@ -68,11 +194,20 @@ pub(crate) fn create_backup(
     let payload_path = temp_backup_path(profile_dir, "payload", "sqlite3");
     drop(crate::create_owner_private_file(&payload_path).map_err(storage_error)?);
     let payload = StagedFile::new(payload_path, 0);
-    connection
-        .backup(MAIN_DB, payload.path(), NO_PROGRESS)
-        .map_err(storage_error)?;
-
-    let snapshot = Connection::open(payload.path()).map_err(storage_error)?;
+    let mut snapshot = Connection::open(payload.path()).map_err(storage_error)?;
+    {
+        let backup = Backup::new(&source, &mut snapshot).map_err(storage_error)?;
+        loop {
+            budget.check()?;
+            match backup.step(BACKUP_STEP_PAGES).map_err(storage_error)? {
+                StepResult::Done => break,
+                StepResult::More => (),
+                _ => return Err(RepositoryError::Storage("backup snapshot is busy".into())),
+            }
+        }
+    }
+    source.commit().map_err(storage_error)?;
+    drop(reader);
     snapshot
         .pragma_update(None, "foreign_keys", true)
         .map_err(storage_error)?;
@@ -100,7 +235,7 @@ pub(crate) fn create_backup(
         project_count: normalized_inventory.project_count,
         tag_count: normalized_inventory.tag_count,
         event_count: normalized_inventory.event_count,
-        revision: inventory.revision,
+        revision,
     };
     let manifest_json = serde_json::to_vec(&manifest).map_err(storage_error)?;
     let manifest_len = u32::try_from(manifest_json.len())
@@ -141,6 +276,46 @@ pub(crate) fn create_backup(
     Ok(artifact)
 }
 
+pub(crate) struct BackupFrame {
+    pub(crate) len: u64,
+    manifest: BackupManifest,
+    payload_len: u64,
+    payload_hash: [u8; 32],
+}
+
+/// Read only the bounded envelope and check the length of this open file. The payload
+/// itself is verified later by the full restore preflight.
+pub(crate) fn read_backup_frame(source: &mut File) -> io::Result<BackupFrame> {
+    fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidData, error)
+    }
+    let header = read_backup_header(source)?;
+    validate_backup_header(&header).map_err(invalid)?;
+    let len = BACKUP_HEADER_LEN as u64 + u64::from(header.manifest_len) + header.payload_len;
+    if source.metadata()?.len() != len {
+        return Err(invalid("backup length does not match framing"));
+    }
+    let mut bytes = vec![0; header.manifest_len as usize];
+    source.read_exact(&mut bytes)?;
+    if sha256_bytes(&bytes) != header.manifest_sha256 {
+        return Err(invalid(BackupError::ManifestHashMismatch));
+    }
+    let manifest: BackupManifest = serde_json::from_slice(&bytes).map_err(invalid)?;
+    manifest.created_at.parse::<Timestamp>().map_err(invalid)?;
+    if manifest.artifact_version != BACKUP_VERSION
+        || manifest.schema_version != CURRENT_SCHEMA_VERSION
+    {
+        return Err(invalid("incompatible backup version"));
+    }
+    let payload_hash = decode_sha256_hex(&manifest.payload_sha256).map_err(invalid)?;
+    Ok(BackupFrame {
+        len,
+        manifest,
+        payload_len: header.payload_len,
+        payload_hash,
+    })
+}
+
 /// Fully validate a staged envelope and return its epoch-rotated SQLite candidate.
 ///
 /// This performs all hostile-input work before the server enters maintenance.
@@ -156,44 +331,27 @@ pub(crate) fn prepare_restore(
     }
 
     let mut source = File::open(upload.path()).map_err(storage_error)?;
-    let header = read_backup_header(&mut source)
+    let BackupFrame {
+        manifest,
+        len,
+        payload_len,
+        payload_hash,
+    } = read_backup_frame(&mut source)
         .map_err(BackupError::from)
         .map_err(map_backup_error)?;
-    validate_backup_header(&header).map_err(map_backup_error)?;
-    let expected_len = u64::try_from(BACKUP_HEADER_LEN)
-        .unwrap_or(u64::MAX)
-        .saturating_add(u64::from(header.manifest_len))
-        .saturating_add(header.payload_len);
-    if upload.len() != expected_len {
-        return Err(map_backup_error(BackupError::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "backup length does not match framing",
-        ))));
+    if upload.len() != len {
+        return Err(invalid_backup());
     }
 
-    let mut manifest_json = vec![0; header.manifest_len as usize];
-    source
-        .read_exact(&mut manifest_json)
-        .map_err(BackupError::from)
-        .map_err(map_backup_error)?;
-    if sha256_bytes(&manifest_json) != header.manifest_sha256 {
-        return Err(map_backup_error(BackupError::ManifestHashMismatch));
-    }
-    let manifest: BackupManifest = serde_json::from_slice(&manifest_json)
-        .map_err(|error| map_backup_error(BackupError::InvalidManifest(error.to_string())))?;
-    validate_manifest_basics(&manifest)?;
-
-    let expected_payload_hash =
-        decode_sha256_hex(&manifest.payload_sha256).map_err(map_backup_error)?;
     let candidate_path = temp_backup_path(profile_dir, "candidate", "sqlite3");
     let file = crate::create_owner_private_file(&candidate_path).map_err(storage_error)?;
-    let candidate = StagedFile::new(candidate_path, header.payload_len);
+    let candidate = StagedFile::new(candidate_path, payload_len);
     // The open handle must drop before cleanup (including on Windows).
     let mut file = file;
-    let actual_payload_hash = copy_exact_hashed(&mut source, &mut file, header.payload_len)
+    let actual_payload_hash = copy_exact_hashed(&mut source, &mut file, payload_len)
         .map_err(BackupError::from)
         .map_err(map_backup_error)?;
-    if actual_payload_hash != expected_payload_hash {
+    if actual_payload_hash != payload_hash {
         return Err(map_backup_error(BackupError::PayloadHashMismatch));
     }
     sync_candidate(&file).map_err(storage_error)?;
@@ -266,7 +424,7 @@ pub(crate) fn restore_backup(
             crate::clear_recovery_required(profile_dir)?;
             Ok(())
         }
-        Err(apply_error) => match rollback_live(connection, &rollback_path) {
+        Err(apply_error) => match rollback_live(connection, &rollback_path, profile_dir) {
             Ok(()) => {
                 let _ = fs::remove_file(&rollback_path);
                 Err(RepositoryError::RestoreRolledBack(apply_error.to_string()))
@@ -331,7 +489,7 @@ fn apply_validated_snapshot(
     }
 
     #[cfg(test)]
-    record_post_copy_epoch(live)?;
+    record_post_copy_epoch(live, profile_dir)?;
 
     assert_integrity(live)?;
     assert_foreign_keys_clean(live)?;
@@ -352,9 +510,14 @@ fn fsync_and_drop_page_cache(path: &Path) -> io::Result<()> {
     advise_dont_need_pages(&crate::sync_existing_file(path)?)
 }
 
-fn rollback_live(live: &mut Connection, rollback_path: &Path) -> Result<(), RepositoryError> {
+#[cfg_attr(not(test), allow(unused_variables))]
+fn rollback_live(
+    live: &mut Connection,
+    rollback_path: &Path,
+    profile_dir: &Path,
+) -> Result<(), RepositoryError> {
     #[cfg(test)]
-    if FAIL_ROLLBACK.swap(false, std::sync::atomic::Ordering::SeqCst) {
+    if take_fault(&FAIL_ROLLBACK, profile_dir) {
         return Err(RepositoryError::Storage(
             "injected rollback failure".to_owned(),
         ));
@@ -451,6 +614,11 @@ fn validate_payload(
         return Err(invalid_backup());
     }
 
+    // Portable backups have exactly one settings row. Never admit local scheduling
+    // state from an uploaded database, even if the value happens to be well formed.
+    if table_count(connection, "app_settings")? != 1 {
+        return Err(invalid_backup());
+    }
     validate_authoritative_rows(connection).map_err(|_| invalid_backup())?;
     let inventory = read_inventory(connection).map_err(|_| invalid_backup())?;
     if inventory.task_count != manifest.task_count
@@ -460,24 +628,6 @@ fn validate_payload(
         || inventory.revision != manifest.revision
     {
         return Err(invalid_backup());
-    }
-    Ok(())
-}
-
-fn validate_manifest_basics(manifest: &BackupManifest) -> Result<(), RepositoryError> {
-    manifest
-        .created_at
-        .parse::<Timestamp>()
-        .map_err(|_| invalid_backup())?;
-    if manifest.artifact_version != BACKUP_VERSION {
-        return Err(map_backup_error(BackupError::UnsupportedVersion(
-            manifest.artifact_version,
-        )));
-    }
-    if manifest.schema_version != CURRENT_SCHEMA_VERSION {
-        return Err(map_backup_error(BackupError::UnsupportedVersion(
-            manifest.artifact_version,
-        )));
     }
     Ok(())
 }
@@ -548,6 +698,11 @@ const VALIDATION_PAGE_ROWS: i64 = 128;
 /// ever retaining more than one small keyset page plus one row payload.
 fn validate_authoritative_rows(connection: &Connection) -> Result<(), RepositoryError> {
     let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    validate_authoritative_transaction(&tx)?;
+    tx.commit().map_err(storage_error)
+}
+
+fn validate_authoritative_transaction(tx: &Transaction<'_>) -> Result<(), RepositoryError> {
     let (event_epoch, head): (String, i64) = tx
         .query_row(
             "SELECT event_epoch, global_revision FROM app_state WHERE singleton = 1",
@@ -555,7 +710,7 @@ fn validate_authoritative_rows(connection: &Connection) -> Result<(), Repository
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(storage_error)?;
-    if table_count(&tx, "app_state")? != 1 {
+    if table_count(tx, "app_state")? != 1 {
         return Err(RepositoryError::Storage(
             "app_state must contain one row".to_owned(),
         ));
@@ -563,17 +718,16 @@ fn validate_authoritative_rows(connection: &Connection) -> Result<(), Repository
     TaskId::parse(&event_epoch).map_err(storage_error)?;
     let head = u64::try_from(head).map_err(storage_error)?;
 
-    validate_serialized_size_bounds(&tx)?;
-    validate_migration_rows(&tx)?;
-    validate_settings_rows(&tx)?;
-    validate_ai_rows(&tx)?;
-    validate_loaded_entities(&tx, head)?;
-    validate_relation_and_control_rows(&tx, head)?;
-    validate_event_rows(&tx, head)?;
-    validate_receipt_rows(&tx, head)?;
-    validate_graph_invariants(&tx)?;
-    crate::plugin_validation::validate_plugin_authority(&tx)?;
-    tx.commit().map_err(storage_error)
+    validate_serialized_size_bounds(tx)?;
+    validate_migration_rows(tx)?;
+    validate_settings_rows(tx)?;
+    validate_ai_rows(tx)?;
+    validate_loaded_entities(tx, head)?;
+    validate_relation_and_control_rows(tx, head)?;
+    validate_event_rows(tx, head)?;
+    validate_receipt_rows(tx, head)?;
+    validate_graph_invariants(tx)?;
+    crate::plugin_validation::validate_plugin_authority(tx)
 }
 
 fn validate_serialized_size_bounds(tx: &Transaction<'_>) -> Result<(), RepositoryError> {
@@ -647,22 +801,26 @@ fn validate_settings_rows(tx: &Transaction<'_>) -> Result<(), RepositoryError> {
         .prepare("SELECT key, value_json, updated_at FROM app_settings ORDER BY key")
         .map_err(storage_error)?;
     let mut rows = statement.query([]).map_err(storage_error)?;
-    let mut count = 0usize;
+    let mut found_settings = false;
     while let Some(row) = rows.next().map_err(storage_error)? {
-        count += 1;
         let key: String = row.get(0).map_err(storage_error)?;
         let json: String = row.get(1).map_err(storage_error)?;
         let updated_at: String = row.get(2).map_err(storage_error)?;
+        updated_at.parse::<Timestamp>().map_err(storage_error)?;
+        if key == crate::settings_ops::SKIPPED_BACKUP_DATE {
+            serde_json::from_str::<jiff::civil::Date>(&json).map_err(storage_error)?;
+            continue;
+        }
         if key != SETTINGS_KEY {
             return Err(RepositoryError::Storage("unknown settings row".to_owned()));
         }
         let settings: AppSettings = serde_json::from_str(&json).map_err(storage_error)?;
         settings.validate().map_err(crate::helpers::validation)?;
-        updated_at.parse::<Timestamp>().map_err(storage_error)?;
+        found_settings = true;
     }
-    if count != 1 {
+    if !found_settings {
         return Err(RepositoryError::Storage(
-            "settings_json must be the only settings row".to_owned(),
+            "settings_json row missing".to_owned(),
         ));
     }
     Ok(())
@@ -2460,6 +2618,13 @@ fn validate_post_image(post: &crate::ops_types::PostImage) -> Result<(), Reposit
 }
 
 fn normalize_runtime_state(connection: &Connection) -> Result<(), RepositoryError> {
+    // A delete decision is local to the backups kept on this computer, not exported state.
+    connection
+        .execute(
+            "DELETE FROM app_settings WHERE key = ?1",
+            [crate::settings_ops::SKIPPED_BACKUP_DATE],
+        )
+        .map_err(storage_error)?;
     connection
         .execute(
             "UPDATE reminder_occurrences
@@ -2666,7 +2831,7 @@ fn ensure_backup_dir(profile_dir: &Path) -> Result<(), RepositoryError> {
     ensure_private_dir(&profile_dir.join(BACKUPS_DIR)).map_err(storage_error)
 }
 
-fn temp_backup_path(profile_dir: &Path, kind: &str, extension: &str) -> PathBuf {
+pub(crate) fn temp_backup_path(profile_dir: &Path, kind: &str, extension: &str) -> PathBuf {
     let stamp = Timestamp::now().to_string().replace(':', "-");
     let unique = TaskId::new().as_uuid().to_string();
     profile_dir
@@ -2826,18 +2991,31 @@ thread_local! {
     static FAIL_CANDIDATE_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+// Restore faults and observations are keyed on the profile directory, so restores of
+// other profiles running in parallel tests never consume or overwrite them.
 #[cfg(test)]
-pub(crate) static RESTORE_FAULT_TEST_LOCK: tokio::sync::Mutex<()> =
-    tokio::sync::Mutex::const_new(());
+type ProfileFaults = std::sync::Mutex<std::collections::BTreeSet<PathBuf>>;
 #[cfg(test)]
-static POST_COPY_EPOCH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static POST_COPY_EPOCH: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 #[cfg(test)]
-static FAIL_AFTER_COPY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FAIL_AFTER_COPY: ProfileFaults = std::sync::Mutex::new(std::collections::BTreeSet::new());
 #[cfg(test)]
-static FAIL_ROLLBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FAIL_ROLLBACK: ProfileFaults = std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 #[cfg(test)]
-fn record_post_copy_epoch(connection: &Connection) -> Result<(), RepositoryError> {
+fn take_fault(faults: &ProfileFaults, profile_dir: &Path) -> bool {
+    faults
+        .lock()
+        .expect("restore faults poisoned")
+        .remove(profile_dir)
+}
+
+#[cfg(test)]
+fn record_post_copy_epoch(
+    connection: &Connection,
+    profile_dir: &Path,
+) -> Result<(), RepositoryError> {
     let epoch: String = connection
         .query_row(
             "SELECT event_epoch FROM app_state WHERE singleton = 1",
@@ -2845,8 +3023,11 @@ fn record_post_copy_epoch(connection: &Connection) -> Result<(), RepositoryError
             |row| row.get(0),
         )
         .map_err(storage_error)?;
-    *POST_COPY_EPOCH.lock().expect("post-copy epoch poisoned") = Some(epoch);
-    if FAIL_AFTER_COPY.swap(false, std::sync::atomic::Ordering::SeqCst) {
+    POST_COPY_EPOCH
+        .lock()
+        .expect("post-copy epoch poisoned")
+        .insert(profile_dir.to_owned(), epoch);
+    if take_fault(&FAIL_AFTER_COPY, profile_dir) {
         return Err(RepositoryError::Storage(
             "injected failure immediately after SQLite copy".into(),
         ));
@@ -2868,6 +3049,62 @@ mod tests {
         WitAuthority, scope_hash,
     };
 
+    #[test]
+    fn excessive_wal_growth_abandons_the_snapshot_and_releases_the_reader() {
+        let (dir, _owner) = temp_profile();
+        let db = dir.path().join(crate::DATABASE_FILE);
+        let writer = Connection::open(&db).unwrap();
+        checkpoint_wal(&writer).unwrap();
+        let mut budget = SnapshotBudget::new(&db).unwrap();
+        // Allow zero additional frames; one commit after the snapshot is enough.
+        budget.max_wal_len = SnapshotBudget::wal_len(&budget.wal).unwrap();
+        let backup = backup_with_budget(&db, dir.path(), budget, || {
+            writer.pragma_update(None, "user_version", 1).unwrap();
+        });
+        assert_eq!(
+            backup.unwrap_err(),
+            RepositoryError::Storage(SNAPSHOT_BUDGET_ERROR.into())
+        );
+        checkpoint_wal(&writer).unwrap();
+        assert_eq!(
+            fs::read_dir(dir.path().join(BACKUPS_DIR)).unwrap().count(),
+            0
+        );
+    }
+
+    #[test]
+    fn aged_snapshot_only_expires_when_writes_grow_the_wal() {
+        let (dir, _owner) = temp_profile();
+        let db = dir.path().join(crate::DATABASE_FILE);
+        let writer = Connection::open(&db).unwrap();
+        checkpoint_wal(&writer).unwrap();
+        // Inject an elapsed age limit instead of sleeping for two minutes.
+        let aged_budget = || {
+            let mut budget = SnapshotBudget::new(&db).unwrap();
+            budget.deadline = Instant::now();
+            budget
+        };
+        let quiet = backup_with_budget(&db, dir.path(), aged_budget(), || {}).unwrap();
+        drop(prepare_restore(dir.path(), quiet).unwrap());
+
+        let busy = backup_with_budget(&db, dir.path(), aged_budget(), || {
+            // Two real commits grow the pinned WAL beyond the age threshold,
+            // leaving the profile schema unchanged and well below the hard cap.
+            writer
+                .execute(
+                    "CREATE TABLE write_load AS SELECT zeroblob(?1) AS bytes",
+                    [i64::try_from(AGED_SNAPSHOT_WAL_GROWTH).unwrap()],
+                )
+                .unwrap();
+            writer.execute_batch("DROP TABLE write_load").unwrap();
+        });
+        assert_eq!(
+            busy.unwrap_err(),
+            RepositoryError::Storage(SNAPSHOT_BUDGET_ERROR.into())
+        );
+        checkpoint_wal(&writer).unwrap();
+    }
+
     fn temp_profile() -> (TempDir, ProfileOwner) {
         let dir = temp_dir();
         let owner = ProfileOwner::open(dir.path()).unwrap();
@@ -2888,6 +3125,14 @@ mod tests {
         fn path(&self) -> &Path {
             &self.0
         }
+    }
+
+    fn inject_fault(faults: &ProfileFaults, dir: &TempDir) {
+        faults.lock().unwrap().insert(dir.path().to_owned());
+    }
+
+    fn post_copy_epoch(dir: &TempDir) -> Option<String> {
+        POST_COPY_EPOCH.lock().unwrap().get(dir.path()).cloned()
     }
 
     #[test]
@@ -3098,7 +3343,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_preserves_ahead_of_clock_plugin_timestamps_and_rotates_epoch() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 4);
         let db = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
@@ -3140,7 +3384,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_accepts_only_corroborated_legacy_plugin_reconciliation() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 2);
         let repo = owner.repository();
@@ -3275,7 +3518,6 @@ mod tests {
 
     #[tokio::test]
     async fn backup_restores_a_scheduled_retry_but_rejects_an_active_error_snapshot() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 2);
         let repo = owner.repository();
@@ -3318,7 +3560,6 @@ mod tests {
 
     #[tokio::test]
     async fn restored_reminder_claims_follow_current_tasks_and_keep_terminal_history() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         let repo = owner.repository();
         let now = Timestamp::now();
@@ -3385,9 +3626,6 @@ mod tests {
 
     #[tokio::test]
     async fn backup_restore_round_trip_rotates_epoch_before_cutover() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
-        *POST_COPY_EPOCH.lock().expect("post-copy epoch poisoned") = None;
-        FAIL_AFTER_COPY.store(false, std::sync::atomic::Ordering::SeqCst);
         let (dir, owner) = temp_profile();
         let repo = owner.repository();
         let now = Timestamp::now();
@@ -3409,11 +3647,534 @@ mod tests {
         let epoch_after = repo.get_sync_state().await.unwrap().event_epoch;
         assert_ne!(epoch_before, epoch_after);
         assert_eq!(
-            POST_COPY_EPOCH.lock().unwrap().as_deref(),
+            post_copy_epoch(&dir).as_deref(),
             Some(epoch_after.as_str()),
             "the copied database already has the rotated epoch at the old post-copy boundary"
         );
         assert!(dir.path().join("junban.sqlite3").exists());
+    }
+
+    /// Restore deliberately starts these runtime tables empty.
+    const CLEARED_BY_RESTORE: [&str; 2] = ["plugin_invocations", "reminder_delivery_lease"];
+
+    /// Columns restore deliberately rewrites: a fresh event epoch, settings saved again
+    /// after clearing credentials, and plugin runtime authority that must be re-verified.
+    const REWRITTEN_BY_RESTORE: &[(&str, &str)] = &[
+        ("app_state", "event_epoch"),
+        ("app_settings", "updated_at"),
+        ("plugins", "desired_enabled"),
+        ("plugins", "activation_epoch"),
+        ("plugins", "runtime_state"),
+        ("plugins", "failure_count"),
+        ("plugins", "last_error_code"),
+        ("plugins", "next_retry_at"),
+        ("plugins", "updated_at"),
+        ("plugin_event_cursors", "event_epoch"),
+        ("plugin_event_cursors", "revision"),
+        ("plugin_event_cursors", "resync_required"),
+        ("plugin_event_cursors", "updated_at"),
+    ];
+
+    #[tokio::test]
+    async fn restore_into_a_fresh_profile_keeps_every_row_of_every_table() {
+        let (source_dir, source) = temp_profile();
+        let repo = source.repository();
+        fill_every_table(&source_dir, &repo).await;
+        let source_epoch = repo.get_sync_state().await.unwrap().event_epoch;
+        let backup = repo.create_backup().await.unwrap();
+        let expected = dump_profile(source_dir.path());
+
+        let (target_dir, target) = temp_profile();
+        let target_repo = target.repository();
+        let candidate = target_repo.prepare_restore(backup).await.unwrap();
+        target_repo.restore_backup(candidate).await.unwrap();
+        assert_ne!(
+            target_repo.get_sync_state().await.unwrap().event_epoch,
+            source_epoch
+        );
+        let restored = dump_profile(target_dir.path());
+
+        assert_eq!(
+            restored.keys().collect::<Vec<_>>(),
+            expected.keys().collect::<Vec<_>>()
+        );
+        for (table, rows) in &expected {
+            assert!(
+                !rows.is_empty(),
+                "fill table {table} in this test so it proves restore keeps that table"
+            );
+            if CLEARED_BY_RESTORE.contains(&table.as_str()) {
+                assert_eq!(restored[table], Vec::<String>::new(), "table {table}");
+            } else {
+                assert_eq!(&restored[table], rows, "restore changed table {table}");
+            }
+        }
+    }
+
+    /// Every row of every table, as sorted text with the deliberately rewritten columns
+    /// blanked. The table list comes from the schema, so a new table cannot be skipped.
+    fn dump_profile(profile: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
+        use rusqlite::types::ValueRef;
+        let connection = Connection::open_with_flags(
+            profile.join(crate::DATABASE_FILE),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let tables = connection
+            .prepare(
+                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite%'",
+            )
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        tables
+            .into_iter()
+            .map(|table| {
+                let mut statement = connection
+                    .prepare(&format!("SELECT * FROM \"{table}\""))
+                    .unwrap();
+                let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
+                let mut rows = statement
+                    .query_map([], |row| {
+                        let mut fields = Vec::with_capacity(columns.len());
+                        for (index, column) in columns.iter().enumerate() {
+                            let value = if REWRITTEN_BY_RESTORE
+                                .contains(&(table.as_str(), column.as_str()))
+                            {
+                                "<rewritten>".to_owned()
+                            } else {
+                                match row.get_ref(index)? {
+                                    ValueRef::Null => "NULL".to_owned(),
+                                    ValueRef::Integer(value) => value.to_string(),
+                                    ValueRef::Real(value) => value.to_string(),
+                                    ValueRef::Text(text) => {
+                                        format!("{:?}", String::from_utf8_lossy(text))
+                                    }
+                                    ValueRef::Blob(blob) => {
+                                        blob.iter().map(|byte| format!("{byte:02x}")).collect()
+                                    }
+                                }
+                            };
+                            fields.push(format!("{column}={value}"));
+                        }
+                        Ok(fields.join(" "))
+                    })
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                rows.sort();
+                (table, rows)
+            })
+            .collect()
+    }
+
+    /// Put at least one row in every table, through the product's own write paths where
+    /// they exist and as validated raw rows for plugin state.
+    async fn fill_every_table(dir: &TempDir, repo: &crate::SqliteRepository) {
+        let now = Timestamp::now();
+        let op = || OperationId::parse(&uuid::Uuid::new_v4().to_string()).unwrap();
+        let project_id = ProjectId::new();
+        repo.create_project(
+            op(),
+            project_id,
+            junban_app::ProjectDraft {
+                name: EntityName::new("Garden").unwrap(),
+                color: HexColor::new("#112233").unwrap(),
+                icon: None,
+                parent_id: None,
+                favorite: true,
+                archived: false,
+                view: Default::default(),
+                sort_order: Default::default(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        let section_id = SectionId::new();
+        repo.create_section(
+            op(),
+            section_id,
+            junban_app::SectionDraft {
+                project_id,
+                name: EntityName::new("Beds").unwrap(),
+                collapsed: false,
+                sort_order: Default::default(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        let tag_id = TagId::new();
+        repo.create_tag(
+            op(),
+            tag_id,
+            junban_app::TagDraft {
+                name: TagName::new("outdoor").unwrap(),
+                color: HexColor::new("#abcdef").unwrap(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        let task_id = TaskId::new();
+        let mut draft = TaskDraft::new(TaskTitle::new("Plant tomatoes").unwrap());
+        draft.project_id = Some(project_id);
+        draft.section_id = Some(section_id);
+        draft.tag_ids = vec![tag_id];
+        draft.remind_at = Some(now.checked_add(24.hours()).unwrap());
+        repo.create_task(op(), task_id, draft, now).await.unwrap();
+        let blocker = TaskId::new();
+        repo.create_task(
+            op(),
+            blocker,
+            TaskDraft::new(TaskTitle::new("Buy seeds").unwrap()),
+            now,
+        )
+        .await
+        .unwrap();
+        repo.add_relation(
+            op(),
+            blocker,
+            task_id,
+            junban_domain::RelationKind::Blocks,
+            now,
+        )
+        .await
+        .unwrap();
+        repo.create_comment(
+            op(),
+            CommentId::new(),
+            task_id,
+            CommentBody::new("Use the south bed").unwrap(),
+            now,
+        )
+        .await
+        .unwrap();
+        repo.create_template(
+            op(),
+            TemplateId::new(),
+            junban_app::TemplateDraft {
+                name: EntityName::new("Weeding").unwrap(),
+                title: TaskTitle::new("Weed {{bed}}").unwrap(),
+                description: MarkdownText::empty(),
+                priority: Some(junban_domain::Priority::new(2).unwrap()),
+                tag_names: vec![TagName::new("outdoor").unwrap()],
+                project_id: Some(project_id),
+                recurrence_rule: None,
+                sort_order: Default::default(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        repo.create_saved_filter(
+            op(),
+            SavedFilterId::new(),
+            junban_app::SavedFilterDraft {
+                name: EntityName::new("Urgent").unwrap(),
+                query: junban_domain::FilterQuery::new("priority:1").unwrap(),
+                color: None,
+                sort_order: Default::default(),
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        let hour = |start: i8| {
+            junban_domain::CivilTimeRange::new(
+                "2026-12-14".parse().unwrap(),
+                jiff::civil::Time::constant(start, 0, 0, 0),
+                jiff::civil::Time::constant(start + 1, 0, 0, 0),
+                junban_domain::TimeZoneName::new("UTC").unwrap(),
+            )
+            .unwrap()
+        };
+        let slot_id = TimeSlotId::new();
+        repo.create_time_slot(
+            op(),
+            slot_id,
+            junban_domain::TimeSlotDraft::new(EntityName::new("Morning").unwrap(), hour(9)),
+            now,
+        )
+        .await
+        .unwrap();
+        repo.append_slot_task(op(), slot_id, blocker, now)
+            .await
+            .unwrap();
+        let mut block =
+            junban_domain::TimeBlockDraft::new(EntityName::new("Planting").unwrap(), hour(11));
+        block.task_id = Some(task_id);
+        repo.create_time_block(op(), TimeBlockId::new(), block, now)
+            .await
+            .unwrap();
+        repo.patch_settings(
+            op(),
+            junban_domain::SettingsPatch {
+                frog_morning_only: Some(true),
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        repo.acquire_reminder_lease(now, junban_domain::DEFAULT_REMINDER_LEASE_SECS)
+            .await
+            .unwrap();
+
+        seed_plugin_backup_rows(dir, 1);
+        seed_dependent_plugin_rows(dir);
+        seed_ai_history_rows(dir);
+    }
+
+    /// A second, disabled plugin that depends on the seeded one and stores a setting.
+    fn seed_dependent_plugin_rows(dir: &TempDir) {
+        let connection = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        let base_json: String = connection
+            .query_row(
+                "SELECT manifest_json FROM plugins WHERE plugin_id = 'restore-plugin'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let base = RuntimeManifest::parse_canonical(base_json.as_bytes()).unwrap();
+        let manifest = RuntimeManifest {
+            id: "restore-dependent".into(),
+            name: "Restore dependent".into(),
+            component_sha256: "55".repeat(32),
+            permissions: vec![Permission {
+                capability: Capability::Settings,
+                scope: PermissionScope::Unscoped(UnscopedPermission::default()),
+            }],
+            commands: Vec::new(),
+            dependencies: vec![junban_plugin_sdk::Dependency {
+                id: base.id.clone(),
+                requirement: "^1.0".into(),
+                services: Vec::new(),
+            }],
+            settings: vec![junban_plugin_sdk::SettingDeclaration {
+                id: "compact".into(),
+                label: "Compact".into(),
+                description: "Show less".into(),
+                schema: junban_plugin_sdk::SettingSchema::Boolean { default: false },
+            }],
+            ..base
+        };
+        let manifest_json = String::from_utf8(manifest.canonical_bytes().unwrap()).unwrap();
+        let permission_hash: String = manifest
+            .permission_hash()
+            .unwrap()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let (event_epoch, head): (String, i64) = connection
+            .query_row(
+                "SELECT event_epoch, global_revision FROM app_state WHERE singleton = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE plugin_profile_state SET next_package_generation = 3",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO plugins(
+                    plugin_id, package_generation, activation_epoch, package_sha256,
+                    component_sha256, publisher_key_id, version, manifest_json,
+                    permission_hash, compatibility, desired_enabled, runtime_state,
+                    failure_count, last_error_code, next_retry_at, installed_at, updated_at
+                 ) VALUES (?1, 2, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, 'disabled', 0,
+                    NULL, NULL, '2020-08-04T12:00:00Z', '2020-08-04T12:00:00Z')",
+                params![
+                    manifest.id,
+                    "66".repeat(32),
+                    manifest.component_sha256,
+                    manifest.publisher.key_id,
+                    manifest.version,
+                    manifest_json,
+                    permission_hash,
+                    manifest.junban_compatibility,
+                ],
+            )
+            .unwrap();
+        connection
+            .execute_batch(&format!(
+                "INSERT INTO plugin_settings(plugin_id, setting_key, value_json, updated_at)
+                 VALUES ('restore-dependent', 'compact', 'true', '2020-08-04T12:00:00Z');
+                 INSERT INTO plugin_dependency_locks(
+                    plugin_id, dependency_id, version_requirement, resolved_version,
+                    dependency_package_generation, dependency_package_sha256, updated_at
+                 ) VALUES ('restore-dependent', 'restore-plugin', '^1.0', '1.0.0', 1,
+                    '{base_sha}', '2020-08-04T12:00:00Z');
+                 INSERT INTO plugin_event_cursors(
+                    plugin_id, event_epoch, revision, resync_required, updated_at
+                 ) VALUES ('restore-dependent', '{event_epoch}', {head}, 0,
+                    '2020-08-04T12:00:00Z');",
+                base_sha = "33".repeat(32),
+            ))
+            .unwrap();
+        crate::plugin_validation::validate_plugin_authority(&connection).unwrap();
+    }
+
+    /// AI history in terminal states (a regenerated answer, an expired approval and a
+    /// linked memory), which restore keeps as it was.
+    fn seed_ai_history_rows(dir: &TempDir) {
+        let mut connection = Connection::open(dir.path().join(crate::DATABASE_FILE)).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        let now = Timestamp::now();
+        let op = || OperationId::parse(&uuid::Uuid::new_v4().to_string()).unwrap();
+        let session_id = AiSessionId::new();
+        crate::ai_ops::create_ai_session(&mut connection, op(), session_id, "Garden".into(), now)
+            .unwrap();
+        let start_run = |connection: &mut Connection, question: &str| {
+            let turn_id = AiTurnId::new();
+            let assistant_id = AiMessageId::new();
+            let run_id = AiRunId::new();
+            for (message_id, role, status, text) in [
+                (
+                    AiMessageId::new(),
+                    AiMessageRole::User,
+                    AiMessageStatus::Completed,
+                    question,
+                ),
+                (
+                    assistant_id,
+                    AiMessageRole::Assistant,
+                    AiMessageStatus::Streaming,
+                    "",
+                ),
+            ] {
+                crate::ai_ops::upsert_ai_message(
+                    connection,
+                    op(),
+                    message_id,
+                    session_id,
+                    turn_id,
+                    role,
+                    status,
+                    AiMessageContent::text(text).unwrap(),
+                    now,
+                )
+                .unwrap();
+            }
+            crate::ai_ops::upsert_ai_run_state(
+                connection,
+                op(),
+                junban_domain::AiRunState {
+                    run_id,
+                    session_id,
+                    turn_id,
+                    assistant_message_id: assistant_id,
+                    generation: 1,
+                    state: AiRunPhase::Running,
+                    approval_id: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+                now,
+            )
+            .unwrap();
+            (turn_id, assistant_id, run_id)
+        };
+        let finish = |connection: &mut Connection,
+                      turn_id: AiTurnId,
+                      assistant_id: AiMessageId,
+                      run_id: AiRunId,
+                      answer: &str| {
+            crate::ai_ops::finish_ai_response(
+                connection,
+                op(),
+                assistant_id,
+                session_id,
+                turn_id,
+                run_id,
+                1,
+                AiMessageStatus::Completed,
+                AiMessageContent::text(answer).unwrap(),
+                AiRunPhase::Completed,
+                None,
+                now,
+            )
+            .unwrap();
+        };
+
+        let question = "When should I plant?";
+        let (turn_id, assistant_id, run_id) = start_run(&mut connection, question);
+        finish(&mut connection, turn_id, assistant_id, run_id, "In spring");
+        // Regenerating leaves a tombstone for the replaced run.
+        let regenerated = crate::ai_ops::rewrite_ai_response(
+            &mut connection,
+            op(),
+            junban_app::RewriteAiResponseRequest {
+                kind: junban_domain::AiResponseRewriteKind::Regenerate,
+                session_id,
+                target_message_id: assistant_id,
+                message: question.into(),
+                focused_task_id: None,
+                turn_id: AiTurnId::new(),
+                user_message_id: AiMessageId::new(),
+                assistant_message_id: AiMessageId::new(),
+                run_id: AiRunId::new(),
+                generation: 1,
+            },
+            now,
+        )
+        .unwrap();
+        finish(
+            &mut connection,
+            regenerated.run.turn_id,
+            regenerated.assistant_message.id,
+            regenerated.run.run_id,
+            "After the last frost",
+        );
+
+        let (turn_id, _, run_id) = start_run(&mut connection, "Add a watering task");
+        let approval_id = AiApprovalId::new();
+        crate::ai_ops::propose_ai_approval(
+            &mut connection,
+            op(),
+            approval_id,
+            session_id,
+            turn_id,
+            run_id,
+            1,
+            "create_task".into(),
+            r#"{ "title": "Water" }"#.into(),
+            now,
+        )
+        .unwrap();
+        crate::ai_ops::set_ai_approval_status(
+            &mut connection,
+            op(),
+            approval_id,
+            AiApprovalStatus::Expired,
+            None,
+            now,
+        )
+        .unwrap();
+
+        let memory_id = AiMemoryId::new();
+        crate::ai_ops::create_ai_memory(
+            &mut connection,
+            op(),
+            memory_id,
+            "Prefers raised beds".into(),
+            now,
+        )
+        .unwrap();
+        crate::ai_ops::link_ai_session_memory(&mut connection, op(), session_id, memory_id, now)
+            .unwrap();
     }
 
     #[tokio::test]
@@ -3443,7 +4204,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_disables_and_reverifies_plugins_without_constructing_runtime() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 9);
         let repo = owner.repository();
@@ -3521,7 +4281,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_rejects_plugin_activation_epoch_overflow_before_cutover() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, i64::MAX);
         let repo = owner.repository();
@@ -3536,7 +4295,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_sanitization_advances_to_the_max_epoch_without_overflow() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, i64::MAX - 1);
         let repo = owner.repository();
@@ -3558,7 +4316,6 @@ mod tests {
 
     #[tokio::test]
     async fn restore_rejects_malformed_plugin_authority_without_truncating_live() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         let (dir, owner) = temp_profile();
         seed_plugin_backup_rows(&dir, 3);
         let repo = owner.repository();
@@ -3996,9 +4753,6 @@ mod tests {
 
     #[tokio::test]
     async fn post_copy_failure_has_rotated_candidate_epoch_and_reopens_rolled_back_live_state() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
-        *POST_COPY_EPOCH.lock().expect("post-copy epoch poisoned") = None;
-        FAIL_AFTER_COPY.store(false, std::sync::atomic::Ordering::SeqCst);
         let (dir, owner) = temp_profile();
         let repo = owner.repository();
         let epoch_before = repo.get_sync_state().await.unwrap().event_epoch;
@@ -4014,10 +4768,10 @@ mod tests {
         .await
         .unwrap();
         let prepared = repo.prepare_restore(backup).await.unwrap();
-        FAIL_AFTER_COPY.store(true, std::sync::atomic::Ordering::SeqCst);
+        inject_fault(&FAIL_AFTER_COPY, &dir);
         let error = repo.restore_backup(prepared).await.unwrap_err();
         assert!(matches!(error, RepositoryError::RestoreRolledBack(_)));
-        let copied_epoch = POST_COPY_EPOCH.lock().unwrap().clone().unwrap();
+        let copied_epoch = post_copy_epoch(&dir).unwrap();
         assert_ne!(copied_epoch, epoch_before);
 
         drop(repo);
@@ -4032,10 +4786,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_injected_restore_fault_waits_for_its_own_profile() {
+        let (faulty_dir, faulty) = temp_profile();
+        let (other_dir, other) = temp_profile();
+        let faulty_repo = faulty.repository();
+        let other_repo = other.repository();
+        let faulty_candidate = faulty_repo
+            .prepare_restore(faulty_repo.create_backup().await.unwrap())
+            .await
+            .unwrap();
+        let other_candidate = other_repo
+            .prepare_restore(other_repo.create_backup().await.unwrap())
+            .await
+            .unwrap();
+        inject_fault(&FAIL_AFTER_COPY, &faulty_dir);
+
+        other_repo.restore_backup(other_candidate).await.unwrap();
+        assert_eq!(post_copy_epoch(&faulty_dir), None);
+        assert!(post_copy_epoch(&other_dir).is_some());
+        assert!(matches!(
+            faulty_repo.restore_backup(faulty_candidate).await,
+            Err(RepositoryError::RestoreRolledBack(_))
+        ));
+    }
+
+    #[tokio::test]
     async fn apply_and_rollback_failure_persists_recovery_across_owner_reopen() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
-        FAIL_AFTER_COPY.store(false, std::sync::atomic::Ordering::SeqCst);
-        FAIL_ROLLBACK.store(false, std::sync::atomic::Ordering::SeqCst);
         let (dir, owner) = temp_profile();
         let repo = owner.repository();
         let prepared = repo
@@ -4043,8 +4819,8 @@ mod tests {
             .await
             .unwrap();
 
-        FAIL_AFTER_COPY.store(true, std::sync::atomic::Ordering::SeqCst);
-        FAIL_ROLLBACK.store(true, std::sync::atomic::Ordering::SeqCst);
+        inject_fault(&FAIL_AFTER_COPY, &dir);
+        inject_fault(&FAIL_ROLLBACK, &dir);
         let error = repo.restore_backup(prepared).await.unwrap_err();
         let RepositoryError::CatastrophicRestore { rollback_path, .. } = error else {
             panic!("expected catastrophic restore error, got {error}");
@@ -4124,7 +4900,6 @@ mod tests {
 
     #[tokio::test]
     async fn recovery_cutover_reconciles_every_rename_boundary_without_empty_profile() {
-        let _serial = RESTORE_FAULT_TEST_LOCK.lock().await;
         for failed_boundary in 0..4 {
             let (dir, owner) = temp_profile();
             let repo = owner.repository();

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
+import { appUrlWithToken, pinAutomaticBackups, startServer, type ServerContext } from "./fixtures";
 
 let server: ServerContext;
 
@@ -65,6 +65,7 @@ async function openSettings(
   viewport: { width: number; height: number },
 ) {
   await page.setViewportSize(viewport);
+  if (tab === "data") await pinAutomaticBackups(page, "2026-08-01");
   await page.addInitScript((value: Theme) => {
     localStorage.setItem("junban-theme", value);
   }, theme);

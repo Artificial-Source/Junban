@@ -61,7 +61,6 @@ describe("Sidebar", () => {
     currentRoute?: AppRoute;
     onNavigate?: (target: NavigateTarget) => void;
     collapsed?: boolean;
-    pristine?: boolean;
     onToggleCollapsed?: () => void;
     catalog?: CatalogResponse;
     reviewActions?: ComponentProps<typeof Sidebar>["reviewActions"];
@@ -76,7 +75,6 @@ describe("Sidebar", () => {
           onSearch: () => {},
           collapsed: options?.collapsed ?? false,
           onToggleCollapsed: options?.onToggleCollapsed ?? (() => {}),
-          pristine: options?.pristine,
           reviewActions: options?.reviewActions,
           catalog: options?.catalog ?? catalog,
           onOpenProjectModal: () => {},
@@ -132,7 +130,7 @@ describe("Sidebar", () => {
     render({ phase2VisualFixture: false });
     expect(container.textContent).toContain("Calendar");
     expect(container.textContent).toContain("Workspace");
-    expect(container.querySelector('a[href="/filters"]')?.closest("[hidden]")).toBeNull();
+    expect(container.querySelector('a[href="/filters"]')).not.toBeNull();
 
     render({ phase2VisualFixture: true });
     expect(container.textContent).toContain("Filters & Labels");
@@ -175,16 +173,15 @@ describe("Sidebar", () => {
     expect(container.querySelector('a[href="/ai-chat"]')?.closest("[hidden]")).not.toBeNull();
   });
 
-  it("defaults More closed for a new workspace, expands on its deep links and launches enabled reviews", () => {
+  it("keeps More closed until the user opens it, expands on its deep links and launches enabled reviews", () => {
     const onReview = vi.fn();
     const reviewActions = [{ label: "Weekly Review", icon: CalendarCheck, onClick: onReview }];
-    render({ pristine: true, reviewActions });
+    render({ reviewActions });
     const more = [...container.querySelectorAll("button")].find(
       (button) => button.textContent === "More views",
     )!;
     expect(more.getAttribute("aria-expanded")).toBe("false");
     render({
-      pristine: true,
       currentView: "calendar",
       currentRoute: { name: "calendar" },
       reviewActions,
@@ -199,15 +196,35 @@ describe("Sidebar", () => {
     expect(onReview).toHaveBeenCalledOnce();
     act(() => more.click());
     expect(more.getAttribute("aria-expanded")).toBe("false");
-    render({ pristine: true });
+    render();
     expect(more.getAttribute("aria-expanded")).toBe("false");
     render({
-      pristine: true,
       currentView: "calendar",
       currentRoute: { name: "calendar" },
       reviewActions,
     });
     expect(more.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("shows More views as the user left it on the next visit", () => {
+    const more = () =>
+      [...container.querySelectorAll("button")].find(
+        (button) => button.textContent === "More views",
+      )!;
+    render();
+    act(() => more().click());
+    expect(more().getAttribute("aria-expanded")).toBe("true");
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    render();
+    expect(more().getAttribute("aria-expanded")).toBe("true");
+
+    act(() => more().click());
+    act(() => root.unmount());
+    root = createRoot(container);
+    render();
+    expect(more().getAttribute("aria-expanded")).toBe("false");
   });
 
   it("lets More expand a collapsed rail by keyboard-accessible button", () => {

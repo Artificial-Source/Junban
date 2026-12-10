@@ -11,6 +11,7 @@ import type {
   AppendTimeSlotTaskRequest,
   ApplyTemplateRequest,
   AppSettingsResponse,
+  AutomaticBackupsResponse,
   BulkTasksRequest,
   CalendarTasksParams,
   CalendarTasksResponse,
@@ -758,6 +759,10 @@ export async function createTask(
   return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
+export function captureTask(input: string, operationId: string): Promise<MutationResponse> {
+  return sendMutation("/api/v1/tasks/capture", { method: "POST", operationId, body: { input } });
+}
+
 export async function duplicateTask(
   taskId: string,
   body: DuplicateTaskRequest,
@@ -1461,6 +1466,36 @@ export function validateBackup(file: File): Promise<void> {
 /** Never automatically replay a possibly committed restore on either transport. */
 export function restoreBackup(body: Blob): Promise<RestoreResponse> {
   return uploadBackup("/api/v1/backup/restore", body, parseResponse<RestoreResponse>);
+}
+
+/** Daily backups Junban keeps by itself on the computer running it. */
+export async function getAutomaticBackups(): Promise<AutomaticBackupsResponse> {
+  return getJson<AutomaticBackupsResponse>("/api/v1/backup/automatic");
+}
+
+export async function setAutomaticBackups(
+  enabled: boolean,
+  operationId: string,
+): Promise<AutomaticBackupsResponse> {
+  return authenticatedJson("/api/v1/backup/automatic", {
+    method: "PUT",
+    operationId,
+    body: { enabled },
+  });
+}
+
+/** Delete every kept automatic backup. */
+export function deleteAutomaticBackups(): Promise<AutomaticBackupsResponse> {
+  return authenticatedJson("/api/v1/backup/automatic", { method: "DELETE" });
+}
+
+/** Restore the automatic backup kept for `date`. Never replayed automatically. */
+export function restoreAutomaticBackup(date: string): Promise<RestoreResponse> {
+  return authenticatedJson("/api/v1/backup/automatic/restore", {
+    method: "POST",
+    body: { date },
+    timeoutMs: BACKUP_REQUEST_TIMEOUT_MS,
+  });
 }
 
 /** Effective Host allowlist (CLI + persisted). */

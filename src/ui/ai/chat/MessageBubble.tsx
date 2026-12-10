@@ -110,7 +110,7 @@ export const MessageBubble = memo(function MessageBubble({
   const showStreamingPulse = isLatest && (isStreaming || message.streaming);
 
   return (
-    <div className="flex items-start gap-2 group">
+    <div className="flex items-start gap-2 group" data-message-id={message.id}>
       <div
         className={`shrink-0 rounded-full bg-accent-action/10 text-accent-foreground flex items-center justify-center mt-0.5 ${
           showStreamingPulse ? "motion-safe:animate-pulse" : ""
@@ -178,6 +178,7 @@ export const MessageBubble = memo(function MessageBubble({
         </div>
         {(combinedText || message.text) && (
           <div
+            data-message-text
             className={
               __JUNBAN_QA__ && isPhase6VisualFixture()
                 ? "px-1 py-1 text-sm text-on-surface"

@@ -38,7 +38,7 @@ cargo build --locked --release -p junban-server --bin junban-server
 pnpm exec playwright test --project=functional tests/e2e/product-capture.spec.ts --grep "live commit confirms a lost create reply"
 ```
 
-The fixture looks in `dist/` and `target/release/`; if using a custom Cargo target, make the matching binary available there. QA/visual cases need the separate `build:qa` assets in `target/qa-web/`; plugin cases need a matching release host beside the server and author cases need signed fixture packages. [CI](.github/workflows/ci.yml) is the executable setup for all cases; the frontend `check` script alone does not run browser tests. Don't regenerate screenshots to hide a behavioral failure.
+The fixture looks in `dist/` and `target/release/`; if using a custom Cargo target, make the matching binary available there. QA/visual cases need the separate `build:qa` assets in `target/qa-web/`; plugin cases need a matching release host beside the server and author cases need signed fixture packages. [CI](.github/workflows/ci.yml) is the executable setup for all cases; the frontend `check` script alone does not run browser tests. Don't regenerate screenshots to hide a behavioral failure. The same job also runs the cross-surface check (`pnpm conformance`, which needs the release `junban`, `junban-mcp`, `junban-server` and `junban-plugin-host` binaries) and the owner crash-and-restore scenario in `tests/acceptance/owner-recovery`; the desktop QA harness tests (`python3 -B -m unittest discover -s tests/desktop`) run in [Desktop packages](.github/workflows/desktop.yml).
 
 For documentation, check file targets and build the default Rust workspace documentation:
 

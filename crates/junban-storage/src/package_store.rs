@@ -404,7 +404,9 @@ fn strict_digest_file_name(name: &str) -> Option<&str> {
     .then_some(digest)
 }
 
-fn validate_strict_private_directory(metadata: &fs::Metadata) -> Result<(), PackageStoreError> {
+pub(crate) fn validate_strict_private_directory(
+    metadata: &fs::Metadata,
+) -> Result<(), PackageStoreError> {
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(PackageStoreError::UnsafePath);
     }

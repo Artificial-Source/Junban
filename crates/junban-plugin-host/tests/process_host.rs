@@ -323,6 +323,19 @@ fn expect_capability(
     (callback, request)
 }
 
+/// The TypeScript spin is pure computation: it uses up its fuel (ResourceLimit) in about the same
+/// time as its wall deadline (Timeout), so both codes are correct and CPU speed picks the winner.
+fn expect_spin_stopped((fence, frame, body): (AuthorityFence, ChildFrame, Vec<u8>)) {
+    assert_eq!(body, Vec::<u8>::new());
+    match frame {
+        ChildFrame::Failed {
+            fence: failed,
+            code: HostFailureCode::ResourceLimit | HostFailureCode::Timeout,
+        } => assert_eq!(failed, fence),
+        other => panic!("spin expected a fuel or wall-deadline failure, got {other:?}"),
+    }
+}
+
 fn complete_activation(
     host: &mut HostProcess,
     plugin_id: &str,
@@ -719,23 +732,7 @@ fn retained_typescript_invokes_all_exports_and_contains_oversized_import() {
         "00000000-0000-4000-8000-000000000012",
         &permission_hash,
     );
-    let (spin_fence, spin_frame, spin_body) = spin;
-    assert_eq!(spin_body, Vec::<u8>::new());
-    match spin_frame {
-        ChildFrame::Failed { fence, code } => {
-            assert_eq!(fence, spin_fence);
-            assert!(
-                matches!(
-                    code,
-                    HostFailureCode::ResourceLimit | HostFailureCode::Timeout
-                ),
-                "spin expected concurrent-limit terminal ResourceLimit or Timeout, got {code:?}"
-            );
-        }
-        other => panic!(
-            "spin expected Failed with concurrent-limit terminal ResourceLimit or Timeout, got {other:?}"
-        ),
-    }
+    expect_spin_stopped(spin);
 
     let wall_spin = host.invoke(
         InvocationRequest::handle_event(
@@ -750,16 +747,7 @@ fn retained_typescript_invokes_all_exports_and_contains_oversized_import() {
         "00000000-0000-4000-8000-000000000013",
         &permission_hash,
     );
-    assert_eq!(
-        (wall_spin.1, wall_spin.2),
-        (
-            ChildFrame::Failed {
-                fence: wall_spin.0,
-                code: HostFailureCode::Timeout,
-            },
-            Vec::new(),
-        )
-    );
+    expect_spin_stopped(wall_spin);
 
     let replacement = host.invoke(
         InvocationRequest::call_service(
@@ -781,6 +769,32 @@ fn retained_typescript_invokes_all_exports_and_contains_oversized_import() {
                 value: body::DataValue::Scalar(body::ScalarValue::IntegerValue(0)),
             }],
         }))
+    );
+
+    // A guest held in a host callback burns no fuel, so only the wall deadline
+    // can stop it: Timeout on every runner.
+    let held = host.invoke(
+        InvocationRequest::invoke_command(
+            Some("memory-calibration-barrier".into()),
+            body::CommandCall {
+                command_id: "memory-calibration-barrier".into(),
+                values: Vec::new(),
+            },
+        ),
+        "00000000-0000-4000-8000-000000000015",
+        &permission_hash,
+    );
+    let (_, request) = expect_capability(held.1, &held.2);
+    assert_eq!(request, HostCallRequest::GetSettings(()));
+    assert_eq!(
+        host.receive(),
+        (
+            ChildFrame::Failed {
+                fence: held.0,
+                code: HostFailureCode::Timeout,
+            },
+            Vec::new(),
+        )
     );
     host.shutdown();
 }

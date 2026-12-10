@@ -1,5 +1,5 @@
 a79174081dced14277f2b314b27544b6a272757126e08fd81ff26df003f407f8  docs/images/today.png
-34f45cde87eb8b146f190be9e893f3fefd5b056d91caccd3dca698e4466fceab  goals/rust-rewrite/evidence/product-measurements/extensions-starter-panel.png
+34f45cde87eb8b146f190be9e893f3fefd5b056d91caccd3dca698e4466fceab  docs/rust-rewrite/evidence/product-measurements/extensions-starter-panel.png
 3620ffd97c2083308a7c36e692a5ef693dd4efc424a561e721f85fef81a34394  tests/e2e/product-visual.spec.ts-snapshots/backup-checked-desktop-light-visual-product-linux.png
 01a9ac93c9598aea5112cd89f454194a31383935afadadf84f172845befdbd5c  tests/e2e/product-visual.spec.ts-snapshots/backup-restore-cancel-desktop-light-visual-product-linux.png
 829947a3503a537f32c37fb6e98a66bca60202a2328983ed7b63621269893a1a  tests/e2e/product-visual.spec.ts-snapshots/calendar-week-mobile-dark-visual-product-linux.png

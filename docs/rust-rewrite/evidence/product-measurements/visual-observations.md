@@ -39,7 +39,7 @@ The final capture used QA manifest `a0f2bd3cac0512e0ec0f35eca189c7e7c646c37e9d40
 and production manifest `a77733ef6e3fbe85848861ac4e30061b5b22d333f16af0120bbfe8195d283653`.
 The optimized server SHA-256 was `18138ccec7154cf1d69a8f6b192fd0b5eea4b63752edd059e7114e38bf6203f8`.
 The [SHA-256 manifest](visual-sha256.txt) covers all 31 pixel expectations and both photographs;
-run `sha256sum -c goals/rust-rewrite/evidence/product-measurements/visual-sha256.txt` from the root.
+run `sha256sum -c docs/rust-rewrite/evidence/product-measurements/visual-sha256.txt` from the root.
 The review-icon and focus retake changed ten product snapshots: the author guide, both backup
 scenes, inline correction and recurrence/snooze changed in the sidebar; paused live updates
 changed there and at the main outline; both phone Weeks, the nudge and the board changed at

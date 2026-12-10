@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -1630,6 +1631,17 @@ class McpSession:
         return assert_single_named_process(unit, self.binary_name)
 
 
+@functools.lru_cache(maxsize=None)
+def write_option(mcp: Path) -> tuple[str, ...]:
+    """These checks use the whole catalog, so every session opts in to writes.
+
+    A build from before the option, such as the d5537aa baseline, has no such
+    flag and already offers the write tools.
+    """
+    usage = subprocess.run([str(mcp), "--help"], capture_output=True, text=True, check=True)
+    return ("--allow-writes",) if "--allow-writes" in usage.stdout else ()
+
+
 def start_mcp(
     unit_name: str,
     mcp: Path,
@@ -1651,10 +1663,11 @@ def start_mcp(
             "--",
             str(mcp),
             *args,
+            *write_option(mcp),
         ]
         unit: str | None = unit_name
     else:
-        cmd = [str(mcp), *args]
+        cmd = [str(mcp), *args, *write_option(mcp)]
         unit = None
     proc = subprocess.Popen(
         cmd,
@@ -1676,7 +1689,7 @@ def start_mcp_unscoped(
 ) -> McpSession:
     """Lifecycle cases that need direct signals use an unscoped child."""
     proc = subprocess.Popen(
-        [str(mcp), *args],
+        [str(mcp), *args, *write_option(mcp)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -3877,6 +3890,7 @@ def main(argv: list[str] | None = None) -> int:
         ensure_executable(server, "server")
         ensure_executable(cli, "cli")
         ensure_executable(mcp_bin, "mcp")
+        write_option(mcp_bin)  # Ask once here, outside every timed workload.
         web_dir = ensure_web_dir(web_dir)
 
         protocol = protocol_config(

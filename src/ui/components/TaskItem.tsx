@@ -8,6 +8,8 @@ import type { TaskDto, TagDto } from "../api/client";
 import { calendarDayKey, formatDate } from "../lib/dates";
 import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
 import { useTaskMenu } from "../hooks/useTaskMenu";
+import { ROW_ACTION_REVEAL, TaskMoreButton } from "./TaskMoreButton";
+import { prioritySuffix } from "../lib/priorityLabel";
 
 interface TaskItemProps {
   task: TaskDto;
@@ -83,14 +85,14 @@ export function TaskItem({
   return (
     <div
       data-density-row
-      {...menuProps(task)}
+      {...menuProps(task, onMove && ((direction) => onMove(task.id, direction)))}
       className={`density-row group relative flex items-center gap-2 px-3 border-b border-border/30 border-l-0 transition-all duration-150 ${priorityBorder} ${
         isSelected
           ? "bg-accent-action/5 ring-1 ring-accent-action/50"
           : isMultiSelected
             ? "bg-accent-action/5"
             : "hover:bg-surface-secondary"
-      }`}
+      } ${isMultiSelected ? "outline-2 -outline-offset-2 outline-accent-action" : ""}`}
       style={{ paddingLeft: `${0.75 + depth * 1.5}rem` }}
       onClick={handleRowClick}
     >
@@ -217,6 +219,9 @@ export function TaskItem({
             >
               {task.title}
             </span>
+            {task.priority ? (
+              <span className="sr-only">{prioritySuffix(task.priority)}</span>
+            ) : null}
           </div>
           {/* Metadata row: tags + due date + project */}
           {(task.due_date || (task.tag_ids.length > 0 && tagMap) || projectName) && (
@@ -271,7 +276,9 @@ export function TaskItem({
       </button>
 
       {/* Sibling actions */}
-      <div className="relative flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity duration-150 flex-shrink-0">
+      <div
+        className={`relative flex items-center gap-0.5 ${ROW_ACTION_REVEAL} md:has-aria-expanded:opacity-100 transition-opacity duration-150 flex-shrink-0`}
+      >
         <button
           type="button"
           onClick={(e) => {
@@ -284,6 +291,7 @@ export function TaskItem({
         >
           <Pencil size={14} />
         </button>
+        <TaskMoreButton task={task} move={onMove && ((direction) => onMove(task.id, direction))} />
       </div>
     </div>
   );

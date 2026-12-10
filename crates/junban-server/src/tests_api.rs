@@ -47,6 +47,12 @@ mod ai_response_action_tests;
 #[path = "tests_api/ai_authority.rs"]
 mod ai_authority;
 
+#[path = "tests_api/automatic_backups.rs"]
+mod automatic_backups;
+
+#[path = "tests_api/transfer_admission.rs"]
+mod transfer_admission;
+
 #[path = "tests_api/optional_authority.rs"]
 mod optional_authority;
 
@@ -104,6 +110,8 @@ impl TestContext {
             profile_dir,
         )
         .unwrap();
+        // One server "today" for the whole test, even if the run crosses midnight.
+        state.pin_temporal(junban_app::TemporalContext::sample_now());
         let app = router(state.clone(), directory.join("web"));
         Self {
             app,
@@ -127,6 +135,11 @@ impl TestContext {
 
     async fn request(&self, request: axum::http::Request<Body>) -> Response {
         self.app.clone().oneshot(request).await.unwrap()
+    }
+
+    /// The server-local civil date this context's routes evaluate against.
+    fn today(&self) -> jiff::civil::Date {
+        self.state.temporal().sampled_completion_date
     }
 
     async fn event_uri(&self, since: u64) -> String {
@@ -424,6 +437,30 @@ async fn bearer_authentication_and_bounded_limiter_fail_closed() {
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(json(limited).await["error"]["retryable"], true);
 
+    // A flood of bad bearers is still answered, but only counted, not recorded one by one.
+    for _ in 0..50 {
+        let again = context
+            .request(
+                request(Method::GET, "/api/v1/tasks")
+                    .header(header::AUTHORIZATION, "Bearer wrong-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+    let entries = context.state.diagnostics.snapshot();
+    let recorded = |code: &str| -> Vec<_> {
+        let matching = entries.iter().filter(|entry| entry.code == code);
+        matching.collect()
+    };
+    assert_eq!(recorded("authentication_required").len(), AUTH_ATTEMPTS);
+    let limited = recorded("auth_rate_limited");
+    assert_eq!(limited.len(), 2, "{limited:?}");
+    assert!(limited[0].request_id.is_some());
+    assert_eq!(limited[1].request_id, None);
+    assert!(limited[1].message.starts_with("50 more "), "{limited:?}");
+
     let valid = context
         .request(
             authenticated(Method::GET, "/api/v1/tasks")
@@ -531,6 +568,44 @@ async fn task_date_error_names_only_the_field_not_the_input() {
         "use a real YYYY-MM-DD date"
     );
     assert!(!body.to_string().contains("private-canary"));
+}
+
+#[tokio::test]
+async fn capture_names_the_project_it_could_not_choose_and_saves_nothing() {
+    let context = TestContext::new();
+    let post = |uri: &str, body: Value| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let capture = |input: &str| post("/api/v1/tasks/capture", json!({ "input": input }));
+
+    let unknown = context.request(capture("Send invoice +Wrk")).await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let unknown = json(unknown).await;
+    assert_eq!(unknown["error"]["message"], "Unknown project \"Wrk\".");
+    assert_eq!(unknown["error"]["fields"]["project"], "matches nothing");
+
+    for name in ["Work", "work"] {
+        let project = post(
+            "/api/v1/projects",
+            json!({ "name": name, "color": "#112233" }),
+        );
+        assert_eq!(context.request(project).await.status(), StatusCode::CREATED);
+    }
+    let ambiguous = context.request(capture("Send invoice +WORK")).await;
+    assert_eq!(ambiguous.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let ambiguous = json(ambiguous).await;
+    assert_eq!(
+        ambiguous["error"]["message"],
+        "Ambiguous project name \"WORK\"."
+    );
+    assert_eq!(
+        ambiguous["error"]["fields"]["project"],
+        "matches more than one"
+    );
+    assert!(list_titles(&context, "").await.is_empty());
 }
 
 #[tokio::test]
@@ -787,20 +862,26 @@ async fn p3_final_002_uncomplete_outcomes_are_serialized_and_replayed_exactly() 
 }
 
 #[tokio::test]
-async fn task_list_response_exposes_the_server_civil_date_used_for_views() {
+async fn date_relative_reads_use_the_server_civil_date() {
     let context = TestContext::new();
-    let expected = crate::routes::server_as_of_date().to_string();
+    let pinned = jiff::civil::date(2030, 1, 15);
+    context.state.pin_temporal(junban_app::TemporalContext::new(
+        pinned,
+        jiff::tz::TimeZone::UTC,
+    ));
 
-    let (status, response) = get_json(&context, "/api/v1/tasks?view=today").await;
-
+    let (status, tasks) = get_json(&context, "/api/v1/tasks?view=today").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(response["as_of_date"], expected);
+    assert_eq!(tasks["as_of_date"], "2030-01-15");
+    let (status, plan) = get_json(&context, "/api/v1/planning/daily").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(plan["as_of_date"], "2030-01-15");
 }
 
 #[tokio::test]
 async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
     let context = TestContext::new();
-    let today = crate::routes::server_as_of_date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
     let tomorrow = today.checked_add(1.day()).unwrap();
 
@@ -858,6 +939,12 @@ async fn p2_api_003_view_presets_use_exact_server_date_semantics_and_filters() {
         list_titles(&context, "view=today").await,
         ["Overdue", "Today"]
     );
+    // Only Today reports the day's progress. "Recent completed" was finished just now and
+    // has no priority: filters narrow the list, not the count.
+    let (_, today_page) = get_json(&context, "/api/v1/tasks?view=today&priority=1").await;
+    assert_eq!(today_page["completed_today"], 1);
+    let (_, inbox_page) = get_json(&context, "/api/v1/tasks?view=inbox").await;
+    assert!(inbox_page.get("completed_today").is_none());
     assert_eq!(
         list_titles(&context, "view=upcoming").await,
         ["Future", "Overdue"]
@@ -1137,6 +1224,159 @@ async fn p2_api_004_nested_bulk_rejects_outer_and_action_typos() {
     );
 }
 
+async fn undo_route(context: &TestContext, source_operation_id: &str) -> Response {
+    context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/operations/{source_operation_id}/undo"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+}
+
+async fn read_json(context: &TestContext, uri: &str) -> Value {
+    let response = context
+        .request(authenticated(Method::GET, uri).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(response.status(), StatusCode::OK, "GET {uri}");
+    json(response).await
+}
+
+async fn committed_operation(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await["event"]["operation_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn catalog_edits_persist_for_projects_sections_tags_templates_and_filters() {
+    let context = TestContext::new();
+    for (uri, payload) in [
+        (
+            "/api/v1/projects",
+            json!({ "name": "Work", "color": "#112233" }),
+        ),
+        (
+            "/api/v1/tags",
+            json!({ "name": "rust", "color": "#223344" }),
+        ),
+        (
+            "/api/v1/templates",
+            json!({ "name": "Bug", "title": "Fix {{area}}" }),
+        ),
+        (
+            "/api/v1/saved_filters",
+            json!({ "name": "Mine", "query": "priority:1" }),
+        ),
+    ] {
+        let created = mutate_json(&context, Method::POST, uri, payload, None).await;
+        assert_eq!(created.status(), StatusCode::CREATED, "POST {uri}");
+    }
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let project_id = catalog["projects"][0]["id"].as_str().unwrap().to_owned();
+    let created = mutate_json(
+        &context,
+        Method::POST,
+        "/api/v1/sections",
+        json!({ "project_id": project_id, "name": "Todo" }),
+        None,
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let id = |kind: &str| catalog[kind][0]["id"].as_str().unwrap().to_owned();
+
+    for (uri, payload) in [
+        (
+            format!("/api/v1/projects/{}", id("projects")),
+            json!({ "name": "Home", "color": "#445566", "favorite": true, "archived": true }),
+        ),
+        (
+            format!("/api/v1/sections/{}", id("sections")),
+            json!({ "name": "Doing", "collapsed": true }),
+        ),
+        (
+            format!("/api/v1/tags/{}", id("tags")),
+            json!({ "name": "go", "color": "#556677" }),
+        ),
+        (
+            format!("/api/v1/templates/{}", id("templates")),
+            json!({
+                "name": "Chore",
+                "title": "Do {{thing}}",
+                "priority": 2,
+                "tag_names": ["go"],
+                "project_id": project_id
+            }),
+        ),
+        (
+            format!("/api/v1/saved_filters/{}", id("saved_filters")),
+            json!({ "name": "Theirs", "query": "priority:2", "color": "#667788" }),
+        ),
+    ] {
+        let patched = mutate_json(&context, Method::PATCH, &uri, payload, None).await;
+        assert_eq!(patched.status(), StatusCode::OK, "PATCH {uri}");
+    }
+
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let project = &catalog["projects"][0];
+    assert_eq!(
+        (
+            &project["name"],
+            &project["color"],
+            &project["favorite"],
+            &project["archived"]
+        ),
+        (
+            &json!("Home"),
+            &json!("#445566"),
+            &json!(true),
+            &json!(true)
+        )
+    );
+    let section = &catalog["sections"][0];
+    assert_eq!(
+        (
+            &section["name"],
+            &section["collapsed"],
+            &section["project_id"]
+        ),
+        (&json!("Doing"), &json!(true), &json!(project_id))
+    );
+    let tag = &catalog["tags"][0];
+    assert_eq!(
+        (&tag["name"], &tag["color"]),
+        (&json!("go"), &json!("#556677"))
+    );
+    let template = &catalog["templates"][0];
+    assert_eq!(
+        (
+            &template["name"],
+            &template["title"],
+            &template["priority"],
+            &template["tag_names"],
+            &template["project_id"]
+        ),
+        (
+            &json!("Chore"),
+            &json!("Do {{thing}}"),
+            &json!(2),
+            &json!(["go"]),
+            &json!(project_id)
+        )
+    );
+    let filter = &catalog["saved_filters"][0];
+    assert_eq!(
+        (&filter["name"], &filter["query"], &filter["color"]),
+        (&json!("Theirs"), &json!("priority:2"), &json!("#667788"))
+    );
+}
+
 #[tokio::test]
 async fn catalog_comments_relations_activity_undo_and_parsers() {
     let context = TestContext::new();
@@ -1235,25 +1475,76 @@ async fn catalog_comments_relations_activity_undo_and_parsers() {
     let activity = json(activity).await;
     assert!(!activity["activity"].as_array().unwrap().is_empty());
 
-    let undo = context
-        .request(
-            operation_header(authenticated(
-                Method::POST,
-                &format!("/api/v1/operations/{source_op}/undo"),
-            ))
-            .body(Body::empty())
-            .unwrap(),
+    // Undoing the task's creation would also delete the comment and relation added
+    // since, so it must conflict and leave them in place.
+    let comments_uri = format!("/api/v1/tasks/{task_id}/comments");
+    let undo = undo_route(&context, &source_op).await;
+    assert_eq!(undo.status(), StatusCode::CONFLICT);
+    let original = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(original[0]["content"], "hello");
+    let comment_id = original[0]["id"].as_str().unwrap().to_owned();
+    let comment_uri = format!("/api/v1/comments/{comment_id}");
+
+    let edit = committed_operation(
+        mutate_json(
+            &context,
+            Method::PATCH,
+            &comment_uri,
+            json!({ "content": "edited" }),
+            None,
         )
-        .await;
-    // Creating later comments/relations may invalidate post-image; accept ok or conflict.
-    assert!(
-        matches!(
-            undo.status(),
-            StatusCode::OK | StatusCode::CONFLICT | StatusCode::NOT_FOUND
-        ),
-        "undo status {}",
-        undo.status()
+        .await,
+    )
+    .await;
+    assert_eq!(
+        read_json(&context, &comments_uri).await["comments"][0]["content"],
+        "edited"
     );
+    assert_eq!(undo_route(&context, &edit).await.status(), StatusCode::OK);
+    let restored = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(
+        (
+            &restored[0]["id"],
+            &restored[0]["content"],
+            &restored[0]["created_at"]
+        ),
+        (
+            &original[0]["id"],
+            &original[0]["content"],
+            &original[0]["created_at"]
+        )
+    );
+    assert_eq!(restored.as_array().unwrap().len(), 1);
+
+    let delete = committed_operation(
+        context
+            .request(
+                operation_header(authenticated(Method::DELETE, &comment_uri))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await,
+    )
+    .await;
+    assert_eq!(
+        read_json(&context, &comments_uri).await["comments"],
+        json!([])
+    );
+    assert_eq!(undo_route(&context, &delete).await.status(), StatusCode::OK);
+    let restored = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(
+        (
+            &restored[0]["id"],
+            &restored[0]["content"],
+            &restored[0]["created_at"]
+        ),
+        (
+            &original[0]["id"],
+            &original[0]["content"],
+            &original[0]["created_at"]
+        )
+    );
+    assert_eq!(restored.as_array().unwrap().len(), 1);
 
     let quick = context
         .request(
@@ -3136,7 +3427,7 @@ async fn timeblocking_routes_require_auth() {
 #[tokio::test]
 async fn time_block_list_defaults_and_rejects_invalid_windows() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date().to_string();
+    let today = context.today().to_string();
     let _ = create_block(
         &context,
         block_payload("Focus", &today, "09:00:00", "10:00:00"),
@@ -3390,7 +3681,7 @@ async fn time_block_replan_is_idempotent_and_supports_actions() {
     let context = TestContext::new();
 
     // Seed unlocked past blocks relative to server-local today.
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
     let two_days_ago = today.checked_sub(2.days()).unwrap();
 
@@ -3604,7 +3895,7 @@ async fn time_block_replan_is_idempotent_and_supports_actions() {
 #[tokio::test]
 async fn time_block_replan_rejects_a_stale_server_preview() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let yesterday = today.checked_sub(1.day()).unwrap();
 
     create_block(
@@ -4530,7 +4821,7 @@ async fn planning_daily_and_end_of_day_use_injected_dates() {
     assert_eq!(completed.status(), StatusCode::OK);
 
     // End-of-day win bucketing uses server-zone completed_at; use server-local today for wins.
-    let today = jiff::ZonedDateTime::now().date().to_string();
+    let today = context.today().to_string();
     let today_focus = seed_task_with(
         &context,
         "Today focus",
@@ -4660,7 +4951,7 @@ async fn planning_weekly_sunday_and_monday_windows() {
 #[tokio::test]
 async fn stats_formula_streak_and_range_bounds() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let today_s = today.to_string();
 
     let with_est = seed_task_with(
@@ -4705,8 +4996,19 @@ async fn stats_formula_streak_and_range_bounds() {
 #[tokio::test]
 async fn nudges_stable_order_and_truncation_flags() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date();
+    let today = context.today();
     let today_s = today.to_string();
+    // A new profile turns on only overdue and deadline nudges.
+    let every_rule = json!({"fields":{"enabled_nudges":["overdue","approaching_deadline","stale_task","empty_today","overloaded_day"]}});
+    let enabled = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        every_rule,
+        None,
+    )
+    .await;
+    assert_eq!(enabled.status(), StatusCode::OK);
     // Overdue pending.
     let overdue_day = today.checked_sub(2.days()).unwrap().to_string();
     let _ = seed_task_with(
@@ -4787,7 +5089,7 @@ async fn today_frog_ignores_future_and_undated_tasks_without_changing_quick_wins
 #[tokio::test]
 async fn motivation_ordering_and_temporal_defaults() {
     let context = TestContext::new();
-    let today = jiff::ZonedDateTime::now().date().to_string();
+    let today = context.today().to_string();
 
     let frog = seed_task_with(
         &context,
@@ -5332,8 +5634,30 @@ async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
     );
 }
 
+#[tokio::test]
+async fn refused_requests_cannot_flush_what_the_server_recorded() {
+    let context = TestContext::new();
+    for _ in 0..=DIAGNOSTIC_RING_CAPACITY {
+        let refused = context
+            .request(
+                axum::http::Request::builder()
+                    .uri("/api/v1/tasks")
+                    .header(header::HOST, "attacker.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(refused.status(), StatusCode::MISDIRECTED_REQUEST);
+    }
+    let entries = context.state.diagnostics.snapshot();
+    assert_eq!(entries[0].code, "server_state_created");
+    assert_eq!(entries.last().unwrap().code, "host_not_allowed");
+}
+
 // Automation credentials and route authorization
 
+#[path = "tests_api/route_scopes.rs"]
+mod route_scopes;
 #[path = "tests_api/stream_authority.rs"]
 mod stream_authority;
 
@@ -9620,6 +9944,80 @@ async fn plugin_operator_routes_are_authenticated_and_registry_is_signed() {
     assert_eq!(
         json(wrong_type).await["error"]["code"],
         "unsupported_media_type"
+    );
+}
+
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn local_package_install_refuses_any_difference_from_the_inspected_authority() {
+    let context = TestContext::new();
+    let package = fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "../../plugins/registry/sha256/14457dc76c42c23178ec56fa5e4fcb9fa27dd1996a795db70cf64adf07e48ee1.jbp",
+        ),
+    )
+    .unwrap();
+    let upload = |uri: &str| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(package.clone()))
+            .unwrap()
+    };
+    let preview = context
+        .request(upload("/api/v1/plugins/packages/inspect"))
+        .await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    let preview = json(preview).await;
+    let confirmed = [
+        ("expected_plugin_id", "plugin_id"),
+        ("expected_version", "version"),
+        ("expected_package_sha256", "package_sha256"),
+        ("expected_publisher_key_id", "publisher_key_id"),
+        ("expected_permission_hash", "permission_hash"),
+        ("expected_compatibility", "junban_compatibility"),
+    ]
+    .map(|(name, field)| (name, preview[field].as_str().unwrap().to_owned()));
+    let install = |changed: Option<(&str, &str)>| {
+        let query = confirmed
+            .iter()
+            .map(|(name, value)| {
+                let value = match changed {
+                    Some((field, wrong)) if field == *name => wrong,
+                    _ => value.as_str(),
+                };
+                let value = percent_encoding::utf8_percent_encode(
+                    value,
+                    percent_encoding::NON_ALPHANUMERIC,
+                );
+                format!("{name}={value}")
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        upload(&format!("/api/v1/plugins/packages/install?{query}"))
+    };
+
+    let zeros = "0".repeat(64);
+    for changed in [
+        ("expected_plugin_id", "a-different-plugin"),
+        ("expected_version", "9.9.9"),
+        ("expected_package_sha256", zeros.as_str()),
+        ("expected_publisher_key_id", zeros.as_str()),
+        ("expected_permission_hash", zeros.as_str()),
+        ("expected_compatibility", "^2.0"),
+    ] {
+        let response = context.request(install(Some(changed))).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{changed:?}");
+        assert_eq!(
+            json(response).await["error"]["code"],
+            "plugin_confirmation_mismatch",
+            "{changed:?}"
+        );
+    }
+    // The exact inspected authority gets past this check, so the refusals above are not noise.
+    let exact = json(context.request(install(None)).await).await;
+    assert_ne!(
+        exact["error"]["code"], "plugin_confirmation_mismatch",
+        "{exact}"
     );
 }
 

@@ -97,20 +97,26 @@ pub async fn delete_automatic_backups(
     // Never while a backup is being made or kept: the staging slot is how they exclude each other.
     let staging = staged_artifact_permit(&state, &request_id).await?;
     let owner = state.clone();
-    tokio::task::spawn_blocking(move || {
-        // The HTTP waiter can disappear. Keep both the transfer lease and the
-        // repository (which owns the profile lock) with the actual filesystem work.
+    const UNCERTAIN: &str =
+        "could not confirm deletion of all automatic backups; some may already have been removed";
+    let deleted = tokio::task::spawn_blocking(move || {
+        // Disconnecting cannot release the transfer lease or profile lock during deletion.
         let _staging = staging;
         let _profile_lock = owner.service;
-        let Some(files) = AutomaticBackupRemoval::collect(&owner.profile_dir)? else { return Ok(0) };
+        let files = AutomaticBackupRemoval::collect(&owner.profile_dir).map_err(|_| {
+            "could not list the automatic backups for deletion; none were removed".to_owned()
+        })?;
+        let Some(files) = files else { return Ok(0) };
         #[cfg(test)]
-        if let Some(pause) = owner.test_hooks.backups_enumerated.lock().unwrap().take() {pause()}
-        files.remove_all()
+        if let Some(pause) = owner.test_hooks.backups_enumerated.lock().unwrap().take() {
+            pause();
+        }
+        // The cleanup report contains a count and error classes, never file paths.
+        files.remove_all().map_err(|error| error.to_string())
     })
-        .await
-        .map_err(std::io::Error::other)
-        .and_then(|deleted| deleted)
-        .map_err(|_| storage_error(&request_id, "could not confirm deletion of all automatic backups; some may already have been removed"))?;
+    .await
+    .map_err(|_| storage_error(&request_id, UNCERTAIN))?;
+    deleted.map_err(|message| storage_error(&request_id, &message))?;
     status(&state, &request_id).await.map(Json)
 }
 

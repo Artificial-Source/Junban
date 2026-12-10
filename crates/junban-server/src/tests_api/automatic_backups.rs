@@ -353,6 +353,47 @@ async fn restoring_an_automatic_backup_uses_the_restore_flow_and_keeps_the_file(
     assert_eq!(kept_days(&reopened), [day]);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_copy_is_unavailable_in_settings_and_is_not_replaced() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let context = TestContext::new();
+    let yesterday = date(2026, 8, 1);
+    let today = date(2026, 8, 2);
+    let mut schedule = Schedule::default();
+    for day in [yesterday, today] {
+        assert_eq!(
+            schedule.step(&context.state, day, Timestamp::now()).await,
+            Step::Created
+        );
+    }
+    let kept = context
+        .state
+        .profile_dir
+        .join(AUTOMATIC_BACKUPS_DIR)
+        .join(format!("automatic-{today}.junban-backup"));
+    fs::set_permissions(&kept, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(&kept).is_ok() {
+        // A root/DAC-override test account can still read a mode-000 file.
+        return;
+    }
+    let before = fs::metadata(&kept).unwrap();
+    let listed = status(&context).await;
+    assert_eq!(listed["backups"][0]["date"], today.to_string());
+    assert_eq!(listed["backups"][0]["size_bytes"], before.len());
+    assert_eq!(listed["backups"][0]["restorable"], false);
+    assert_eq!(listed["backups"][1]["date"], yesterday.to_string());
+    assert_eq!(listed["backups"][1]["restorable"], true);
+    assert_eq!(
+        Schedule::default()
+            .step(&context.state, today, Timestamp::now())
+            .await,
+        Step::Failed
+    );
+    assert_eq!(fs::metadata(&kept).unwrap().ino(), before.ino());
+    assert!(context.state.automatic_backups.last_failure().is_some());
+}
+
 #[tokio::test]
 async fn a_backup_this_version_cannot_restore_does_not_count_as_todays() {
     let context = TestContext::new();

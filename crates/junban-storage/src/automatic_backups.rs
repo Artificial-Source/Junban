@@ -120,14 +120,17 @@ fn regular(metadata: &cap_std::fs::Metadata) -> bool {
     metadata.is_file()
 }
 
-fn entries(directory: &Dir) -> io::Result<impl Iterator<Item = io::Result<Date>>> {
+fn entries(
+    directory: &Dir,
+) -> io::Result<impl Iterator<Item = io::Result<(Date, cap_std::fs::Metadata)>>> {
     Ok(directory.entries()?.filter_map(|entry| {
-        let dated = || -> io::Result<Option<Date>> {
+        let dated = || -> io::Result<Option<(Date, cap_std::fs::Metadata)>> {
             let entry = entry?;
             let Some(date) = entry.file_name().to_str().and_then(backup_date) else {
                 return Ok(None);
             };
-            Ok(regular(&entry.metadata()?).then_some(date))
+            let metadata = entry.metadata()?;
+            Ok(regular(&metadata).then_some((date, metadata)))
         };
         dated().transpose()
     }))
@@ -167,15 +170,18 @@ fn compatible(file: &mut File) -> io::Result<bool> {
     }
 }
 
+fn entry_compatibility(directory: &Dir, date: Date) -> io::Result<Option<bool>> {
+    open_entry(directory, date)?
+        .map(|mut file| compatible(&mut file))
+        .transpose()
+}
+
 /// Whether this day's file has a compatible frame; a read failure is not a reason to replace it.
 pub fn has_compatible_automatic_backup(profile: &Path, date: Date) -> io::Result<bool> {
     let Some(directory) = backup_directory(profile, false)? else {
         return Ok(false);
     };
-    let Some(mut file) = open_entry(&directory, date)? else {
-        return Ok(false);
-    };
-    compatible(&mut file)
+    Ok(entry_compatibility(&directory, date)?.unwrap_or(false))
 }
 
 /// The kept automatic backups, newest day first.
@@ -184,17 +190,26 @@ pub fn list_automatic_backups(profile_dir: &Path) -> io::Result<Vec<AutomaticBac
         return Ok(Vec::new());
     };
     let mut backups = Vec::new();
-    for date in entries(&directory)? {
-        let date = date?;
-        let Some(mut file) = open_entry(&directory, date)? else {
-            continue;
+    for entry in entries(&directory)? {
+        let (date, metadata) = match entry {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
         };
-        let metadata = file.metadata()?;
+        // The listing can use directory-entry metadata even when the file cannot
+        // be read. Only this display path treats an I/O failure as unavailable.
+        let restorable = match entry_compatibility(&directory, date) {
+            Ok(Some(compatible)) => compatible,
+            Ok(None) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => false,
+        };
         backups.push(AutomaticBackup {
             date,
-            created_at: Timestamp::try_from(metadata.modified()?).map_err(io::Error::other)?,
+            created_at: Timestamp::try_from(metadata.modified()?.into_std())
+                .map_err(io::Error::other)?,
             size_bytes: metadata.len(),
-            restorable: compatible(&mut file)?,
+            restorable,
         });
     }
     backups.sort_unstable_by_key(|backup| Reverse(backup.date));
@@ -225,7 +240,7 @@ pub fn keep_automatic_backup(profile_dir: &Path, backup: StagedFile, date: Date)
             .join(file_name(date)),
         true,
     )?;
-    sync_entries(directory)
+    sync_entries(directory).map_err(crate::uncertain_durability)
 }
 
 /// Drop the oldest backups beyond [`AUTOMATIC_BACKUPS_KEPT`], after `date` was kept.
@@ -240,7 +255,9 @@ pub fn rotate_automatic_backups(profile_dir: &Path, date: Date) -> io::Result<()
     files
         .dates
         .sort_unstable_by_key(|day| (*day > date, Reverse(*day)));
-    files.remove_after(AUTOMATIC_BACKUPS_KEPT).map(|_| ())
+    files
+        .remove_after(AUTOMATIC_BACKUPS_KEPT, sync_entries)
+        .map(|_| ())
 }
 
 /// A set of canonical regular entries, scoped to the directory we enumerated.
@@ -254,39 +271,59 @@ impl AutomaticBackupRemoval {
         let Some(directory) = backup_directory(profile, false)? else {
             return Ok(None);
         };
-        let dates = entries(&directory)?.collect::<io::Result<_>>()?;
+        let dates = entries(&directory)?
+            .map(|entry| entry.map(|(date, _)| date))
+            .collect::<io::Result<_>>()?;
         Ok(Some(Self { directory, dates }))
     }
 
     pub fn remove_all(self) -> io::Result<usize> {
-        self.remove_after(0)
+        self.remove_after(0, sync_entries)
     }
 
-    fn remove_after(self, kept: usize) -> io::Result<usize> {
+    fn remove_after(
+        self,
+        kept: usize,
+        sync: impl FnOnce(Dir) -> io::Result<()>,
+    ) -> io::Result<usize> {
         let mut removed = 0;
         let result = self.dates.into_iter().skip(kept).try_for_each(|date| {
             self.directory.remove_file(file_name(date))?;
             removed += 1;
             Ok::<(), io::Error>(())
         });
-        if removed != 0 {
-            sync_entries(self.directory)?;
-        }
-        result.map(|()| removed).map_err(|error| {
+        let noun = if removed == 1 { "backup" } else { "backups" };
+        let result = result.map(|()| removed).map_err(|error| {
             io::Error::new(
                 error.kind(),
-                format!("removed {removed} automatic backups before cleanup failed: {error}"),
+                format!(
+                    "removed {removed} automatic {noun} before cleanup failed: {}",
+                    error.kind()
+                ),
             )
-        })
+        });
+        if removed != 0
+            && let Err(flush) = sync(self.directory)
+        {
+            let progress = match &result {
+                Ok(_) => format!("removed {removed} automatic {noun}"),
+                Err(partial) => partial.to_string(),
+            };
+            return Err(crate::uncertain_durability(io::Error::new(
+                flush.kind(),
+                format!(
+                    "{progress}; backup directory flush failed: {}",
+                    flush.kind()
+                ),
+            )));
+        }
+        result
     }
 }
 
 fn sync_entries(directory: Dir) -> io::Result<()> {
     #[cfg(unix)]
-    directory
-        .into_std_file()
-        .sync_all()
-        .map_err(crate::uncertain_durability)?;
+    directory.into_std_file().sync_all()?;
     #[cfg(not(unix))]
     drop(directory);
     Ok(())
@@ -319,6 +356,23 @@ fn check_room(database_bytes: u64, available_bytes: u64) -> io::Result<()> {
     ))
 }
 
+/// Copy only the validated frame. Probe for growth without writing its extra bytes.
+fn copy_checked_frame(
+    mut source: impl Read,
+    mut destination: impl io::Write,
+    len: u64,
+) -> io::Result<()> {
+    if io::copy(&mut (&mut source).take(len), &mut destination)? != len
+        || source.read(&mut [0])? != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "backup length changed during copy",
+        ));
+    }
+    Ok(())
+}
+
 /// A private staged copy of the automatic backup for `date`, or `None` if there is none.
 ///
 /// Restore consumes and deletes its input, so it works on a copy and the kept backup stays.
@@ -339,12 +393,7 @@ pub fn copy_automatic_backup_for_restore(
     let copy = create_owner_private_file(&path)?;
     let staged = StagedFile::new(path, len);
     let mut copy = copy; // Close before staged cleanup on error.
-    if io::copy(&mut (&mut source).take(len), &mut copy)? != len || source.read(&mut [0])? != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "backup length changed during copy",
-        ));
-    }
+    copy_checked_frame(source, &mut copy, len)?;
     copy.sync_all()?;
     Ok(Some(staged))
 }
@@ -501,6 +550,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_file_that_grows_during_restore_copy_is_rejected_without_staging_its_tail() {
+        struct GrowingFile {
+            source: File,
+            append: Option<File>,
+        }
+        impl Read for GrowingFile {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                let count = self.source.read(buffer)?;
+                if let Some(mut append) = self.append.take() {
+                    io::Write::write_all(&mut append, b"extra bytes")?;
+                }
+                Ok(count)
+            }
+        }
+        let profile = Profile::new();
+        let bytes = framed(CURRENT_SCHEMA_VERSION);
+        let staged = profile.staged(&bytes);
+        let mut source = File::open(staged.path()).unwrap();
+        let len = read_backup_frame(&mut source).unwrap().len;
+        source.rewind().unwrap();
+        let append = Some(
+            fs::OpenOptions::new()
+                .append(true)
+                .open(staged.path())
+                .unwrap(),
+        );
+        let mut destination = Vec::new();
+        let error =
+            copy_checked_frame(GrowingFile { source, append }, &mut destination, len).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            destination, bytes,
+            "extra source bytes must never be staged"
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn publication_pins_the_directory_name_until_its_handle_closes() {
@@ -629,26 +715,53 @@ mod tests {
     }
 
     #[test]
-    fn partial_cleanup_reports_what_was_removed_and_keeps_unremovable_entries() {
-        let profile = Profile::new();
-        let mut files = {
-            profile.keep("first", date(2026, 8, 1));
-            profile.keep("second", date(2026, 8, 2));
-            AutomaticBackupRemoval::collect(&profile.0)
+    fn cleanup_flushes_successful_unlinks_even_on_partial_failure_and_reports_both_results() {
+        for partial in [false, true] {
+            let profile = Profile::new();
+            let first = date(2026, 8, 1);
+            let second = date(2026, 8, 2);
+            profile.keep("first", first);
+            profile.keep("second", second);
+            let mut files = AutomaticBackupRemoval::collect(&profile.0)
                 .unwrap()
-                .unwrap()
-        };
-        files.dates.sort_unstable();
-        let changed = profile
-            .0
-            .join(AUTOMATIC_BACKUPS_DIR)
-            .join(file_name(files.dates[1]));
-        fs::remove_file(&changed).unwrap();
-        fs::create_dir(&changed).unwrap();
-        let error = files.remove_all().unwrap_err();
-        assert!(error.to_string().contains("removed 1 automatic backups"));
-        assert!(changed.is_dir());
-        assert!(profile.dates().is_empty());
+                .unwrap();
+            files.dates.sort_unstable();
+            let changed = profile
+                .0
+                .join(AUTOMATIC_BACKUPS_DIR)
+                .join(file_name(second));
+            if partial {
+                fs::remove_file(&changed).unwrap();
+                fs::create_dir(&changed).unwrap();
+            }
+            let error = files
+                .remove_after(0, |directory| {
+                    assert_eq!(
+                        directory
+                            .symlink_metadata(file_name(first))
+                            .unwrap_err()
+                            .kind(),
+                        io::ErrorKind::NotFound
+                    );
+                    assert_eq!(changed.is_dir(), partial);
+                    assert!(entries(&directory)?.next().is_none());
+                    Err(io::Error::from(io::ErrorKind::StorageFull))
+                })
+                .unwrap_err();
+            assert!(crate::durability_uncertain(&error));
+            let message = error.to_string();
+            let progress = if partial {
+                "removed 1 automatic backup before cleanup failed"
+            } else {
+                "removed 2 automatic backups"
+            };
+            assert!(message.contains(progress), "{message}");
+            assert!(
+                message.contains("backup directory flush failed"),
+                "{message}"
+            );
+            assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+        }
     }
 
     #[test]

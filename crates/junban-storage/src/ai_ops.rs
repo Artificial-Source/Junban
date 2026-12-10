@@ -2024,6 +2024,99 @@ pub(crate) fn upsert_ai_run_state(
     })
 }
 
+/// Keep the existing independently replayable receipts, but admit their sequence only once.
+pub(crate) fn prepare_ai_chat(
+    connection: &mut Connection,
+    run: AiRunState,
+    setup: junban_app::AiChatSetup,
+    now: Timestamp,
+) -> Result<junban_app::AiResponseSnapshot, RepositoryError> {
+    ensure_ai_response_current(connection, run.run_id)?;
+    let mut newly_committed = false;
+    let cancel = match setup {
+        junban_app::AiChatSetup::UserTurn {
+            user_message_id,
+            user_operation_id,
+            assistant_operation_id,
+            run_operation_id,
+            message,
+            focused_task_id,
+            mode,
+        } => {
+            let mut content = AiMessageContent::text(message).map_err(validation)?;
+            content.focused_task_id = focused_task_id;
+            newly_committed = upsert_ai_message(
+                connection,
+                user_operation_id,
+                user_message_id,
+                run.session_id,
+                run.turn_id,
+                AiMessageRole::User,
+                AiMessageStatus::Completed,
+                content,
+                now,
+            )?
+            .newly_committed;
+            if !matches!(mode, junban_app::AiChatTurnMode::VerifyUserReceipt) {
+                newly_committed |= upsert_ai_message(
+                    connection,
+                    assistant_operation_id,
+                    run.assistant_message_id,
+                    run.session_id,
+                    run.turn_id,
+                    AiMessageRole::Assistant,
+                    AiMessageStatus::Streaming,
+                    AiMessageContent::text("").map_err(validation)?,
+                    now,
+                )?
+                .newly_committed;
+                newly_committed |=
+                    upsert_ai_run_state(connection, run_operation_id, run.clone(), now)?
+                        .newly_committed;
+            }
+            match mode {
+                junban_app::AiChatTurnMode::RecoverPartial {
+                    cancel_operation_id,
+                } => Some(cancel_operation_id),
+                junban_app::AiChatTurnMode::Start
+                | junban_app::AiChatTurnMode::VerifyUserReceipt => None,
+            }
+        }
+        junban_app::AiChatSetup::CancelInactive { operation_id } => Some(operation_id),
+    };
+    if let Some(cancel) = cancel {
+        let assistant =
+            get_ai_message(connection, run.assistant_message_id).map_err(|error| match error {
+                RepositoryError::NotFound => RepositoryError::Conflict,
+                other => other,
+            })?;
+        if assistant.session_id != run.session_id
+            || assistant.turn_id != run.turn_id
+            || assistant.role != AiMessageRole::Assistant
+            || assistant.status != AiMessageStatus::Streaming
+        {
+            return Err(RepositoryError::Conflict);
+        }
+        newly_committed |= cancel_ai_response(
+            connection,
+            cancel,
+            run.assistant_message_id,
+            run.session_id,
+            run.turn_id,
+            run.run_id,
+            run.generation,
+            assistant.content,
+            now,
+        )?
+        .newly_committed;
+    }
+    Ok(junban_app::AiResponseSnapshot {
+        assistant_message: get_ai_message(connection, run.assistant_message_id)?,
+        run: get_ai_run_state(connection, run.run_id)?,
+        newly_committed,
+    })
+}
+
 fn preserve_briefing_date(
     connection: &Connection,
     assistant_message_id: AiMessageId,

@@ -296,7 +296,7 @@ fn map_decision_error(error: ApprovalDecisionError, request_id: &RequestId) -> A
         ApprovalDecisionError::ApprovedButIncomplete => ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "ai_approval_incomplete",
-            "Your approval was saved, but the action could not finish. Check its status before retrying.",
+            "Your approval was saved. The action's outcome is not confirmed. Check its status before retrying.",
             false,
             request_id,
         ),

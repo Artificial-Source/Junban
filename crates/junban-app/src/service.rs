@@ -1801,6 +1801,17 @@ where
             .map_err(AppError::from)
     }
 
+    pub async fn prepare_ai_chat(
+        &self,
+        run: AiRunState,
+        setup: crate::AiChatSetup,
+    ) -> Result<crate::AiResponseSnapshot, AppError> {
+        self.repository
+            .prepare_ai_chat(run, setup, Timestamp::now())
+            .await
+            .map_err(AppError::from)
+    }
+
     pub async fn reserve_daily_ai_response(
         &self,
         operation_id: OperationId,
@@ -3887,6 +3898,14 @@ mod tests {
                 .unwrap()
                 .push("ensure_ai_response_current");
             Box::pin(async { Ok(()) })
+        }
+        fn prepare_ai_chat(
+            &self,
+            _: AiRunState,
+            _: crate::AiChatSetup,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, crate::AiResponseSnapshot> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn reserve_daily_ai_response(
             &self,

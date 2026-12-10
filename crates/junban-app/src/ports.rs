@@ -818,6 +818,13 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
     /// Fail closed when a run was tombstoned by a later history rewrite.
     fn ensure_ai_response_current(&self, run_id: AiRunId) -> RepositoryFuture<'_, ()>;
 
+    fn prepare_ai_chat(
+        &self,
+        run: AiRunState,
+        setup: crate::AiChatSetup,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, crate::AiResponseSnapshot>;
+
     fn reserve_daily_ai_response(
         &self,
         operation_id: OperationId,

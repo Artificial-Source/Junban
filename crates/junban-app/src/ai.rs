@@ -256,6 +256,30 @@ pub struct UpsertAiRunStateRequest {
     pub state: AiRunState,
 }
 
+#[derive(Debug)]
+pub enum AiChatTurnMode {
+    VerifyUserReceipt,
+    Start,
+    RecoverPartial { cancel_operation_id: OperationId },
+}
+
+/// Reserve the ordinary chat receipts, or reconcile an inactive run without provider I/O.
+#[derive(Debug)]
+pub enum AiChatSetup {
+    UserTurn {
+        user_message_id: AiMessageId,
+        user_operation_id: OperationId,
+        assistant_operation_id: OperationId,
+        run_operation_id: OperationId,
+        message: String,
+        focused_task_id: Option<TaskId>,
+        mode: AiChatTurnMode,
+    },
+    CancelInactive {
+        operation_id: OperationId,
+    },
+}
+
 /// Deterministic identities and caller input for one assistant-only daily reservation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReserveDailyAiResponseRequest {
@@ -282,13 +306,31 @@ pub struct RewriteAiResponseRequest {
     pub generation: u64,
 }
 
-/// Durable response seed returned by daily reservation and suffix rewrite transactions.
+/// Durable messages and run returned by a response setup or recovery command.
 #[derive(Debug, Clone)]
 pub struct PreparedAiResponse {
     pub mutation: CommittedMutation,
     pub user_message: Option<AiMessage>,
     pub assistant_message: AiMessage,
     pub run: AiRunState,
+}
+
+/// The durable state needed to stream a new response or replay a recovered one.
+#[derive(Debug)]
+pub struct AiResponseSnapshot {
+    pub assistant_message: AiMessage,
+    pub run: AiRunState,
+    pub newly_committed: bool,
+}
+
+impl From<PreparedAiResponse> for AiResponseSnapshot {
+    fn from(value: PreparedAiResponse) -> Self {
+        Self {
+            assistant_message: value.assistant_message,
+            run: value.run,
+            newly_committed: value.mutation.newly_committed,
+        }
+    }
 }
 
 /// Atomically cancel one reserved assistant response and its exact durable run.

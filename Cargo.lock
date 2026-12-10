@@ -2874,6 +2874,7 @@ dependencies = [
  "clap",
  "fs4",
  "junban-cli",
+ "junban-domain",
  "junban-server",
  "junban-storage",
  "reqwest",

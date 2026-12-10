@@ -46,6 +46,8 @@ mod sse;
 #[cfg(test)]
 #[path = "../../../tests/support/temp_dir.rs"]
 mod temp_dir;
+#[cfg(all(test, unix))]
+mod test_executable;
 
 use std::{
     collections::{HashMap, HashSet},

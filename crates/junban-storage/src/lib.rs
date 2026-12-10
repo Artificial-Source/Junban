@@ -83,7 +83,7 @@ use junban_plugin_sdk::private_body_types::{
 };
 use rusqlite::Connection;
 use thiserror::Error;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 const DATABASE_FILE: &str = "junban.sqlite3";
 const LOCK_FILE: &str = "profile.lock";
@@ -1100,6 +1100,7 @@ pub struct SqliteRepository {
 struct Worker {
     _lock: ProfileLock,
     commit_subscribers: Arc<tx::CommitSubscribers>,
+    backup_changes: watch::Sender<()>,
     sender: Mutex<Option<tokio::sync::mpsc::Sender<Command>>>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -1184,6 +1185,8 @@ impl SqliteRepository {
         let (sender, receiver) = tokio::sync::mpsc::channel(WORKER_QUEUE_CAPACITY);
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
         let commit_subscribers = Arc::new(tx::CommitSubscribers::default());
+        let backup_changes = watch::Sender::new(());
+        let scheduler_wake = backup_changes.clone();
         let live_subscribers = Arc::clone(&commit_subscribers);
         let join = thread::Builder::new()
             .name("junban-sqlite".to_owned())
@@ -1213,7 +1216,13 @@ impl SqliteRepository {
                         match startup {
                             Ok(package_store) => {
                                 let _ = ready_sender.send(Ok(()));
-                                run_worker(&mut connection, profile_dir, package_store, receiver);
+                                run_worker(
+                                    &mut connection,
+                                    profile_dir,
+                                    package_store,
+                                    receiver,
+                                    scheduler_wake,
+                                );
                             }
                             Err(error) => {
                                 let _ = ready_sender.send(Err(error.to_string()));
@@ -1231,6 +1240,7 @@ impl SqliteRepository {
                 worker: Arc::new(Worker {
                     _lock: lock,
                     commit_subscribers,
+                    backup_changes,
                     sender: Mutex::new(Some(sender)),
                     join: Mutex::new(Some(join)),
                 }),
@@ -1244,6 +1254,24 @@ impl SqliteRepository {
                 Err(OpenError::Database(error.to_string()))
             }
         }
+    }
+
+    /// Owner-local scheduling state, not a portable user preference.
+    pub fn automatic_backup_policy(
+        &self,
+        today: Date,
+    ) -> RepositoryFuture<'_, (bool, Option<Date>)> {
+        self.request(move |reply| Command::AutomaticBackupPolicy { today, reply })
+    }
+
+    /// Subscribe before starting the timer. Only committed changes to the daily
+    /// backup switch or the current deletion decision wake the scheduler.
+    pub fn automatic_backup_changes(&self) -> watch::Receiver<()> {
+        self.worker.backup_changes.subscribe()
+    }
+
+    pub fn skip_automatic_backup_on(&self, date: Date) -> RepositoryFuture<'_, ()> {
+        self.request(move |reply| Command::SkipAutomaticBackup { date, reply })
     }
 
     fn request<T>(
@@ -3897,6 +3925,14 @@ enum Command {
         temporal: TemporalContext,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
+    AutomaticBackupPolicy {
+        today: Date,
+        reply: oneshot::Sender<Result<(bool, Option<Date>), RepositoryError>>,
+    },
+    SkipAutomaticBackup {
+        date: Date,
+        reply: oneshot::Sender<Result<(), RepositoryError>>,
+    },
     GetSettings {
         reply: oneshot::Sender<Result<AppSettings, RepositoryError>>,
     },
@@ -4243,6 +4279,7 @@ fn run_worker(
     profile_dir: PathBuf,
     package_store: Option<PluginPackageStore>,
     mut receiver: tokio::sync::mpsc::Receiver<Command>,
+    backup_changes: watch::Sender<()>,
 ) {
     let mut plugin_query_keys = package_store
         .as_ref()
@@ -5154,6 +5191,18 @@ fn run_worker(
                     temporal,
                 ));
             }
+            Command::AutomaticBackupPolicy { today, reply } => {
+                let _ = reply.send(settings_ops::automatic_backup_policy(connection, today));
+            }
+            Command::SkipAutomaticBackup { date, reply } => {
+                let result =
+                    settings_ops::skip_automatic_backup_on(connection, date).map(|changed| {
+                        if changed {
+                            backup_changes.send_replace(());
+                        }
+                    });
+                let _ = reply.send(result);
+            }
             Command::GetSettings { reply } => {
                 let _ = reply.send(settings_ops::get_settings(connection));
             }
@@ -5163,12 +5212,14 @@ fn run_worker(
                 now,
                 reply,
             } => {
-                let _ = reply.send(settings_ops::patch_settings(
-                    connection,
-                    operation_id,
-                    patch,
-                    now,
-                ));
+                let result = settings_ops::patch_settings(connection, operation_id, patch, now)
+                    .map(|(mutation, changed)| {
+                        if changed {
+                            backup_changes.send_replace(());
+                        }
+                        mutation
+                    });
+                let _ = reply.send(result);
             }
             Command::PreviewImport {
                 format,

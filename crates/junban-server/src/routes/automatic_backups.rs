@@ -73,7 +73,6 @@ pub async fn set_automatic_backups(
         .patch_settings(operation_id, patch)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
-    state.automatic_backups.setting_changed();
     status(&state, &request_id).await.map(Json)
 }
 
@@ -94,14 +93,29 @@ pub async fn delete_automatic_backups(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Json<AutomaticBackupsResponse>, ApiError> {
-    // Never while a backup is being made or kept: the staging slot is how they exclude each other.
-    let _staging = staged_artifact_permit(&state, &request_id).await?;
-    let profile_dir = state.profile_dir.clone();
-    tokio::task::spawn_blocking(move || delete_kept_backups(&profile_dir))
+    let staging = staged_artifact_permit(&state, &request_id).await?;
+    let owner = state.clone();
+    // Disconnecting cannot separate recording the intent from carrying it out.
+    tokio::spawn(async move {
+        let day = owner.automatic_backups.now().date();
+        owner
+            .automatic_backups
+            .repository
+            .skip_automatic_backup_on(day)
+            .await
+            .map_err(std::io::Error::other)?;
+        tokio::task::spawn_blocking(move || {
+            let _staging = staging;
+            let _profile_lock = owner.service;
+            delete_kept_backups(&owner.profile_dir)
+        })
         .await
-        .map_err(std::io::Error::other)
-        .and_then(|deleted| deleted)
-        .map_err(|_| storage_error(&request_id, "could not delete the automatic backups"))?;
+        .map_err(std::io::Error::other)?
+    })
+    .await
+    .map_err(std::io::Error::other)
+    .and_then(|deleted| deleted)
+    .map_err(|_| storage_error(&request_id, "could not delete the automatic backups"))?;
     status(&state, &request_id).await.map(Json)
 }
 

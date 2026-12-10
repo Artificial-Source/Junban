@@ -615,6 +615,11 @@ fn validate_payload(
         return Err(invalid_backup());
     }
 
+    // Portable backups have exactly one settings row. Never admit local scheduling
+    // state from an uploaded database, even if the value happens to be well formed.
+    if table_count(connection, "app_settings")? != 1 {
+        return Err(invalid_backup());
+    }
     validate_authoritative_rows(connection).map_err(|_| invalid_backup())?;
     let inventory = read_inventory(connection).map_err(|_| invalid_backup())?;
     if inventory.task_count != manifest.task_count
@@ -815,22 +820,26 @@ fn validate_settings_rows(tx: &Transaction<'_>) -> Result<(), RepositoryError> {
         .prepare("SELECT key, value_json, updated_at FROM app_settings ORDER BY key")
         .map_err(storage_error)?;
     let mut rows = statement.query([]).map_err(storage_error)?;
-    let mut count = 0usize;
+    let mut found_settings = false;
     while let Some(row) = rows.next().map_err(storage_error)? {
-        count += 1;
         let key: String = row.get(0).map_err(storage_error)?;
         let json: String = row.get(1).map_err(storage_error)?;
         let updated_at: String = row.get(2).map_err(storage_error)?;
+        updated_at.parse::<Timestamp>().map_err(storage_error)?;
+        if key == crate::settings_ops::SKIPPED_BACKUP_DATE {
+            serde_json::from_str::<jiff::civil::Date>(&json).map_err(storage_error)?;
+            continue;
+        }
         if key != SETTINGS_KEY {
             return Err(RepositoryError::Storage("unknown settings row".to_owned()));
         }
         let settings: AppSettings = serde_json::from_str(&json).map_err(storage_error)?;
         settings.validate().map_err(crate::helpers::validation)?;
-        updated_at.parse::<Timestamp>().map_err(storage_error)?;
+        found_settings = true;
     }
-    if count != 1 {
+    if !found_settings {
         return Err(RepositoryError::Storage(
-            "settings_json must be the only settings row".to_owned(),
+            "settings_json row missing".to_owned(),
         ));
     }
     Ok(())
@@ -2628,6 +2637,13 @@ fn validate_post_image(post: &crate::ops_types::PostImage) -> Result<(), Reposit
 }
 
 fn normalize_runtime_state(connection: &Connection) -> Result<(), RepositoryError> {
+    // A delete decision is local to the backups kept on this computer, not exported state.
+    connection
+        .execute(
+            "DELETE FROM app_settings WHERE key = ?1",
+            [crate::settings_ops::SKIPPED_BACKUP_DATE],
+        )
+        .map_err(storage_error)?;
     connection
         .execute(
             "UPDATE reminder_occurrences

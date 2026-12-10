@@ -3,6 +3,8 @@
  */
 import { createContext, useContext, useId, type ReactNode } from "react";
 import { Check } from "lucide-react";
+import { switchKnobClass, switchTrackClass } from "../../components/switchStyles";
+import { colorName } from "../../lib/colorNames";
 
 interface SettingRowContextValue {
   controlId: string;
@@ -54,7 +56,7 @@ export function SettingsSegmentedControl<T extends string>({
             />
             <label
               htmlFor={optionId}
-              className="block cursor-pointer rounded-md px-3 py-1.5 text-sm text-on-surface-secondary transition-colors hover:text-on-surface peer-checked:bg-surface peer-checked:text-on-surface peer-checked:shadow-sm peer-checked:ring-1 peer-checked:ring-accent-action peer-focus-visible:outline-2 peer-focus-visible:outline-solid peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus peer-focus-visible:ring-2 peer-focus-visible:ring-focus peer-focus-visible:ring-offset-1 peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+              className="block cursor-pointer rounded-md px-3 py-1.5 text-sm text-on-surface-secondary transition-colors hover:text-on-surface peer-checked:bg-surface peer-checked:text-on-surface peer-checked:shadow-sm peer-checked:ring-1 peer-checked:ring-accent-action peer-checked:forced-colors:outline-2 peer-checked:forced-colors:outline-solid peer-checked:forced-colors:-outline-offset-2 peer-focus-visible:outline-2 peer-focus-visible:outline-solid peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus peer-focus-visible:ring-2 peer-focus-visible:ring-focus peer-focus-visible:ring-offset-1 peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
             >
               {opt.label}
             </label>
@@ -94,7 +96,7 @@ export function ColorSwatchPicker({
                 name={generatedName}
                 value={color}
                 checked={value.toLowerCase() === color.toLowerCase()}
-                aria-label={`${label} ${color}`}
+                aria-label={`${label} ${colorName(color)}`}
                 onChange={() => onChange(color)}
                 className="peer sr-only"
               />
@@ -221,9 +223,9 @@ export function SettingsToggle({
   return (
     <label
       htmlFor={controlId}
-      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus-within:outline-2 focus-within:outline-solid focus-within:outline-offset-2 focus-within:outline-focus focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 focus-within:ring-offset-surface ${
-        enabled ? "bg-accent-action" : "bg-surface-tertiary"
-      } ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+      className={`${switchTrackClass(enabled)} focus-within:outline-2 focus-within:outline-solid focus-within:outline-offset-2 focus-within:outline-focus focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 focus-within:ring-offset-surface ${
+        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+      }`}
     >
       <input
         id={controlId}
@@ -235,12 +237,7 @@ export function SettingsToggle({
         onChange={onToggle}
         className="peer sr-only"
       />
-      <span
-        aria-hidden="true"
-        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-          enabled ? "translate-x-4.5" : "translate-x-0.5"
-        }`}
-      />
+      <span aria-hidden="true" className={switchKnobClass(enabled)} />
     </label>
   );
 }

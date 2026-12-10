@@ -1886,8 +1886,6 @@ struct HostFixture {
 #[cfg(unix)]
 impl HostFixture {
     fn new(label: &str, config: Value) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
         let root = unique_root(&format!("host-{label}"));
         fs::create_dir_all(&root).expect("host fixture root");
         let config_path = root.join("config.json");
@@ -1899,9 +1897,7 @@ impl HostFixture {
         let executable = root.join("fixture-host");
         let root_literal = serde_json::to_string(root.to_str().expect("utf8 root")).unwrap();
         let script = PYTHON_HOST.replace("__ROOT__", &root_literal);
-        fs::write(&executable, script).expect("write fixture host");
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))
-            .expect("fixture permissions");
+        crate::test_executable::write_executable(&executable, script.as_bytes());
         Self {
             pid_file: root.join("pids"),
             capture_file: root.join("capture.jsonl"),

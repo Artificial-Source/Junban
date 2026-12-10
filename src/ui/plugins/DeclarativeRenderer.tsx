@@ -9,7 +9,6 @@ import type {
   PluginSurface,
   ScalarNamedValue,
   ScalarValue,
-  UiContent,
   UiNode,
   UiTone,
 } from "./types";
@@ -483,9 +482,4 @@ export function collectSurfaceTexts(surface: PluginSurface): string[] {
     }
   }
   return out;
-}
-
-/** Type guard helper for content discrimination in tests. */
-export function isUiContentTag(content: UiContent, tag: UiContent["tag"]): boolean {
-  return content.tag === tag;
 }

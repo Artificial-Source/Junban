@@ -46,7 +46,7 @@ function CopyCodeButton({ code }: { code: string }) {
     <button
       type="button"
       onClick={handleCopy}
-      className="absolute top-2 right-2 p-1 rounded-md bg-surface-secondary/80 text-on-surface-muted hover:text-on-surface hover:bg-surface-secondary opacity-0 group-hover/code:opacity-100 transition-colors"
+      className="absolute top-2 right-2 p-1 rounded-md bg-surface-secondary/80 text-on-surface-muted hover:text-on-surface hover:bg-surface-secondary opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus transition-colors"
       title="Copy code"
       aria-label="Copy code"
     >

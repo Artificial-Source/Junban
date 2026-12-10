@@ -17,7 +17,6 @@ import {
   type InstalledPlugin,
   type PluginCapability,
   type PluginContribution,
-  type PluginGrant,
   type PluginPermission,
   type PluginPermissionScope,
   type PluginSetting,
@@ -25,7 +24,6 @@ import {
   type PluginSurface,
   type PluginMutationResult,
   type PluginInvocationResult,
-  type PublisherTrust,
   type RegistryEntry,
   type RenderedContribution,
   type ScalarNamedValue,
@@ -428,37 +426,6 @@ export function parseSettingDeclarations(raw: unknown): SettingDeclaration[] {
       schema: parseSettingSchema(item.schema),
     };
   });
-}
-
-export function parseGrant(raw: unknown): PluginGrant {
-  if (!isObject(raw)) throw new Error("invalid grant");
-  return {
-    packageGeneration: requireInt(raw.package_generation, "package_generation"),
-    permissionHash: requireString(raw.permission_hash, "permission_hash"),
-    permission: parsePermission(raw.permission),
-    grantedAt: requireString(raw.granted_at, "granted_at"),
-  };
-}
-
-export function parseGrantList(raw: unknown): PluginGrant[] {
-  if (!isObject(raw) || !Array.isArray(raw.grants)) throw new Error("invalid grant list");
-  return raw.grants.map(parseGrant);
-}
-
-export function parsePublisher(raw: unknown): PublisherTrust {
-  if (!isObject(raw)) throw new Error("invalid publisher");
-  return {
-    keyId: requireString(raw.key_id, "key_id"),
-    publicKeyBase64: requireString(raw.public_key_base64, "public_key_base64"),
-    status: requireString(raw.status, "status"),
-    trustedAt: requireString(raw.trusted_at, "trusted_at"),
-    revokedAt: optionalString(raw.revoked_at),
-  };
-}
-
-export function parsePublisherList(raw: unknown): PublisherTrust[] {
-  if (!isObject(raw) || !Array.isArray(raw.publishers)) throw new Error("invalid publisher list");
-  return raw.publishers.map(parsePublisher);
 }
 
 export function parseMutationResult(raw: unknown): PluginMutationResult {

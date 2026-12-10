@@ -39,7 +39,7 @@ BENCH_PATH = ROOT / "scripts/bench-hosted-server.py"
 DOGFOOD_PATH = ROOT / "scripts/run-phase7-plugin-dogfood.py"
 HOST_CHECK_PATH = ROOT / "scripts/check-phase7-sdk-matched-release.py"
 ARTIFACT_CHECKER = ROOT / "scripts/check-phase7-plugin-artifacts.py"
-PROTOCOL_PATH = ROOT / "goals/rust-rewrite/evidence/phase-7-wave-5-protocol.md"
+PROTOCOL_PATH = ROOT / "docs/rust-rewrite/evidence/phase-7-wave-5-protocol.md"
 
 PROTOCOL = "junban-phase7-wave5-integrated-performance-v1"
 SCHEMA_VERSION = 3

@@ -28,7 +28,7 @@ export const ToolResultPlain = memo(function ToolResultPlain({
         <span className="text-xs font-medium text-on-surface-secondary">
           {result.tool.replace(/_/g, " ")}
         </span>
-        <span className="ml-auto text-[10px] uppercase tracking-wide text-on-surface-muted">
+        <span className="ml-auto text-[0.625rem] uppercase tracking-wide text-on-surface-muted">
           {staleReplan ? "stale" : result.outcome}
           {result.truncated ? " · truncated" : ""}
         </span>

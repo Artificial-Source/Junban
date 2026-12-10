@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { FileStack, Pencil, Plus, Trash2 } from "lucide-react";
 import type { TagDto, TemplateDto } from "../api/client";
 import { useCatalogMutations } from "../hooks/useCatalogMutations";
 import { formatRecurrenceLabel } from "../lib/recurrence";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { RecurrencePicker } from "./RecurrencePicker";
+
+const FIELDS_REQUIRED = "Name and title are required.";
 
 interface TemplatesSectionProps {
   templates: TemplateDto[];
@@ -76,7 +78,7 @@ export function TemplatesSection({ templates, tags }: TemplatesSectionProps) {
     const name = form.name.trim();
     const title = form.title.trim();
     if (!name || !title) {
-      setError("Name and title are required.");
+      setError(FIELDS_REQUIRED);
       return;
     }
     setPending(true);
@@ -260,12 +262,21 @@ function TemplateForm({
 }) {
   const [choosingRepeat, setChoosingRepeat] = useState(false);
   const repeatTrigger = useRef<HTMLButtonElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const errorId = useId();
   const availableTags = tags.filter((tag) => !form.tagNames.includes(tag.name));
+  const missingFields = error === FIELDS_REQUIRED;
+  const nameInvalid = missingFields && !form.name.trim();
+  const titleInvalid = missingFields && !form.title.trim();
 
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        // Send focus to the first empty required field; onSubmit then reports the error.
+        if (!form.name.trim()) nameInput.current?.focus();
+        else if (!form.title.trim()) titleInput.current?.focus();
         onSubmit();
       }}
       className="mb-4 p-4 border border-accent-action/30 rounded-lg bg-surface space-y-3"
@@ -282,12 +293,15 @@ function TemplateForm({
           Name
         </label>
         <input
+          ref={nameInput}
           id="template-name"
           type="text"
           value={form.name}
           onChange={(e) => onChange({ ...form, name: e.target.value })}
           placeholder="e.g., Bug Report"
           required
+          aria-invalid={nameInvalid || undefined}
+          aria-describedby={nameInvalid ? errorId : undefined}
           autoFocus
           disabled={pending}
           className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
@@ -302,12 +316,15 @@ function TemplateForm({
           Title Template
         </label>
         <input
+          ref={titleInput}
           id="template-title"
           type="text"
           value={form.title}
           onChange={(e) => onChange({ ...form, title: e.target.value })}
           placeholder={"e.g., Fix: {{issue}}"}
           required
+          aria-invalid={titleInvalid || undefined}
+          aria-describedby={titleInvalid ? errorId : undefined}
           disabled={pending}
           className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-surface text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
         />
@@ -435,7 +452,7 @@ function TemplateForm({
       </div>
 
       {error && (
-        <p role="alert" className="text-xs text-error">
+        <p id={errorId} role="alert" className="text-xs text-error">
           {error}
         </p>
       )}
@@ -451,7 +468,7 @@ function TemplateForm({
         </button>
         <button
           type="submit"
-          disabled={pending || !form.name.trim() || !form.title.trim()}
+          disabled={pending}
           className="px-4 py-1.5 text-sm bg-accent-action text-on-accent-action rounded-lg hover:bg-accent-action-hover disabled:opacity-50 transition-colors"
         >
           {pending ? "Saving…" : isEdit ? "Update" : "Create"}

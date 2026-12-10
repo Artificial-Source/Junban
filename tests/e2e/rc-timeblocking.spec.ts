@@ -138,3 +138,44 @@ test("focus uses the recurring occurrence’s actual remaining time across the N
     await server.cleanup();
   }
 });
+
+test("scheduling without dragging uses visible, keyboard-operable controls", async ({
+  page,
+  request,
+}) => {
+  const server = await startServer({ seed: false });
+  try {
+    const created = await request.post(`${server.baseUrl}/api/v1/tasks`, {
+      headers: {
+        Authorization: `Bearer ${server.token}`,
+        Origin: server.baseUrl,
+        "Idempotency-Key": randomUUID(),
+      },
+      data: { title: "Fold the tarp", priority: 2 },
+    });
+    expect(created.status()).toBe(201);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/timeblocking"));
+    const sidebar = page.getByTestId("timeblocking-task-sidebar");
+    const schedule = sidebar.getByRole("button", { name: "Add Fold the tarp to the schedule" });
+    const addSlot = page.getByRole("button", { name: "Add slot", exact: true });
+    // Visually hidden buttons still have a 1px box; real targets are at least 24px.
+    for (const control of [schedule, addSlot]) {
+      const box = await control.boundingBox();
+      expect(box?.width).toBeGreaterThanOrEqual(24);
+      expect(box?.height).toBeGreaterThanOrEqual(24);
+    }
+
+    await schedule.click();
+    const editor = page.getByRole("dialog");
+    await expect(editor).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeHidden();
+
+    await sidebar.getByRole("button", { name: "Fold the tarp", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog", { name: "Task: Fold the tarp" })).toBeVisible();
+  } finally {
+    await server.cleanup();
+  }
+});

@@ -1421,10 +1421,10 @@ impl ServerState {
 
     /// Drain the plugin graph and join its event driver. Safe for repeated calls.
     #[cfg(feature = "plugin-sdk")]
-    pub async fn shutdown_plugin_runtime(&self) {
-        let worker = {
+    pub async fn shutdown_plugin_runtime(&self) -> Result<(), plugin_runtime::PluginRuntimeError> {
+        let (drained, worker) = {
             let _transition = self.plugin_reconfigure.lock().await;
-            let _ = self.plugin_runtime.shutdown().await;
+            let drained = self.plugin_runtime.shutdown().await;
             let worker = self
                 .plugin_event_worker
                 .lock()
@@ -1433,7 +1433,7 @@ impl ServerState {
             if let Some(worker) = &worker {
                 worker.cancel.cancel();
             }
-            worker
+            (drained, worker)
         };
         if let Some(mut worker) = worker
             && tokio::time::timeout(Duration::from_secs(2), &mut worker.handle)
@@ -1443,6 +1443,7 @@ impl ServerState {
             worker.handle.abort();
             let _ = worker.handle.await;
         }
+        drained
     }
 
     /// Synchronously close AI and cloud-speech admission and cancel all provider work.

@@ -9575,7 +9575,7 @@ async fn install_enabled_pomodoro_plugin(context: &TestContext) -> u64 {
 async fn plugin_worker_retries_a_due_plugin_without_an_unrelated_event() {
     let context = TestContext::new();
     install_enabled_pomodoro_plugin(&context).await;
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
     // Reopen-shaped persisted state: a prior activation failed and its
     // deadline elapsed with no clients and no more task mutations.
     let due = Timestamp::now()
@@ -9609,7 +9609,7 @@ async fn plugin_worker_retries_a_due_plugin_without_an_unrelated_event() {
     let (_, plugin) = get_json(&context, "/api/v1/plugins/pomodoro").await;
     assert_eq!(plugin["runtime_state"], "active");
     assert!(plugin["next_retry_at"].is_null());
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
 }
 
 #[cfg(all(feature = "plugin-sdk", unix))]
@@ -9845,7 +9845,7 @@ async fn core_requests_run_while_plugin_startup_is_pending() {
     assert!(!startup.is_finished());
     drop(gate);
     startup.await.unwrap();
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
 }
 
 #[cfg(feature = "plugin-sdk")]
@@ -9857,7 +9857,7 @@ async fn dormant_plugin_startup_owns_no_event_worker_and_shutdown_remains_empty(
     assert!(!context.state.plugin_event_worker_is_running());
     assert_eq!(context.state.plugin_event_worker_starts(), 0);
 
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
     assert!(!context.state.plugin_event_worker_is_running());
 }
 
@@ -9928,7 +9928,7 @@ async fn first_enable_route_lazily_starts_one_durable_event_worker() {
     assert!(context.state.plugin_event_worker_is_running());
     assert_eq!(context.state.plugin_event_worker_starts(), starts);
 
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
     assert!(!context.state.plugin_event_worker_is_running());
     assert_eq!(context.state.plugin_event_worker_starts(), starts);
 }

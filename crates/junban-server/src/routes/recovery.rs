@@ -429,7 +429,13 @@ async fn restore_owned_profile(
     }
 
     #[cfg(feature = "plugin-sdk")]
-    state.shutdown_plugin_runtime().await;
+    state.shutdown_plugin_runtime().await.map_err(|_| ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "maintenance_plugin_unavailable",
+        "restore stopped before replacing the workspace because plugins could not shut down cleanly; restart Junban before trying again",
+        false,
+        request_id,
+    ))?;
 
     if !state
         .quiesce_streams(deadline.saturating_duration_since(tokio::time::Instant::now()))

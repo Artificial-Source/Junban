@@ -1468,7 +1468,7 @@ where
     pub async fn reserve_restore(
         &self,
         candidate: StagedFile,
-    ) -> Result<crate::ReservedRestore, AppError> {
+    ) -> Result<crate::ReservedRestore<'_>, AppError> {
         self.repository
             .reserve_restore(candidate)
             .await
@@ -3661,7 +3661,7 @@ mod tests {
         fn reserve_restore(
             &self,
             _: StagedFile,
-        ) -> crate::RepositoryFuture<'_, crate::ReservedRestore> {
+        ) -> crate::RepositoryFuture<'_, crate::ReservedRestore<'_>> {
             self.calls.lock().unwrap().push("reserve_restore");
             Box::pin(async {
                 Err(RepositoryError::Storage(

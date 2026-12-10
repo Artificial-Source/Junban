@@ -3019,11 +3019,11 @@ impl Repository for SqliteRepository {
     fn reserve_restore(
         &self,
         candidate: StagedFile,
-    ) -> RepositoryFuture<'_, junban_app::ReservedRestore> {
+    ) -> RepositoryFuture<'_, junban_app::ReservedRestore<'_>> {
         let slot = self.reserve_command_slot();
         Box::pin(async move {
             let slot = slot.await?;
-            let cutover: junban_app::ReservedRestore =
+            let cutover: junban_app::ReservedRestore<'_> =
                 Box::pin(dispatch_reserved(slot, move |reply| {
                     Command::RestoreBackup { candidate, reply }
                 }));

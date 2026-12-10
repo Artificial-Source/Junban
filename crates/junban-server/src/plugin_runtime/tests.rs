@@ -6663,7 +6663,7 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
                 .count(),
             1
         );
-        state.shutdown_plugin_runtime().await;
+        state.shutdown_plugin_runtime().await.unwrap();
         drop(state);
         drop(owner);
 
@@ -6684,6 +6684,101 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
         drop(reopened);
         fs::remove_dir_all(profile_dir).unwrap();
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_stops_before_replacement_when_plugin_drain_cannot_fence() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let profile_dir = unique_root("busy-restore-plugin-drain");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    let token = crate::generate_access_token();
+    let mut state = crate::ServerState::new(
+        owner.repository(),
+        token.clone(),
+        ["localhost".to_owned()],
+        &profile_dir,
+    )
+    .unwrap();
+    install_reopenable_plugin(&state.service, &profile_dir).await;
+    let backup = fs::read(state.service.create_backup().await.unwrap().path()).unwrap();
+    state
+        .service
+        .create_task(
+            OperationId::new(),
+            TaskDraft::new(TaskTitle::new("Only in the live workspace").unwrap()),
+        )
+        .await
+        .unwrap();
+    let fixture = HostFixture::new(
+        "busy-restore-plugin-drain",
+        json!({"loads": 1, "deactivate": "exit"}),
+    );
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    state.plugin_runtime = Arc::new(PluginRuntimeSupervisor::new(
+        state.service.clone(),
+        fixture.policy(vec![session(195)], Arc::clone(&pids)),
+    ));
+    state.start_plugin_runtime().await.unwrap();
+    assert!(state.plugin_event_worker_is_running());
+    let speech = state
+        .speech_runtime()
+        .admit(crate::speech_runtime::SpeechActivityKind::Synthesis)
+        .unwrap();
+    let app = crate::api_only_router(state.clone());
+    let request = Request::post("/api/v1/backup/restore")
+        .header("host", "localhost")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(backup))
+        .unwrap();
+    let restoring = tokio::spawn(app.oneshot(request));
+    // Cancellation means the cutover has its slot and the owner is quiescing.
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        speech.cancellation_token().cancelled(),
+    )
+    .await
+    .unwrap();
+    let response = crate::tests::with_full_storage_queue(&owner.repository(), || {}, async {
+        drop(speech);
+        restoring.await.unwrap().unwrap()
+    })
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "maintenance_plugin_unavailable");
+    assert_eq!(body["error"]["retryable"], false);
+    assert!(state.maintenance().restart_required());
+    assert!(process_is_absent(pids.lock().unwrap()[0]));
+    assert!(!state.plugin_event_worker_is_running());
+    let export = state
+        .service
+        .export_tasks(junban_app::ExportFormat::Json)
+        .await
+        .unwrap();
+    assert!(
+        fs::read_to_string(export.path())
+            .unwrap()
+            .contains("Only in the live workspace")
+    );
+    assert!(
+        !fs::read_dir(profile_dir.join("backups"))
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with('.'))
+    );
+    drop((export, state, owner));
+    fs::remove_dir_all(profile_dir).unwrap();
 }
 
 #[cfg(unix)]
@@ -6785,7 +6880,7 @@ async fn slow_fenced_render_does_not_block_an_independent_render() {
     assert!(!first.is_finished());
     first.abort();
     let _ = first.await;
-    state.shutdown_plugin_runtime().await;
+    state.shutdown_plugin_runtime().await.unwrap();
     assert!(process_is_absent(pids.lock().unwrap()[0]));
     drop(app);
     drop(state);

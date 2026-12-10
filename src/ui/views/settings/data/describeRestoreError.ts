@@ -54,6 +54,7 @@ export async function describeRestoreError(
         text: "Restore failed. Junban needs recovery. Ask the person running Junban for help.",
       };
     case "maintenance_ai_timeout":
+    case "maintenance_plugin_unavailable":
     case "maintenance_forwarder_timeout":
     case "maintenance_drain_timeout":
       return {

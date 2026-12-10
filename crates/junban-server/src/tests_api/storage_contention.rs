@@ -65,7 +65,7 @@ async fn run_with_full_queue(
         .unwrap()
 }
 
-pub(super) async fn with_full_storage_queue<T>(
+pub(crate) async fn with_full_storage_queue<T>(
     repo: &junban_storage::SqliteRepository,
     release_previous: impl FnOnce(),
     work: impl Future<Output = T>,

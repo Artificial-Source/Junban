@@ -32,7 +32,7 @@ pub type RepositoryFuture<'a, T> =
 
 /// Owns one admitted storage slot and the prepared candidate. Poll only after quiescence;
 /// dropping this unpolled releases both without touching the live profile.
-pub type ReservedRestore = RepositoryFuture<'static, ()>;
+pub type ReservedRestore<'owner> = RepositoryFuture<'owner, ()>;
 
 /// Atomic event-stream identity and head revision read from `app_state`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -646,7 +646,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         Box::pin(async move { self.reserve_restore(candidate).await?.await })
     }
 
-    fn reserve_restore(&self, candidate: StagedFile) -> RepositoryFuture<'_, ReservedRestore>;
+    fn reserve_restore(&self, candidate: StagedFile) -> RepositoryFuture<'_, ReservedRestore<'_>>;
 
     // ── AI persistence (Wave 3a) ────────────────────────────────────────────
 

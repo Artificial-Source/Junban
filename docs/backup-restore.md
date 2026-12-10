@@ -30,6 +30,8 @@ To restore one, open **Restore an automatic backup** under **Settings → Data �
 3. Choose **Restart Junban** on desktop. If using the browser, restart its server with the same data directory and reconnect. Check for a task you recognize. If the outcome is unclear, restart and inspect the workspace rather than submitting the restore again.
 4. Reconfigure AI credentials if needed. Review restored plugins and their packages before enabling them.
 
+If Junban says it is busy and the backup wasn’t applied, your current workspace is still open. Wait a moment and try the same file or automatic backup again; no restart is needed.
+
 **Practice from source:** use the server built in [setup](setup.md#run-the-hosted-server). Choose an unused port and a new, empty private folder outside your checkout, then replace the example path:
 
 ```sh

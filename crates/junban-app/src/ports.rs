@@ -16,19 +16,23 @@ use junban_domain::{
 
 use crate::{
     AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
-    AiSecretBytes, AiSessionCursor, AiSessionListPage, AnalysisTaskScope, BulkAction,
-    CaptureDefaults, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat,
-    MoveTarget, PluginQueryRepository, PluginRepository, PreparedAiResponse, ProjectDraft,
-    ProjectListPage, ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
-    RepositoryError, ReserveDailyAiResponseRequest, RewriteAiResponseRequest, SavedFilterDraft,
-    SavedFilterPatch, SectionDraft, SectionPatch, StagedFile, TagDraft, TagListPage, TagPatch,
-    TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
-    TemporalContext, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
-    TimeblockingRangeQuery,
+    AiResourceMutation, AiSecretBytes, AiSessionCursor, AiSessionListPage, AnalysisTaskScope,
+    BulkAction, CaptureDefaults, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp,
+    ExportFormat, MoveTarget, PluginQueryRepository, PluginRepository, PreparedAiResponse,
+    ProjectDraft, ProjectListPage, ProjectPatch, ReorderScope, ReplanPastBlocksAction,
+    ReplanPastBlocksPreview, RepositoryError, ReserveDailyAiResponseRequest,
+    RewriteAiResponseRequest, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch,
+    StagedFile, TagDraft, TagListPage, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
+    TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TimeBlockPatch,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
 };
 
 pub type RepositoryFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, RepositoryError>> + Send + 'a>>;
+
+/// Owns one admitted storage slot and the prepared candidate. Poll only after quiescence;
+/// dropping this unpolled releases both without touching the live profile.
+pub type ReservedRestore<'owner> = RepositoryFuture<'owner, ()>;
 
 /// Atomic event-stream identity and head revision read from `app_state`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -605,6 +609,14 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 
+    /// Apply the settings patch and project the current AI configuration in the same command.
+    fn patch_ai_config(
+        &self,
+        operation_id: OperationId,
+        patch: SettingsPatch,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, crate::AiConfigSnapshot>;
+
     /// Parse transfer content into a fingerprint-bound import preview.
     fn preview_import(
         &self,
@@ -630,7 +642,11 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
     fn prepare_restore(&self, upload: StagedFile) -> RepositoryFuture<'_, StagedFile>;
 
     /// Apply a previously validated and epoch-rotated SQLite candidate.
-    fn restore_backup(&self, candidate: StagedFile) -> RepositoryFuture<'_, ()>;
+    fn restore_backup(&self, candidate: StagedFile) -> RepositoryFuture<'_, ()> {
+        Box::pin(async move { self.reserve_restore(candidate).await?.await })
+    }
+
+    fn reserve_restore(&self, candidate: StagedFile) -> RepositoryFuture<'_, ReservedRestore<'_>>;
 
     // ── AI persistence (Wave 3a) ────────────────────────────────────────────
 
@@ -640,7 +656,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>>;
 
     fn rename_ai_session(
         &self,
@@ -648,7 +664,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>>;
 
     fn delete_ai_session(
         &self,
@@ -662,7 +678,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         operation_id: OperationId,
         session_id: AiSessionId,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>>;
 
     fn get_ai_session(&self, session_id: AiSessionId) -> RepositoryFuture<'_, AiSession>;
 
@@ -700,7 +716,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiMemory>>;
 
     fn update_ai_memory(
         &self,
@@ -708,7 +724,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiMemory>>;
 
     fn delete_ai_memory(
         &self,
@@ -764,6 +780,13 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 
+    fn write_ai_approval(
+        &self,
+        operation_id: OperationId,
+        write: crate::AiApprovalWrite,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, crate::AiApprovalSnapshot>;
+
     fn get_ai_approval(&self, approval_id: AiApprovalId) -> RepositoryFuture<'_, AiToolApproval>;
 
     /// Bounded exact consumed-approval rows whose run is durably dispatching.
@@ -794,6 +817,13 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
 
     /// Fail closed when a run was tombstoned by a later history rewrite.
     fn ensure_ai_response_current(&self, run_id: AiRunId) -> RepositoryFuture<'_, ()>;
+
+    fn prepare_ai_chat(
+        &self,
+        run: AiRunState,
+        setup: crate::AiChatSetup,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, crate::AiResponseSnapshot>;
 
     fn reserve_daily_ai_response(
         &self,

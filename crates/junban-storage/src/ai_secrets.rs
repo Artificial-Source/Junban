@@ -39,6 +39,17 @@ struct StoredAiSecret {
     secret: String,
 }
 
+impl StoredAiSecret {
+    fn metadata(&self) -> AiSecretMetadata {
+        AiSecretMetadata {
+            id: AiCredentialId::parse(&self.id).expect("stored id is valid"),
+            kind: self.kind,
+            updated_at: self.updated_at,
+            present: true,
+        }
+    }
+}
+
 impl fmt::Debug for StoredAiSecret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StoredAiSecret")
@@ -206,13 +217,16 @@ impl AiSecretStore {
             .read()
             .expect("ai secrets poisoned")
             .values()
-            .map(|stored| AiSecretMetadata {
-                id: AiCredentialId::parse(&stored.id).expect("stored id is valid"),
-                kind: stored.kind,
-                updated_at: stored.updated_at,
-                present: true,
-            })
+            .map(StoredAiSecret::metadata)
             .collect()
+    }
+
+    pub(crate) fn metadata(&self, id: AiCredentialId) -> Option<AiSecretMetadata> {
+        self.secrets
+            .read()
+            .expect("ai secrets poisoned")
+            .get(&id.to_string())
+            .map(StoredAiSecret::metadata)
     }
 
     /// Resolve raw bytes only when the confirmed binding ID is present.

@@ -68,7 +68,7 @@ pub(crate) async fn daily_briefing(
         return resume_prepared_response(
             &state,
             identity,
-            prepared.run,
+            prepared.into(),
             permit,
             serial,
             &request_id,
@@ -103,6 +103,7 @@ pub(crate) async fn daily_briefing(
             service
                 .reserve_daily_ai_response(operation_id, request)
                 .await
+                .map(Into::into)
         },
     )
     .await
@@ -162,7 +163,7 @@ pub(crate) async fn rewrite_response(
         return resume_prepared_response(
             &state,
             identity,
-            prepared.run,
+            prepared.into(),
             permit,
             serial,
             &request_id,
@@ -211,7 +212,12 @@ pub(crate) async fn rewrite_response(
         permit,
         serial,
         provider,
-        async move { service.rewrite_ai_response(operation_id, request).await },
+        async move {
+            service
+                .rewrite_ai_response(operation_id, request)
+                .await
+                .map(Into::into)
+        },
     )
     .await
 }

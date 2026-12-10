@@ -617,6 +617,7 @@ pub struct ServerState {
 #[derive(Default)]
 struct ServerTestHooks {
     backups_enumerated: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    restore_validated: std::sync::Mutex<Option<routes::recovery::BackupValidationCheckpoint>>,
     ai_reconfigure: AiReconfigureTestGate,
     ai_response_setup: AiResponseSetupTestGate,
     allocator_reclaim_calls: AtomicUsize,
@@ -1283,16 +1284,19 @@ impl ServerState {
         if !self.plugins_allowed {
             return Err(plugin_runtime::PluginRuntimeError::NotAdmitting);
         }
-        let snapshot = self.plugin_runtime.reconcile().await;
-        let retry = self.plugin_runtime.next_reconcile_retry_at().await?;
+        let result = self.plugin_runtime.reconcile_with_profile().await;
+        let retry = self
+            .plugin_runtime
+            .next_reconcile_retry_at(result.as_ref().ok().map(|(_, profile)| profile))
+            .await?;
         if retry.is_some()
-            || snapshot
-                .as_ref()
-                .is_ok_and(|s| s.lifecycle != plugin_runtime::PluginRuntimeLifecycle::Dormant)
+            || result.as_ref().is_ok_and(|(snapshot, _)| {
+                snapshot.lifecycle != plugin_runtime::PluginRuntimeLifecycle::Dormant
+            })
         {
             self.ensure_plugin_event_worker(retry);
         }
-        snapshot.map(|_| ())
+        result.map(|_| ())
     }
 
     #[cfg(feature = "plugin-sdk")]
@@ -1343,9 +1347,9 @@ impl ServerState {
                     () = worker_cancel.cancelled() => break,
                     guard = transition.lock() => guard,
                 };
-                let result = runtime.reconcile().await;
+                let result = runtime.reconcile_with_profile().await;
                 next_retry = runtime
-                    .next_reconcile_retry_at()
+                    .next_reconcile_retry_at(result.as_ref().ok().map(|(_, profile)| profile))
                     .await
                     .unwrap_or(next_retry);
                 if result.is_err()
@@ -1420,10 +1424,10 @@ impl ServerState {
 
     /// Drain the plugin graph and join its event driver. Safe for repeated calls.
     #[cfg(feature = "plugin-sdk")]
-    pub async fn shutdown_plugin_runtime(&self) {
-        let worker = {
+    pub async fn shutdown_plugin_runtime(&self) -> Result<(), plugin_runtime::PluginRuntimeError> {
+        let (drained, worker) = {
             let _transition = self.plugin_reconfigure.lock().await;
-            let _ = self.plugin_runtime.shutdown().await;
+            let drained = self.plugin_runtime.shutdown_if_running().await;
             let worker = self
                 .plugin_event_worker
                 .lock()
@@ -1432,7 +1436,7 @@ impl ServerState {
             if let Some(worker) = &worker {
                 worker.cancel.cancel();
             }
-            worker
+            (drained, worker)
         };
         if let Some(mut worker) = worker
             && tokio::time::timeout(Duration::from_secs(2), &mut worker.handle)
@@ -1442,6 +1446,7 @@ impl ServerState {
             worker.handle.abort();
             let _ = worker.handle.await;
         }
+        drained
     }
 
     /// Synchronously close AI and cloud-speech admission and cancel all provider work.

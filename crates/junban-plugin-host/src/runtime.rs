@@ -9,9 +9,8 @@ use std::{
 
 use junban_plugin_sdk::{
     AuthorityFence, CallbackFence, ChildFrame, HOST_CONCURRENT_INVOCATIONS_MAX, HostCallKind,
-    HostCallReply, HostCallRequest, HostFailureCode, InvocationKind, InvocationMode,
-    InvocationOutcome, InvocationRequest, ParentFrame, Permission, RuntimeLimits, RuntimeProfile,
-    SdkError, TypedChildMessage, decode_host_call_reply, decode_invocation_request,
+    HostCallReply, HostCallRequest, HostFailureCode, InvocationMode, InvocationOutcome,
+    InvocationRequest, Permission, RuntimeLimits, RuntimeProfile, SdkError, TypedChildMessage,
     inspect_component_for_runtime, private_body_types as neutral, validate_callback_correlation,
     validate_host_call_authority,
 };
@@ -21,7 +20,7 @@ use wasmtime::{
 use wasmtime::{component::HasData, component::HasSelf, component::Linker};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-use crate::{HostError, ParentMessage, bindings, transfer_bounds::HOSTCALL_TRANSFER_FUEL};
+use crate::{HostError, bindings, transfer_bounds::HOSTCALL_TRANSFER_FUEL};
 
 pub(crate) struct OutboundMessage {
     pub frame: ChildFrame,
@@ -495,17 +494,14 @@ impl SharedRuntimeStatus {
         }
     }
 
-    pub fn route_callback(&self, message: ParentMessage) -> Result<(), CallbackRouteError> {
-        let ParentFrame::CapabilityReply {
-            callback,
-            kind,
-            result,
-            ..
-        } = &message.frame
-        else {
-            return Err(CallbackRouteError::Wrong);
-        };
-
+    /// Hand an admitted reply to the callback this invocation is waiting on. The
+    /// reply was fully validated and decoded when its message was read.
+    pub fn route_callback(
+        &self,
+        callback: &CallbackFence,
+        kind: HostCallKind,
+        reply: HostCallReply,
+    ) -> Result<(), CallbackRouteError> {
         let mut status = self.lock();
         let Some(pending) = status.pending.as_ref() else {
             return Err(CallbackRouteError::Stale);
@@ -519,11 +515,9 @@ impl SharedRuntimeStatus {
         {
             return Err(CallbackRouteError::Stale);
         }
-        if pending.callback != *callback || pending.kind != *kind {
+        if pending.callback != *callback || pending.kind != kind {
             return Err(CallbackRouteError::Wrong);
         }
-        let reply = decode_host_call_reply(*kind, *result, &message.body)
-            .map_err(|_| CallbackRouteError::Wrong)?;
         let pending = status.pending.take().expect("pending callback disappeared");
         self.changed.notify_all();
         drop(status);
@@ -670,9 +664,8 @@ pub(crate) struct LoadRequest {
 
 pub(crate) struct InvokeRequest {
     pub fence: AuthorityFence,
-    pub kind: InvocationKind,
     pub mode: InvocationMode,
-    pub body: Vec<u8>,
+    pub request: InvocationRequest,
 }
 
 pub(crate) enum RuntimeCommand {
@@ -739,7 +732,6 @@ pub(crate) fn run_runtime(
 struct InvocationState {
     fence: AuthorityFence,
     mode: InvocationMode,
-    grants: Vec<Permission>,
     next_callback_id: u32,
     log_bytes: usize,
     host_failure: Option<HostFailureCode>,
@@ -848,11 +840,12 @@ impl CallbackBridge {
     fn call(
         &self,
         invocation: &mut InvocationState,
+        grants: &[Permission],
         request: HostCallRequest,
         log_bytes_max: usize,
     ) -> Result<HostCallReply, HostFailureCode> {
         let kind = request.kind();
-        validate_host_call_authority(kind, invocation.mode, &invocation.grants)
+        validate_host_call_authority(kind, invocation.mode, grants)
             .map_err(|_| HostFailureCode::PermissionDenied)?;
         let callback_id = invocation.next_callback_id;
         invocation.next_callback_id = callback_id
@@ -883,7 +876,7 @@ impl CallbackBridge {
         self.status
             .register_callback(
                 PendingCallback {
-                    callback: callback.clone(),
+                    callback,
                     kind,
                     reply: reply_sender,
                 },
@@ -906,14 +899,16 @@ impl StoreState {
     }
 
     fn callback(&mut self, request: HostCallRequest) -> wasmtime::Result<HostCallReply> {
-        let bridge = self.bridge.clone();
         let log_bytes_max = usize::try_from(self.runtime_limits.guest_log_invocation_bytes)
             .map_err(|_| self.failure(HostFailureCode::Internal))?;
         let invocation = self
             .invocation
             .as_mut()
             .ok_or_else(|| wasmtime::Error::msg("capability call outside invocation"))?;
-        match bridge.call(invocation, request, log_bytes_max) {
+        match self
+            .bridge
+            .call(invocation, &self.grants, request, log_bytes_max)
+        {
             Ok(reply) => Ok(reply),
             Err(code) => Err(self.failure(code)),
         }
@@ -1330,8 +1325,7 @@ impl RuntimeInstance {
         request: InvokeRequest,
         limits: &RuntimeLimits,
     ) -> Result<TypedChildMessage, HostFailureCode> {
-        let invocation = decode_invocation_request(request.kind, &request.body)
-            .map_err(|_| HostFailureCode::InvalidFrame)?;
+        let invocation = request.request;
         let context = invocation
             .context(&request.fence)
             .map_err(|_| HostFailureCode::InvalidFrame)?;
@@ -1345,11 +1339,9 @@ impl RuntimeInstance {
             .status
             .require_running(&request.fence)?;
         self.store.data_mut().limiter.reset();
-        let grants = self.store.data().grants.clone();
         self.store.data_mut().invocation = Some(InvocationState {
             fence: request.fence.clone(),
             mode: request.mode,
-            grants,
             next_callback_id: 1,
             log_bytes: 0,
             host_failure: None,
@@ -1665,9 +1657,9 @@ mod tests {
     use junban_plugin_sdk::{
         AuthorityFence, CallbackFence, Capability, ChildFrame, HOST_CALL_KINDS, HostCallKind,
         HostCallReply, HostCallRequest, HostFailureCode, InvocationMode, InvocationOutcome,
-        InvocationRequest, ParentFrame, ParentMessage, Permission, PermissionScope, RuntimeLimits,
-        RuntimeProfile, UnscopedPermission, canonical_permission_hash, decode_host_call_request,
-        inspect_component_for_runtime, private_body_types as neutral,
+        InvocationRequest, ParentBody, ParentFrame, Permission, PermissionScope, RuntimeLimits,
+        RuntimeProfile, UnscopedPermission, admit_parent_body, canonical_permission_hash,
+        decode_host_call_request, inspect_component_for_runtime, private_body_types as neutral,
     };
     use wasmtime::{Config, Engine, StoreLimitsBuilder, component::Linker};
     use wasmtime_wasi::{WasiCtxBuilder, p2::pipe::MemoryOutputPipe};
@@ -1746,12 +1738,11 @@ mod tests {
             wasi: WasiCtxBuilder::new().build(),
             stderr: MemoryOutputPipe::new(1),
             bridge: CallbackBridge { outbound, status },
-            grants: grants.clone(),
+            grants,
             runtime_limits: RuntimeLimits::for_profile(RuntimeProfile::Rust),
             invocation: Some(InvocationState {
                 fence,
                 mode,
-                grants,
                 next_callback_id: 1,
                 log_bytes: 0,
                 host_failure: None,
@@ -1828,10 +1819,15 @@ mod tests {
                         HostCallRequest::CountCompleted(window),
                     );
                     let (frame, body) = reply.into_parent_message(callback).unwrap().into_parts();
-                    status
-                        .0
-                        .route_callback(ParentMessage::new(frame, body))
-                        .unwrap();
+                    let ParentBody::CapabilityReply(admitted) =
+                        admit_parent_body(&frame, body).unwrap()
+                    else {
+                        panic!("callback reply was not admitted as a reply");
+                    };
+                    let ParentFrame::CapabilityReply { callback, kind, .. } = frame else {
+                        unreachable!("the frame came from a capability reply");
+                    };
+                    status.0.route_callback(&callback, kind, admitted).unwrap();
                 });
                 store.count_completed(binding_window).unwrap()
             });
@@ -2068,14 +2064,18 @@ mod tests {
                     .into_parent_message(fence.clone(), permission_hash.clone())
                     .unwrap()
                     .into_parts();
-                let ParentFrame::Invoke { kind, mode, .. } = frame else {
+                let ParentFrame::Invoke { mode, .. } = &frame else {
                     panic!("activation was not an invocation");
+                };
+                let mode = *mode;
+                let ParentBody::Invocation(request) = admit_parent_body(&frame, body).unwrap()
+                else {
+                    panic!("activation was not admitted as an invocation");
                 };
                 let result = runtime.invoke(InvokeRequest {
                     fence: fence.clone(),
-                    kind,
                     mode,
-                    body,
+                    request,
                 });
                 assert!(matches!(result, Err(HostFailureCode::StaleAuthority)));
                 status.complete(&fence, result, &outbound, || runtime.discard_instance());

@@ -43,6 +43,9 @@ jobs:
         with:
           node-version: "26.13.1"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Restore missing Ubuntu APT sources
+        if: runner.os == 'Linux'
+        run: bash .github/restore-ubuntu-apt-sources.sh
       - name: Install Linux desktop prerequisites
         if: runner.os == 'Linux'
         run: |

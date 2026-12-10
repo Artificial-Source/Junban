@@ -2135,7 +2135,7 @@ async fn maintenance_guard(
                 Ok(permit) => Some(permit),
                 Err(_) => {
                     return ApiError::from_app(
-                        junban_app::AppError::Storage,
+                        junban_app::AppError::Busy,
                         request
                             .extensions()
                             .get::<RequestId>()

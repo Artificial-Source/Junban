@@ -315,6 +315,17 @@ async function previewFile() {
   return input;
 }
 
+it("keeps the preview ready to apply after a busy refusal", async () => {
+  await previewFile();
+  vi.mocked(applyImport).mockRejectedValue(
+    new ApiError("refused", { status: 503, code: "storage_busy", retryable: true, requestId: "r" }),
+  );
+  await act(async () => button("Apply import").click());
+  expect(container.textContent).toContain("nothing was imported. Try again");
+  expect(container.textContent).not.toContain("Check your list before applying again");
+  expect(button("Apply import").disabled).toBe(false);
+});
+
 async function loseImportReply() {
   const input = await previewFile();
   vi.mocked(applyImport).mockRejectedValue(new NetworkError("Reply lost", false));

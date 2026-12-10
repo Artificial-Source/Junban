@@ -1271,7 +1271,25 @@ impl SqliteRepository {
         self.worker.backup_changes.subscribe()
     }
 
-    pub fn skip_automatic_backup_on(&self, date: Date) -> RepositoryFuture<'_, ()> {
+    /// Set the daily-backup switch and return its current value, including on receipt replay.
+    pub fn set_automatic_backups(
+        &self,
+        operation_id: OperationId,
+        enabled: bool,
+    ) -> RepositoryFuture<'_, bool> {
+        self.request(move |reply| Command::PatchSettings {
+            operation_id,
+            patch: SettingsPatch {
+                automatic_backups: Some(enabled),
+                ..SettingsPatch::default()
+            },
+            now: Timestamp::now(),
+            reply: SettingsReply::BackupEnabled(reply),
+        })
+    }
+
+    /// Record today's deletion decision and return whether daily backups are enabled.
+    pub fn skip_automatic_backup_on(&self, date: Date) -> RepositoryFuture<'_, bool> {
         self.request(move |reply| Command::SkipAutomaticBackup { date, reply })
     }
 
@@ -2938,14 +2956,12 @@ impl Repository for SqliteRepository {
         patch: SettingsPatch,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
-        mut_cmd!(
-            self,
-            PatchSettings {
-                operation_id,
-                patch,
-                now
-            }
-        )
+        self.request(move |reply| Command::PatchSettings {
+            operation_id,
+            patch,
+            now,
+            reply: SettingsReply::Mutation(reply),
+        })
     }
     fn preview_import(
         &self,
@@ -3463,6 +3479,11 @@ type PluginJob = Box<dyn FnOnce(&mut Connection, Option<&PluginPackageStore>) + 
 type PluginQueryJob =
     Box<dyn FnOnce(&Connection, &Path, Option<&mut plugin_query_ops::PluginQueryKeyring>) + Send>;
 
+enum SettingsReply {
+    Mutation(oneshot::Sender<Result<CommittedMutation, RepositoryError>>),
+    BackupEnabled(oneshot::Sender<Result<bool, RepositoryError>>),
+}
+
 #[allow(clippy::large_enum_variant)]
 enum Command {
     Plugin {
@@ -3930,7 +3951,7 @@ enum Command {
     },
     SkipAutomaticBackup {
         date: Date,
-        reply: oneshot::Sender<Result<(), RepositoryError>>,
+        reply: oneshot::Sender<Result<bool, RepositoryError>>,
     },
     GetSettings {
         reply: oneshot::Sender<Result<AppSettings, RepositoryError>>,
@@ -3939,7 +3960,7 @@ enum Command {
         operation_id: OperationId,
         patch: SettingsPatch,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: SettingsReply,
     },
     PreviewImport {
         format: TransferFormat,
@@ -5195,10 +5216,11 @@ fn run_worker(
             }
             Command::SkipAutomaticBackup { date, reply } => {
                 let result =
-                    settings_ops::skip_automatic_backup_on(connection, date).map(|changed| {
-                        if changed {
+                    settings_ops::skip_automatic_backup_on(connection, date).map(|policy| {
+                        if policy.changed {
                             backup_changes.send_replace(());
                         }
+                        policy.enabled
                     });
                 let _ = reply.send(result);
             }
@@ -5211,14 +5233,24 @@ fn run_worker(
                 now,
                 reply,
             } => {
-                let result = settings_ops::patch_settings(connection, operation_id, patch, now)
-                    .map(|(mutation, changed)| {
-                        if changed {
-                            backup_changes.send_replace(());
-                        }
-                        mutation
-                    });
-                let _ = reply.send(result);
+                let result = settings_ops::patch_settings(connection, operation_id, patch, now);
+                if let Ok((_, Some(policy))) = &result
+                    && policy.changed
+                {
+                    backup_changes.send_replace(());
+                }
+                match reply {
+                    SettingsReply::Mutation(reply) => {
+                        let _ = reply.send(result.map(|(mutation, _)| mutation));
+                    }
+                    SettingsReply::BackupEnabled(reply) => {
+                        let _ = reply.send(result.and_then(|(_, policy)| match policy {
+                            Some(policy) => Ok(policy.enabled),
+                            // Receipt replay did not run the patch; a later toggle may have won.
+                            None => Ok(settings_ops::get_settings(connection)?.automatic_backups),
+                        }));
+                    }
+                }
             }
             Command::PreviewImport {
                 format,

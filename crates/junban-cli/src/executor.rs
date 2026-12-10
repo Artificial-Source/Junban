@@ -548,15 +548,24 @@ impl Session {
             false
         };
 
-        let attempts = if plan.never_retry { 1 } else { 2 };
-        let mut last_ambiguous = None;
+        let mut first_ambiguous = None;
         let mut connect_reconnect_used = false;
-        let mut attempt = 0;
-        while attempt < attempts {
+        loop {
             match self.execute_plan_once(&plan).await {
                 Ok(result) => return Ok(result),
                 Err(PlanFailure::Rejected(error)) => {
-                    if !rotation_resumed && attempt == 0 {
+                    if error.code() == "storage_busy" {
+                        // Refusing this dispatch says nothing about a previous one.
+                        if plan.post_success.is_some()
+                            && (first_ambiguous.is_some() || rotation_resumed)
+                        {
+                            return Err(token_rotation_outcome_unknown());
+                        }
+                        if let Some(first) = first_ambiguous {
+                            return Err(first);
+                        }
+                    }
+                    if !rotation_resumed && first_ambiguous.is_none() {
                         cleanup_rejected_rotation(&plan);
                     }
                     return Err(error);
@@ -574,22 +583,19 @@ impl Session {
                 }
                 Err(PlanFailure::Local(error)) => return Err(error),
                 Err(PlanFailure::Ambiguous(error)) => {
-                    attempt += 1;
-                    if attempt >= attempts {
-                        if plan.never_retry {
-                            return Err(restore_outcome_unknown());
-                        }
+                    if plan.never_retry {
+                        return Err(restore_outcome_unknown());
+                    }
+                    if first_ambiguous.is_some() {
                         if plan.post_success.is_some() {
                             return Err(token_rotation_outcome_unknown());
                         }
                         return Err(error);
                     }
-                    last_ambiguous = Some(error);
+                    first_ambiguous = Some(error);
                 }
             }
         }
-        Err(last_ambiguous
-            .unwrap_or_else(|| CliError::runtime("http_ambiguous", "request outcome is unknown")))
     }
 
     async fn execute_plan_once(
@@ -665,7 +671,8 @@ impl Session {
                 ),
                 Err(error) => error,
             };
-            return Err(if status.is_server_error() {
+            let busy = status == StatusCode::SERVICE_UNAVAILABLE && error.code() == "storage_busy";
+            return Err(if status.is_server_error() && !busy {
                 PlanFailure::Ambiguous(error)
             } else {
                 PlanFailure::Rejected(error)

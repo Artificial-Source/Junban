@@ -6,18 +6,34 @@ pub(super) async fn request_with_full_storage_after_commit(
     context: &TestContext,
     request: axum::http::Request<Body>,
 ) -> Response {
+    request_with_full_storage_after_matching_commit(context, request, |_| true).await
+}
+
+pub(super) async fn request_with_full_storage_after_matching_commit(
+    context: &TestContext,
+    request: axum::http::Request<Body>,
+    matches: impl Fn(&junban_app::CommittedEvent) -> bool + Send + Sync + 'static,
+) -> Response {
     const LIMIT: Duration = Duration::from_secs(15);
-    struct OnCommit(mpsc::UnboundedSender<std::sync::mpsc::Sender<()>>);
-    impl junban_app::EventSink for OnCommit {
-        fn publish(&self, _: junban_app::CommittedEvent) {
+    struct OnCommit<F> {
+        matches: F,
+        committed: mpsc::UnboundedSender<std::sync::mpsc::Sender<()>>,
+    }
+    impl<F: Fn(&junban_app::CommittedEvent) -> bool + Send + Sync + 'static> junban_app::EventSink
+        for OnCommit<F>
+    {
+        fn publish(&self, event: junban_app::CommittedEvent) {
+            if !(self.matches)(&event) {
+                return;
+            }
             let (release, resume) = std::sync::mpsc::channel();
-            self.0.send(release).unwrap();
+            self.committed.send(release).unwrap();
             resume.recv_timeout(LIMIT).unwrap();
         }
     }
     let repo = context._owner.repository();
     let (committed, mut commits) = mpsc::unbounded_channel();
-    let sink: Arc<dyn junban_app::EventSink> = Arc::new(OnCommit(committed));
+    let sink: Arc<dyn junban_app::EventSink> = Arc::new(OnCommit { committed, matches });
     repo.subscribe_to_commits(Arc::downgrade(&sink));
     let mut saving = tokio::spawn(context.app.clone().oneshot(request));
     let release_commit = tokio::select! {

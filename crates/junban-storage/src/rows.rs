@@ -8,7 +8,7 @@ use junban_domain::{
     Priority, Project, ProjectId, ProjectView, RecurrenceRule, RelationKind, SavedFilter,
     SavedFilterId, Section, SectionId, SortOrder, Tag, TagId, TagName, Task, TaskActivity,
     TaskActivityAction, TaskId, TaskRelation, TaskStatus, TaskTitle, Template, TemplateId,
-    TimeZoneName,
+    TimeZoneName, ValidationError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -678,31 +678,44 @@ pub(crate) fn normalize_tag_name(name: &str) -> String {
     name.to_lowercase()
 }
 
-/// Projects a typed name refers to, in sidebar order. Every lookup by project name uses this.
-///
-/// A name matches when it is equal after trimming and Unicode lowercasing, like tag names.
-/// Project names are not unique. Saving a task needs exactly one match, so the caller reports
-/// an unknown or ambiguous name. Filters and imports use the first match.
-pub(crate) fn project_ids_named(
+/// Filters and imports pick the first project in sidebar order; capture refuses ambiguity.
+pub(crate) enum ProjectNameLookup {
+    First,
+    Unique,
+}
+
+pub(crate) fn project_id_named(
     tx: &Connection,
     name: &str,
-) -> Result<Vec<ProjectId>, RepositoryError> {
-    let key = name.trim().to_lowercase();
+    lookup: ProjectNameLookup,
+) -> Result<Option<ProjectId>, RepositoryError> {
+    let key = |name: &str| name.trim().to_lowercase();
+    let wanted = key(name);
     let mut statement = tx
         .prepare_cached("SELECT id, name FROM projects ORDER BY sort_order, id")
         .map_err(storage_error)?;
     let mut rows = statement.query([]).map_err(storage_error)?;
-    let mut ids = Vec::new();
+    let mut found = None;
     while let Some(row) = rows.next().map_err(storage_error)? {
         let stored = row.get_ref(1).map_err(storage_error)?;
-        let stored = stored.as_str().map_err(storage_error)?.trim();
-        if stored.chars().flat_map(char::to_lowercase).eq(key.chars()) {
-            let id = row.get_ref(0).map_err(storage_error)?;
-            let id = id.as_str().map_err(storage_error)?;
-            ids.push(ProjectId::parse(id).map_err(storage_error)?);
+        if key(stored.as_str().map_err(storage_error)?) != wanted {
+            continue;
+        }
+        if found.is_some() {
+            return Err(RepositoryError::Validation(
+                ValidationError::AmbiguousName {
+                    field: "project",
+                    name: name.trim().to_owned(),
+                },
+            ));
+        }
+        let id = row.get_ref(0).map_err(storage_error)?;
+        found = Some(ProjectId::parse(id.as_str().map_err(storage_error)?).map_err(storage_error)?);
+        if matches!(lookup, ProjectNameLookup::First) {
+            break;
         }
     }
-    Ok(ids)
+    Ok(found)
 }
 
 pub(crate) fn load_template(tx: &Connection, id: TemplateId) -> Result<Template, RepositoryError> {

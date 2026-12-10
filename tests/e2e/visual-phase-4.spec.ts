@@ -93,7 +93,7 @@ async function openSettings(
 }
 
 test("phase 4 legacy authority files match their immutable manifest", async () => {
-  const authorityDir = join(process.cwd(), "goals/rust-rewrite/evidence/phase-4-visual-authority");
+  const authorityDir = join(process.cwd(), "docs/rust-rewrite/evidence/phase-4-visual-authority");
   const manifest = JSON.parse(await readFile(join(authorityDir, "manifest.json"), "utf8")) as {
     scenes: Array<{ file: string; sha256: string }>;
   };

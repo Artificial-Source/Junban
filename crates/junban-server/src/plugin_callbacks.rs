@@ -20,7 +20,7 @@ use junban_app::{
     InstalledPluginProfile, PluginDeliveryMode, PluginDomainEffect, PluginInvocationDelivery,
     PluginInvocationState, PluginKvEntry, PluginKvPatch, PluginManifestEntry,
     PluginManifestEntrySelector, PluginSetting, RepositoryError, TemporalContext,
-    TransitionPluginInvocationRequest, plugin_manifest_entry_authority,
+    TransitionPluginInvocationRequest, is_valid_plugin_kv_key, plugin_manifest_entry_authority,
 };
 use junban_domain::{
     ActualMinutes, DreadLevel, EntityName, EstimatedMinutes, HexColor, IconText, LocalDueTime,
@@ -1237,7 +1237,7 @@ async fn ensure_kv_snapshot(
     let mut map = BTreeMap::new();
     let mut bytes = 0_usize;
     for entry in entries {
-        if !valid_kv_key(&entry.key)
+        if !is_valid_plugin_kv_key(&entry.key)
             || entry.value.len() > junban_app::PLUGIN_KV_VALUE_BYTES_MAX
             || map.insert(entry.key, entry.value.clone()).is_some()
         {
@@ -1259,7 +1259,7 @@ fn get_kv(
     keys: Vec<String>,
 ) -> Result<Vec<wit::KvEntry>, PluginCallbackError> {
     if keys.len() > PLUGIN_KV_GET_KEYS_MAX
-        || keys.iter().any(|key| !valid_kv_key(key))
+        || keys.iter().any(|key| !is_valid_plugin_kv_key(key))
         || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
     {
         return Err(PluginCallbackError::InvalidInput);
@@ -2236,7 +2236,7 @@ fn convert_kv_patch(value: wit::KvPatch) -> Result<PluginKvPatch, PluginCallback
             wit::KvOperation::Set(value) => &value.key,
             wit::KvOperation::Delete(key) => key,
         };
-        if !valid_kv_key(key) || prior_key.as_ref().is_some_and(|prior| prior >= key) {
+        if !is_valid_plugin_kv_key(key) || prior_key.as_ref().is_some_and(|prior| prior >= key) {
             return Err(PluginCallbackError::InvalidInput);
         }
         prior_key = Some(key.clone());
@@ -2407,15 +2407,6 @@ fn parse_canonical_id<T: ToString>(
 }
 fn invalid(_: junban_domain::ValidationError) -> PluginCallbackError {
     PluginCallbackError::InvalidInput
-}
-
-fn valid_kv_key(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && !value.chars().any(|character| {
-            character.is_control()
-                || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
 }
 
 fn http_transition(
@@ -3191,6 +3182,49 @@ mod tests {
             assert_eq!(
                 convert_kv_patch(wit::KvPatch { operations }),
                 Err(PluginCallbackError::InvalidInput)
+            );
+        }
+    }
+
+    #[test]
+    fn plugin_kv_keys_share_one_rule_and_fail_as_invalid_input() {
+        let set = |key: String| {
+            wit::KvOperation::Set(wit::KvSet {
+                key,
+                value: wit::ByteList::new(Vec::new()).expect("value"),
+            })
+        };
+        let longest = "k".repeat(128);
+        assert!(
+            convert_kv_patch(wit::KvPatch {
+                operations: vec![set(longest)]
+            })
+            .is_ok()
+        );
+
+        let state = callback_state(&[Capability::TasksWrite]);
+        for key in [
+            String::new(),
+            "k".repeat(129),
+            "é".repeat(65),
+            "control\nkey".to_owned(),
+            "bidi\u{202e}key".to_owned(),
+        ] {
+            for operation in [set(key.clone()), wit::KvOperation::Delete(key.clone())] {
+                assert_eq!(
+                    convert_kv_patch(wit::KvPatch {
+                        operations: vec![operation]
+                    }),
+                    Err(PluginCallbackError::InvalidInput),
+                    "{key:?}"
+                );
+            }
+            assert!(
+                matches!(
+                    get_kv(&state, vec![key.clone()]),
+                    Err(PluginCallbackError::InvalidInput)
+                ),
+                "{key:?}"
             );
         }
     }

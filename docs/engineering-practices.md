@@ -30,7 +30,7 @@ Cite and re-read these pages; this document summarizes how they apply here:
 - Agree on the behavior and acceptance criteria before changing the code.
 - Delete superseded scaffolding after its replacement lands.
 - Do not claim checks that were not run.
-- Record measurements and review evidence under `goals/rust-rewrite/evidence/` when the change requires it.
+- Record measurements and review evidence under `docs/rust-rewrite/evidence/` when the change requires it.
 
 ## Frontend and Node boundary
 
@@ -40,7 +40,7 @@ Cite and re-read these pages; this document summarizes how they apply here:
 
 ## Review selection
 
-Use the risk-based review table in [PLANS.md](../PLANS.md). Fix material findings within scope or record an explicit decision to accept the risk. Unrelated cleanup should not block the change.
+Use the risk-based review table in [planning and review](planning-and-review.md). Fix material findings within scope or record an explicit decision to accept the risk. Unrelated cleanup should not block the change.
 
 ## Rust code health and DX
 

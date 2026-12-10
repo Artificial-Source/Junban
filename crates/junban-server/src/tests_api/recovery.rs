@@ -24,8 +24,8 @@ use tower::ServiceExt;
 
 use super::{
     HOST, TOKEN, TestContext, authenticated, bearer, create_automation_via_api,
-    create_task_payload, default_voice_config, json, operation_header, read_sse_chunk, request,
-    response_bytes, task_id_from,
+    create_task_payload, default_voice_config, json, operation_header, read_json, read_sse_chunk,
+    request, response_bytes, task_id_from,
 };
 use crate::routes::recovery::{BackupValidationCheckpoint, restore_failure_after_quiescence};
 use crate::{
@@ -76,6 +76,39 @@ async fn download_backup(context: &TestContext) -> Vec<u8> {
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     response_bytes(response).await
+}
+
+#[tokio::test]
+async fn backup_restores_a_quick_capture_that_created_a_tag() {
+    let donor = TestContext::new();
+    let captured = donor
+        .request(
+            operation_header(authenticated(Method::POST, "/api/v1/tasks/capture"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "input": "Buy milk #errands" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(captured.status(), StatusCode::CREATED);
+    let task_path = format!("/api/v1/tasks/{}", task_id_from(&json(captured).await));
+    let backup = download_backup(&donor).await;
+
+    let target = TestContext::new();
+    let restored = target
+        .request(
+            authenticated(Method::POST, "/api/v1/backup/restore")
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .body(Body::from(backup))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(restored.status(), StatusCode::OK);
+    let reopened = target.reopen();
+    read_json(&reopened, &task_path).await;
+    let catalog = read_json(&reopened, "/api/v1/catalog").await;
+    assert_eq!(catalog["tags"][0]["name"], "errands");
 }
 
 #[tokio::test]

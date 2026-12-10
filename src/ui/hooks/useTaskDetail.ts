@@ -128,18 +128,20 @@ export function useTaskRecord(taskId: string | null) {
   };
 }
 
-export interface CommentsState {
-  comments: CommentDto[];
-  loading: LoadState;
-  error: string | null;
+interface DetailResource<Response, Data> {
+  read: (taskId: string) => Promise<Response>;
+  select: (response: Response, taskId: string) => Data;
+  empty: () => Data;
+  errorMessage: string;
 }
 
-export function useComments(taskId: string | null) {
-  const [state, setState] = useState<CommentsState>({
-    comments: [],
-    loading: "idle",
-    error: null,
-  });
+function useDetailResource<Response, Data>(
+  taskId: string | null,
+  resource: DetailResource<Response, Data>,
+) {
+  const [state, setState] = useState<{ data: Data; loading: LoadState; error: string | null }>(
+    () => ({ data: resource.empty(), loading: "idle", error: null }),
+  );
   const requestIdRef = useRef(0);
 
   const load = useCallback(async () => {
@@ -147,111 +149,63 @@ export function useComments(taskId: string | null) {
     const requestId = ++requestIdRef.current;
     setState((prev) => ({ ...prev, loading: "loading", error: null }));
     try {
-      const result: CommentListResponse = await listComments(taskId);
+      const result = await resource.read(taskId);
       if (requestIdRef.current !== requestId) return;
-      setState({ comments: result.comments, loading: "ready", error: null });
+      setState({ data: resource.select(result, taskId), loading: "ready", error: null });
     } catch (err) {
       if (requestIdRef.current !== requestId) return;
       setState((prev) => ({
-        comments: prev.comments,
+        data: prev.data,
         loading: "error",
-        error: err instanceof ApiError ? err.message : "Could not load comments.",
+        error: err instanceof ApiError ? err.message : resource.errorMessage,
       }));
     }
-  }, [taskId]);
+  }, [taskId, resource]);
 
   useEffect(() => {
     if (taskId) void load();
-    else setState({ comments: [], loading: "idle", error: null });
-  }, [taskId, load]);
+    else setState({ data: resource.empty(), loading: "idle", error: null });
+  }, [taskId, resource, load]);
 
-  return { ...state, reload: load };
+  const { data, loading, error } = state;
+  return { ...data, loading, error, reload: load };
 }
 
-export interface RelationsState {
-  blocks: RelationDto[];
-  blockedBy: RelationDto[];
-  loading: LoadState;
-  error: string | null;
+const commentsResource: DetailResource<CommentListResponse, { comments: CommentDto[] }> = {
+  read: (taskId) => listComments(taskId),
+  select: ({ comments }) => ({ comments }),
+  empty: () => ({ comments: [] }),
+  errorMessage: "Could not load comments.",
+};
+
+const relationsResource: DetailResource<
+  RelationListResponse,
+  { blocks: RelationDto[]; blockedBy: RelationDto[] }
+> = {
+  read: (taskId) => listRelations(taskId),
+  select: ({ relations }, taskId) => ({
+    blocks: relations.filter((r) => r.from_task_id === taskId),
+    blockedBy: relations.filter((r) => r.to_task_id === taskId),
+  }),
+  empty: () => ({ blocks: [], blockedBy: [] }),
+  errorMessage: "Could not load relations.",
+};
+
+const activityResource: DetailResource<TaskActivityResponse, { activity: TaskActivityDto[] }> = {
+  read: (taskId) => listTaskActivity(taskId),
+  select: ({ activity }) => ({ activity }),
+  empty: () => ({ activity: [] }),
+  errorMessage: "Could not load activity.",
+};
+
+export function useComments(taskId: string | null) {
+  return useDetailResource(taskId, commentsResource);
 }
 
 export function useRelations(taskId: string | null) {
-  const [state, setState] = useState<RelationsState>({
-    blocks: [],
-    blockedBy: [],
-    loading: "idle",
-    error: null,
-  });
-  const requestIdRef = useRef(0);
-
-  const load = useCallback(async () => {
-    if (!taskId || !hasStoredToken()) return;
-    const requestId = ++requestIdRef.current;
-    setState((prev) => ({ ...prev, loading: "loading", error: null }));
-    try {
-      const result: RelationListResponse = await listRelations(taskId);
-      if (requestIdRef.current !== requestId) return;
-      setState({
-        blocks: result.relations.filter((r) => r.from_task_id === taskId),
-        blockedBy: result.relations.filter((r) => r.to_task_id === taskId),
-        loading: "ready",
-        error: null,
-      });
-    } catch (err) {
-      if (requestIdRef.current !== requestId) return;
-      setState((prev) => ({
-        blocks: prev.blocks,
-        blockedBy: prev.blockedBy,
-        loading: "error",
-        error: err instanceof ApiError ? err.message : "Could not load relations.",
-      }));
-    }
-  }, [taskId]);
-
-  useEffect(() => {
-    if (taskId) void load();
-    else setState({ blocks: [], blockedBy: [], loading: "idle", error: null });
-  }, [taskId, load]);
-
-  return { ...state, reload: load };
-}
-
-export interface ActivityState {
-  activity: TaskActivityDto[];
-  loading: LoadState;
-  error: string | null;
+  return useDetailResource(taskId, relationsResource);
 }
 
 export function useTaskActivity(taskId: string | null) {
-  const [state, setState] = useState<ActivityState>({
-    activity: [],
-    loading: "idle",
-    error: null,
-  });
-  const requestIdRef = useRef(0);
-
-  const load = useCallback(async () => {
-    if (!taskId || !hasStoredToken()) return;
-    const requestId = ++requestIdRef.current;
-    setState((prev) => ({ ...prev, loading: "loading", error: null }));
-    try {
-      const result: TaskActivityResponse = await listTaskActivity(taskId);
-      if (requestIdRef.current !== requestId) return;
-      setState({ activity: result.activity, loading: "ready", error: null });
-    } catch (err) {
-      if (requestIdRef.current !== requestId) return;
-      setState((prev) => ({
-        activity: prev.activity,
-        loading: "error",
-        error: err instanceof ApiError ? err.message : "Could not load activity.",
-      }));
-    }
-  }, [taskId]);
-
-  useEffect(() => {
-    if (taskId) void load();
-    else setState({ activity: [], loading: "idle", error: null });
-  }, [taskId, load]);
-
-  return { ...state, reload: load };
+  return useDetailResource(taskId, activityResource);
 }

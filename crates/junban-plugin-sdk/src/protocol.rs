@@ -12,8 +12,8 @@ use crate::{
     manifest::{Capability, Permission, RuntimeProfile},
     permission::permission_set_hash,
     private_body::{
-        decode_host_call_reply, decode_host_call_request, decode_invocation_outcome,
-        decode_invocation_request,
+        HostCallReply, InvocationRequest, decode_host_call_reply, decode_host_call_request,
+        decode_invocation_outcome, decode_invocation_request,
     },
     util::{decode_hex_32, hex, is_canonical_id, sha256},
 };
@@ -911,8 +911,32 @@ pub fn child_body_len(frame: &ChildFrame) -> Result<usize> {
     }
 }
 
-/// Validate a caller-owned parent body without copying or encoding it.
+/// A parent body that passed every admission check. Invocation and callback
+/// bodies are decoded here exactly once, so the consumer never parses them again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ParentBody {
+    /// The raw component of a `Load`, or the empty body of a bodyless frame.
+    Raw(Vec<u8>),
+    Invocation(InvocationRequest),
+    CapabilityReply(HostCallReply),
+}
+
+/// Validate a caller-owned parent body: exact length and digest, then, for
+/// invocation and callback bodies, a full canonical decode (parse plus
+/// re-encode for byte equality) whose typed result is discarded. Consumers that
+/// need the decoded value use [`admit_parent_body`].
 pub fn validate_parent_body(frame: &ParentFrame, body: &[u8]) -> Result<()> {
+    decode_parent_body(frame, body).map(|_| ())
+}
+
+/// Validate an owned parent body exactly like [`validate_parent_body`] and keep
+/// the typed value it decoded along the way.
+pub fn admit_parent_body(frame: &ParentFrame, body: Vec<u8>) -> Result<ParentBody> {
+    Ok(decode_parent_body(frame, &body)?.unwrap_or(ParentBody::Raw(body)))
+}
+
+/// The one admission sequence. `None` means the body needs no typed decode.
+fn decode_parent_body(frame: &ParentFrame, body: &[u8]) -> Result<Option<ParentBody>> {
     let expected_len = parent_body_len(frame)?;
     let expected_hash = match frame {
         ParentFrame::Load {
@@ -928,20 +952,19 @@ pub fn validate_parent_body(frame: &ParentFrame, body: &[u8]) -> Result<()> {
         | ParentFrame::Shutdown { .. } => None,
     };
     validate_body(expected_len, expected_hash, body)?;
-    match frame {
-        ParentFrame::Invoke { kind, .. } => {
-            decode_invocation_request(*kind, body)?;
-        }
-        ParentFrame::CapabilityReply { kind, result, .. } => {
-            decode_host_call_reply(*kind, *result, body)?;
-        }
+    Ok(match frame {
+        ParentFrame::Invoke { kind, .. } => Some(ParentBody::Invocation(
+            decode_invocation_request(*kind, body)?,
+        )),
+        ParentFrame::CapabilityReply { kind, result, .. } => Some(ParentBody::CapabilityReply(
+            decode_host_call_reply(*kind, *result, body)?,
+        )),
         ParentFrame::Hello { .. }
         | ParentFrame::Load { .. }
         | ParentFrame::Cancel { .. }
         | ParentFrame::Unload { .. }
-        | ParentFrame::Shutdown { .. } => {}
-    }
-    Ok(())
+        | ParentFrame::Shutdown { .. } => None,
+    })
 }
 
 /// Validate a caller-owned child body without copying or encoding it.

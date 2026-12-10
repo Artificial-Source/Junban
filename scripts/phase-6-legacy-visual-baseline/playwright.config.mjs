@@ -6,7 +6,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const OUT_DIR =
   process.env.PHASE6_VISUAL_OUT ??
-  path.join(REPO_ROOT, "goals/rust-rewrite/evidence/phase-6-legacy-visual-baseline");
+  path.join(REPO_ROOT, "docs/rust-rewrite/evidence/phase-6-legacy-visual-baseline");
 const VITE_PORT = process.env.PHASE6_VITE_PORT ?? "5196";
 const WORKTREE = process.env.JUNBAN_LEGACY_WORKTREE;
 if (!WORKTREE) {

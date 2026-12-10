@@ -81,12 +81,6 @@ export function getStoredTheme(): ThemeId {
   return "system";
 }
 
-/** Persist and apply a first-paint theme hint. */
-export function setStoredTheme(themeId: ThemeId): void {
-  localStorage.setItem(STORAGE_KEY, themeId);
-  applyThemeClass(themeId);
-}
-
 /** Initialize first-paint appearance from the cached server-confirmed theme. */
 export function initTheme(): ThemeId {
   const theme = getStoredTheme();

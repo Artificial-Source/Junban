@@ -2,8 +2,8 @@
 from pathlib import PurePosixPath as P
 import re
 
-EVIDENCE = 'goals/rust-rewrite/evidence/codebase-audit'
-EXCLUDED = ('goals/', 'dogfood-output/', 'scripts/audit-shape/')
+EVIDENCE = 'docs/rust-rewrite/evidence/codebase-audit'
+EXCLUDED = ('docs/rust-rewrite/', 'scripts/audit-shape/')
 JS = {'.ts', '.tsx', '.mjs', '.js', '.cjs', '.jsx'}
 SOURCE = JS | {'.rs','.py','.sh','.c','.swift','.ps1','.html','.css','.wit','.sql'}
 

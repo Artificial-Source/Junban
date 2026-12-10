@@ -53,6 +53,10 @@ mod automatic_backups;
 #[path = "tests_api/transfer_admission.rs"]
 mod transfer_admission;
 
+#[path = "tests_api/storage_contention.rs"]
+mod storage_contention;
+use storage_contention::request_with_full_storage_after_commit;
+
 #[path = "tests_api/optional_authority.rs"]
 mod optional_authority;
 

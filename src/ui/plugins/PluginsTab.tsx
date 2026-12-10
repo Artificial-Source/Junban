@@ -692,7 +692,7 @@ function PluginsTabBody({
                 type="button"
                 disabled={uninstallPending}
                 onClick={() => void handleConfirmUninstall()}
-                className="inline-flex items-center gap-2 rounded-lg bg-error px-4 py-2 text-sm font-medium text-white hover:bg-error/90 focus:ring-2 focus:ring-focus focus:outline-none disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-lg bg-error px-4 py-2 text-sm font-medium text-on-error hover:bg-error-hover focus:ring-2 focus:ring-focus focus:outline-none disabled:opacity-50"
               >
                 {uninstallPending ? (
                   <>

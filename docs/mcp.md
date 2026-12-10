@@ -1,6 +1,6 @@
 # Connect an assistant to Junban
 
-An assistant can read your tasks without being allowed to change them. Its provider may see what it reads. Junban's built-in AI can stay off. Keep Junban running.
+An assistant can read your tasks without being allowed to change them. That is the default: `junban-mcp` offers no tool that changes your workspace until you [turn writes on](#let-the-assistant-make-changes). Its provider may see what it reads. Junban's built-in AI can stay off. Keep Junban running.
 
 ## Explicit server + scoped credential
 
@@ -51,6 +51,21 @@ args = ["--server", "http://127.0.0.1:4219", "--credential-file", "/absolute/pri
 
 Add a recognizable task in Today, then ask: **“Show me what's due today, including anything overdue. Don't change any tasks.”** Check for your task and that edit tools aren't offered. Missing tasks? Check the profile, port and credential. Scope limits this connection, not independent access the assistant already has to your computer.
 
+### Let the assistant make changes
+
+Two things must both be true before the assistant can create, edit or delete:
+
+1. The credential has the `write` scope. Create a new one with `--scope read --scope write`.
+2. The client starts `junban-mcp` with `--allow-writes`. Add it to the `args` list above.
+
+Without `--allow-writes` the write tools are not listed and cannot be called, whatever the credential allows. This matters because an assistant acts on what it reads: a task title or an imported note can contain instructions, and an assistant that follows them should find nothing that can change your data.
+
+With writes on, a tool that deletes takes a `confirm` word such as `confirm:"delete"`. The assistant writes that word itself, so it only catches a mistaken call. It is not a security control.
+
+If your client can show an MCP elicitation form, Junban also asks **you** before each delete and before every undo, because undoing a creation deletes what was created. The question shows the whole request. For a list, such as the tasks of a bulk delete, it gives the count first and then every entry, with nothing left out. Junban refuses with `confirmation_declined` unless you allow it.
+
+If your client has no elicitation, or offers only URL elicitation, Junban cannot ask you. A delete or an undo then runs on the assistant's request alone. Use your client's own tool approval for those calls (Junban marks them destructive), or leave writes off.
+
 To disconnect, run these yourself in the same checkout, using the same profile as above. Replace `ID` with the credential ID. Remove the entry from the client configuration.
 
 ```sh
@@ -60,25 +75,25 @@ To disconnect, run these yourself in the same checkout, using the same profile a
 
 ### For operators: local discovery
 
-`junban-mcp --data-dir /absolute/path/to/profile` uses **operator authority**, not a scoped assistant connection. It verifies the private profile and the running loopback owner's TLS key before sending the operator token. With no owner it can acquire the profile lock and start a temporary owner for the session.
+`junban-mcp --data-dir /absolute/path/to/profile` uses **operator authority**, not a scoped assistant connection. It still offers only read tools unless you add `--allow-writes`. It verifies the private profile and the running loopback owner's TLS key before sending the operator token. With no owner it can acquire the profile lock and start a temporary owner for the session.
 
 With `--server`, MCP requires `--credential-file` or `JUNBAN_CREDENTIAL_FILE`. It sends the bearer in that file; it does not verify that you chose a scoped credential. A file without `--server` is rejected. Use HTTPS off loopback. Userinfo, fragments and redirects are rejected.
 
 ## Scopes and authorization
 
-Automation scopes are exact: `read`, `write`, and `data` do not imply each other. Start with `read`. Add `--scope write` when creating a credential only if you want the assistant to edit tasks or other workspace data. Add `--scope data` only for export or backup.
+Automation scopes are exact: `read`, `write`, and `data` do not imply each other. Start with `read`. Add `--scope write` when creating a credential only if you want the assistant to edit tasks or other workspace data, and start `junban-mcp` with `--allow-writes`. Add `--scope data` only for export or backup.
 
 MCP checks live authority when discovering or executing authorized operations; it does not cache a credential's scopes as permission to keep using it. Invalid or unknown tool names can be rejected before a principal lookup.
 
-| Principal                                  | Tools listed                                      | Notes                                         |
-| ------------------------------------------ | ------------------------------------------------- | --------------------------------------------- |
-| Operator (local discovery/temporary owner) | Non-operator tools; downloads need `--export-dir` | Recovery/security tools never appear in MCP   |
-| Automation `read`                          | Read tools only                                   | Resources and read prompts available          |
-| Automation `write`                         | Write tools only                                  | No resources or prompts (prompts need `read`) |
-| Automation `data`                          | Data tools only                                   | Requires a configured host export directory   |
-| Revoked / invalid                          | Fail closed                                       | Next list/call fails; no stale authorization  |
+| Principal                                  | Tools listed                                                                 | Notes                                         |
+| ------------------------------------------ | ---------------------------------------------------------------------------- | --------------------------------------------- |
+| Operator (local discovery/temporary owner) | Read tools; write tools need `--allow-writes`; downloads need `--export-dir` | Recovery/security tools never appear in MCP   |
+| Automation `read`                          | Read tools only                                                              | Resources and read prompts available          |
+| Automation `write`                         | Write tools only, and only with `--allow-writes`                             | No resources or prompts (prompts need `read`) |
+| Automation `data`                          | Data tools only                                                              | Requires a configured host export directory   |
+| Revoked / invalid                          | Fail closed                                                                  | Next list/call fails; no stale authorization  |
 
-Guessed operator or out-of-scope tool names are rejected as unknown (`invalid_params`). For an authorized tool that fails, read the JSON error envelope from the text block in `content` when `isError` is true. It carries the sanitized code, message and available request or retry metadata. There is no `structuredContent` on these failures: that schema describes successful results.
+Guessed operator or out-of-scope tool names, and write tools the host did not turn on, are rejected as unknown (`invalid_params`). For an authorized tool that fails, read the JSON error envelope from the text block in `content` when `isError` is true. It carries the sanitized code, message and available request or retry metadata. There is no `structuredContent` on these failures: that schema describes successful results.
 
 Validation errors can also include sanitized field-specific `details` (for example, which task field needs correcting). Treat this map as optional: MCP omits it rather than sending a partial map if the encoded error text would exceed 16 KiB. Check `error.code` even when no details are present.
 
@@ -116,9 +131,11 @@ Prompts return bounded instructions plus live JSON context gathered through shar
 
 ## Tools
 
-MCP offers tools allowed by the live principal, never operator-only tools. Download tools are **absent** without a host `--export-dir`, even for an operator. Their MCP inputs accept a bare filename, not an arbitrary CLI output path. Import preview and apply require `write`, not an export directory.
+MCP offers tools allowed by the live principal, never operator-only tools. Tools that change the workspace are **absent** without a host `--allow-writes`, and download tools are **absent** without a host `--export-dir`, even for an operator. Download inputs accept a bare filename, not an arbitrary CLI output path. Import preview and apply require `write` and `--allow-writes`, not an export directory.
 
 `tools/call` limits arguments after JSON decode and the complete serialized `CallToolResult` to 2 MiB each. An oversized success becomes a small `result_too_large` tool error. Local planning validates arguments once, preserving the operation ID. Destructive variants such as deleting unfinished time blocks require `confirm:"delete"`; preview and ordinary moves do not.
+
+A call that carries the `confirm` word, and every `undo_operation` call, is put to the person when the client declares the `elicitation` capability with form mode. A capability that names no mode means forms. A client that declares only `url` mode is treated like one without elicitation: the call runs without a question. The message is never shortened: it gives the length of each list argument, then every argument in full. On protocol versions before `2026-07-28` Junban sends an `elicitation/create` request and waits. From `2026-07-28` it returns `resultType: "input_required"` with one `inputRequests.confirm` entry, and the client repeats the call with the answer in `inputResponses.confirm`. Only `action: "accept"` with `allow: true` proceeds. Anything else, or a failed request, ends the call without running the tool.
 
 ### Read before writing
 

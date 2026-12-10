@@ -20,7 +20,7 @@ use junban_app::{
     InstalledPluginProfile, PluginDeliveryMode, PluginDomainEffect, PluginInvocationDelivery,
     PluginInvocationState, PluginKvEntry, PluginKvPatch, PluginManifestEntry,
     PluginManifestEntrySelector, PluginSetting, RepositoryError, TemporalContext,
-    TransitionPluginInvocationRequest, plugin_manifest_entry_authority,
+    TransitionPluginInvocationRequest, is_valid_plugin_kv_key, plugin_manifest_entry_authority,
 };
 use junban_domain::{
     ActualMinutes, DreadLevel, EntityName, EstimatedMinutes, HexColor, IconText, LocalDueTime,
@@ -34,6 +34,7 @@ use junban_plugin_sdk::{
     decode_host_call_request, decode_invocation_outcome, decode_invocation_request,
     private_body_types as wit, validate_child_body, validate_host_call_authority,
 };
+use junban_storage::without_queue_wait;
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
@@ -135,7 +136,7 @@ pub trait PluginCallbackPort: Send + Sync + 'static {
 impl PluginCallbackPort for AppService {
     fn authority(&self, plugin_id: PluginId) -> PluginCallbackFuture<PluginLiveAuthority> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             let profile = service
                 .get_installed_plugin_profile()
                 .await
@@ -158,17 +159,17 @@ impl PluginCallbackPort for AppService {
                 grants,
                 profile,
             })
-        })
+        }))
     }
 
     fn query_tasks(&self, request: wit::TaskQuery) -> PluginCallbackFuture<wit::TaskPage> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .query_plugin_tasks(request)
                 .await
                 .map_err(map_query_error)
-        })
+        }))
     }
 
     fn count_completed(
@@ -176,52 +177,52 @@ impl PluginCallbackPort for AppService {
         window: Option<wit::CompletionWindow>,
     ) -> PluginCallbackFuture<wit::CompletionSummary> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .count_completed(window)
                 .await
                 .map_err(map_query_error)
-        })
+        }))
     }
 
     fn query_projects(&self, request: wit::CatalogQuery) -> PluginCallbackFuture<wit::ProjectPage> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .query_plugin_projects(request)
                 .await
                 .map_err(map_query_error)
-        })
+        }))
     }
 
     fn query_tags(&self, request: wit::CatalogQuery) -> PluginCallbackFuture<wit::TagPage> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .query_plugin_tags(request)
                 .await
                 .map_err(map_query_error)
-        })
+        }))
     }
 
     fn settings(&self, plugin_id: PluginId) -> PluginCallbackFuture<Vec<PluginSetting>> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .list_plugin_settings(plugin_id)
                 .await
                 .map_err(map_app_error)
-        })
+        }))
     }
 
     fn kv(&self, plugin_id: PluginId) -> PluginCallbackFuture<Vec<PluginKvEntry>> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .list_plugin_kv(plugin_id)
                 .await
                 .map_err(map_app_error)
-        })
+        }))
     }
 
     fn transition_invocation(
@@ -229,13 +230,13 @@ impl PluginCallbackPort for AppService {
         request: AuthorizedTransitionPluginInvocationRequest,
     ) -> PluginCallbackFuture<()> {
         let service = self.clone();
-        Box::pin(async move {
+        Box::pin(without_queue_wait(async move {
             service
                 .transition_authorized_plugin_invocation(request, Timestamp::now())
                 .await
                 .map_err(map_app_error)?;
             Ok(())
-        })
+        }))
     }
 }
 
@@ -1236,7 +1237,7 @@ async fn ensure_kv_snapshot(
     let mut map = BTreeMap::new();
     let mut bytes = 0_usize;
     for entry in entries {
-        if !valid_kv_key(&entry.key)
+        if !is_valid_plugin_kv_key(&entry.key)
             || entry.value.len() > junban_app::PLUGIN_KV_VALUE_BYTES_MAX
             || map.insert(entry.key, entry.value.clone()).is_some()
         {
@@ -1258,7 +1259,7 @@ fn get_kv(
     keys: Vec<String>,
 ) -> Result<Vec<wit::KvEntry>, PluginCallbackError> {
     if keys.len() > PLUGIN_KV_GET_KEYS_MAX
-        || keys.iter().any(|key| !valid_kv_key(key))
+        || keys.iter().any(|key| !is_valid_plugin_kv_key(key))
         || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
     {
         return Err(PluginCallbackError::InvalidInput);
@@ -2235,7 +2236,7 @@ fn convert_kv_patch(value: wit::KvPatch) -> Result<PluginKvPatch, PluginCallback
             wit::KvOperation::Set(value) => &value.key,
             wit::KvOperation::Delete(key) => key,
         };
-        if !valid_kv_key(key) || prior_key.as_ref().is_some_and(|prior| prior >= key) {
+        if !is_valid_plugin_kv_key(key) || prior_key.as_ref().is_some_and(|prior| prior >= key) {
             return Err(PluginCallbackError::InvalidInput);
         }
         prior_key = Some(key.clone());
@@ -2406,15 +2407,6 @@ fn parse_canonical_id<T: ToString>(
 }
 fn invalid(_: junban_domain::ValidationError) -> PluginCallbackError {
     PluginCallbackError::InvalidInput
-}
-
-fn valid_kv_key(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && !value.chars().any(|character| {
-            character.is_control()
-                || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
 }
 
 fn http_transition(
@@ -3190,6 +3182,49 @@ mod tests {
             assert_eq!(
                 convert_kv_patch(wit::KvPatch { operations }),
                 Err(PluginCallbackError::InvalidInput)
+            );
+        }
+    }
+
+    #[test]
+    fn plugin_kv_keys_share_one_rule_and_fail_as_invalid_input() {
+        let set = |key: String| {
+            wit::KvOperation::Set(wit::KvSet {
+                key,
+                value: wit::ByteList::new(Vec::new()).expect("value"),
+            })
+        };
+        let longest = "k".repeat(128);
+        assert!(
+            convert_kv_patch(wit::KvPatch {
+                operations: vec![set(longest)]
+            })
+            .is_ok()
+        );
+
+        let state = callback_state(&[Capability::TasksWrite]);
+        for key in [
+            String::new(),
+            "k".repeat(129),
+            "é".repeat(65),
+            "control\nkey".to_owned(),
+            "bidi\u{202e}key".to_owned(),
+        ] {
+            for operation in [set(key.clone()), wit::KvOperation::Delete(key.clone())] {
+                assert_eq!(
+                    convert_kv_patch(wit::KvPatch {
+                        operations: vec![operation]
+                    }),
+                    Err(PluginCallbackError::InvalidInput),
+                    "{key:?}"
+                );
+            }
+            assert!(
+                matches!(
+                    get_kv(&state, vec![key.clone()]),
+                    Err(PluginCallbackError::InvalidInput)
+                ),
+                "{key:?}"
             );
         }
     }

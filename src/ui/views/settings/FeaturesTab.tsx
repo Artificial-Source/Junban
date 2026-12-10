@@ -2,6 +2,7 @@
  * Features — first-party visibility, notification/sound prefs, and nudge rules.
  * Native notification delivery shares the persisted channel preference.
  */
+import { useState } from "react";
 import type {
   AppSettingsResponse,
   FeatureSettingsDto,
@@ -13,6 +14,7 @@ import type {
 } from "../../api/client";
 import { WorkspaceSetup } from "../../components/WorkspaceSetup";
 import { isDesktop } from "../../desktop/bridge";
+import { requestNotificationPermission } from "../../hooks/useReminderDelivery";
 import { previewSound, type SoundEvent } from "../../lib/sounds";
 import { OPTIONAL_VIEWS } from "../../lib/workspacePresets";
 import { secondaryButtonClass } from "./settingsHelpers";
@@ -138,7 +140,7 @@ const CHANNEL_OPTIONS: { value: ReminderChannelDto; label: string; description: 
   {
     value: "web_notification",
     label: "Web notifications",
-    description: "App-wide: use an already-granted browser notification permission",
+    description: "App-wide: show due reminders as browser notifications",
   },
   {
     value: "sound",
@@ -146,6 +148,9 @@ const CHANNEL_OPTIONS: { value: ReminderChannelDto; label: string; description: 
     description: "App-wide: allow sound as a delivery channel for due reminders",
   },
 ];
+
+const WEB_NOTIFICATIONS_BLOCKED =
+  "Blocked by your browser. Allow notifications for this site in your browser settings.";
 
 const SOUND_EVENTS: {
   event: SoundEvent;
@@ -161,6 +166,9 @@ const SOUND_EVENTS: {
 
 export function FeaturesTab({ onOpenAiSettings }: { onOpenAiSettings: () => void }) {
   const state = useSettingsSave();
+  const [webPermission, setWebPermission] = useState(() =>
+    typeof Notification === "undefined" ? null : Notification.permission,
+  );
   const { settings, settingsLoading, settingsError, refreshSettings, savePatch, savingKey, error } =
     state;
 
@@ -180,6 +188,9 @@ export function FeaturesTab({ onOpenAiSettings }: { onOpenAiSettings: () => void
 
   const features = settings.features;
   const notifications = settings.notifications;
+  // The setting is shared; the permission belongs to this browser alone.
+  const webBlocked =
+    webPermission === "denied" && notifications.channels.includes("web_notification");
   const planning = settings.planning;
   const busy = savingKey !== null;
   const nudgesMaster = features.nudges_enabled;
@@ -212,6 +223,10 @@ export function FeaturesTab({ onOpenAiSettings }: { onOpenAiSettings: () => void
 
   const toggleChannel = (channel: ReminderChannelDto) => {
     const enabled = notifications.channels.includes(channel);
+    // Asked here because browsers only show the permission prompt during the click itself.
+    if (channel === "web_notification" && !enabled) {
+      void requestNotificationPermission().then(setWebPermission);
+    }
     let channels = enabled
       ? notifications.channels.filter((item) => item !== channel)
       : [...notifications.channels, channel];
@@ -308,16 +323,29 @@ export function FeaturesTab({ onOpenAiSettings }: { onOpenAiSettings: () => void
         title="Notifications"
         description="App-wide delivery preferences for due reminders. These are not per-reminder overrides."
       >
-        {CHANNEL_OPTIONS.map((channel) => (
-          <SettingRow key={channel.value} label={channel.label} description={channel.description}>
-            <SettingsToggle
+        {CHANNEL_OPTIONS.map((channel) => {
+          const web = channel.value === "web_notification";
+          return (
+            <SettingRow
+              key={channel.value}
               label={channel.label}
-              enabled={notifications.channels.includes(channel.value)}
-              disabled={busy}
-              onToggle={() => toggleChannel(channel.value)}
-            />
-          </SettingRow>
-        ))}
+              description={web && webBlocked ? WEB_NOTIFICATIONS_BLOCKED : channel.description}
+            >
+              <SettingsToggle
+                label={channel.label}
+                enabled={notifications.channels.includes(channel.value)}
+                disabled={busy}
+                onToggle={() => toggleChannel(channel.value)}
+              />
+              {web && (
+                // Rendered before it has text so screen readers announce a block when it happens.
+                <p role="status" aria-live="polite" className="sr-only">
+                  {webBlocked ? WEB_NOTIFICATIONS_BLOCKED : ""}
+                </p>
+              )}
+            </SettingRow>
+          );
+        })}
         {isDesktop() && (
           <SettingRow
             label="Desktop notifications"

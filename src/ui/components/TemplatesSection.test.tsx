@@ -217,4 +217,36 @@ describe("TemplatesSection (P2-FE-007)", () => {
       }),
     );
   });
+
+  it("ties the missing-field error to the blank field and focuses it", async () => {
+    render(createElement(TemplatesSection, { templates: [], tags }));
+    await act(async () => {
+      (
+        Array.from(container.querySelectorAll("button")).find((btn) =>
+          btn.textContent?.includes("New Template"),
+        ) as HTMLButtonElement
+      ).click();
+    });
+    const name = container.querySelector("#template-name") as HTMLInputElement;
+    const title = container.querySelector("#template-title") as HTMLInputElement;
+    await act(async () => {
+      setInputValue(name, "Spike");
+      setInputValue(title, "   ");
+    });
+    await act(async () => {
+      (
+        Array.from(container.querySelectorAll("button")).find(
+          (btn) => btn.textContent?.trim() === "Create",
+        ) as HTMLButtonElement
+      ).click();
+    });
+
+    const error = container.querySelector('[role="alert"]') as HTMLElement;
+    expect(error.textContent).toBe("Name and title are required.");
+    expect(title.getAttribute("aria-invalid")).toBe("true");
+    expect(title.getAttribute("aria-describedby")).toBe(error.id);
+    expect(name.hasAttribute("aria-invalid")).toBe(false);
+    expect(document.activeElement).toBe(title);
+    expect(createTemplate).not.toHaveBeenCalled();
+  });
 });

@@ -231,7 +231,7 @@ export function BulkActionBar({
                     void runAction(() => onMoveToProject(item.id));
                     closeMenu(true);
                   }}
-                  className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none disabled:opacity-50 ${
+                  className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50 ${
                     index === activeIndex ? "bg-surface-secondary" : ""
                   }`}
                 >
@@ -314,7 +314,7 @@ export function BulkActionBar({
                       void runAction(() => onAddTag(item.id));
                       closeMenu(true);
                     }}
-                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none disabled:opacity-50 ${
+                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-on-surface hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50 ${
                       index === activeIndex ? "bg-surface-secondary" : ""
                     }`}
                   >

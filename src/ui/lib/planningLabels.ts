@@ -100,22 +100,6 @@ export function nudgeMessage(kind: NudgeRuleKindDto, count: number): string {
   }
 }
 
-/** Nudge href for the primary related view. */
-export function nudgeHref(kind: NudgeRuleKindDto): string {
-  switch (kind) {
-    case "overdue":
-    case "empty_today":
-    case "overloaded_day":
-      return "/";
-    case "approaching_deadline":
-      return "/upcoming";
-    case "stale_task":
-      return "/inbox";
-    default:
-      return "/";
-  }
-}
-
 function parseCivil(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return null;

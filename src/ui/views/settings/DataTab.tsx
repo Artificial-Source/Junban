@@ -4,6 +4,7 @@ import { ExportSection } from "./data/ExportSection";
 import { ImportSection } from "./data/ImportSection";
 import { RestoreSection } from "./data/RestoreSection";
 import type { DataAction } from "./data/shared";
+import { useAutomaticBackups } from "./data/useAutomaticBackups";
 
 export function DataTab() {
   const { restartRequired } = useWorkspace();
@@ -13,6 +14,7 @@ export function DataTab() {
     (action) => action !== null,
   );
   const section = { busy, setBusy, disabled: busy !== null || restartRequired };
+  const automatic = useAutomaticBackups();
 
   return (
     <div className="space-y-8">
@@ -21,10 +23,10 @@ export function DataTab() {
         <p className="mt-1 text-sm text-on-surface-muted">Back up, import, or export your tasks.</p>
       </div>
 
-      <BackupSection {...section} />
+      <BackupSection {...section} automatic={automatic} />
       <ImportSection {...section} />
       <ExportSection {...section} />
-      <RestoreSection {...section} />
+      <RestoreSection {...section} automatic={automatic} />
     </div>
   );
 }

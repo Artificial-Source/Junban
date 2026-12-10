@@ -7,7 +7,6 @@ import type { AiSecretKindDto, SpeechProviderPresetDto, VoiceModeDto } from "../
 /** Domain grace period bounds (ms). */
 export const GRACE_PERIOD_MS_MIN = 500;
 export const GRACE_PERIOD_MS_MAX = 3000;
-export const GRACE_PERIOD_MS_DEFAULT = 1000;
 
 /** STT providers — Inworld is never offered for speech-to-text. */
 export const STT_PROVIDERS: { id: SpeechProviderPresetDto; label: string; cloud: boolean }[] = [

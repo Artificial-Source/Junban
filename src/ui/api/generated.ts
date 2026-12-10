@@ -2564,8 +2564,19 @@ export interface components {
       enabled: boolean;
     };
     CaptureTaskRequest: {
+      /**
+       * Format: date
+       * @description The owner's day (YYYY-MM-DD) the person reviewed the details on. If the owner's day has
+       *     changed by the time the task is saved, the save is refused instead of re-dated.
+       */
+      expected_as_of_date?: string | null;
       input: string;
-      /** @description An otherwise unscheduled task created from Today belongs on the owner's current day. */
+      /**
+       * Format: uuid
+       * @description Project for a task whose text names none, such as the project being viewed.
+       */
+      project_id?: string | null;
+      /** @description A task whose text gives no date belongs on the owner's current day, as on Today. */
       today_default?: boolean;
     };
     CatalogResponse: {

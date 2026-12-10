@@ -1,7 +1,13 @@
 import { act, createElement, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, NetworkError, type MutationResponse, type TaskDto } from "../api/client";
+import {
+  ApiError,
+  NetworkError,
+  type MutationResponse,
+  type TaskDto,
+  type TaskListResponse,
+} from "../api/client";
 import type { CommentDto } from "../api/types";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { TaskContextMenu } from "./TaskContextMenu";
@@ -1084,6 +1090,40 @@ describe("TaskDetailPanel", () => {
       (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
     ).toBe("Local draft title");
     expect(patchTask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Set parent", "#parent-search"],
+    ["Add relation", "#relation-search"],
+  ])("ignores a superseded response in %s", async (picker, selector) => {
+    const page = (id: string, title: string) => ({
+      tasks: [makeTask({ id, title })],
+      revision: 1,
+      as_of_date: "2026-07-23",
+      next_cursor: null,
+    });
+    let resolveOldPage!: (value: TaskListResponse) => void;
+    const oldPage = new Promise<TaskListResponse>((resolve) => {
+      resolveOldPage = resolve;
+    });
+    listTasks.mockImplementation(async (params?: { search?: string }) => {
+      if (params?.search === "Old") return oldPage;
+      if (params?.search === "New") return page("new-candidate", "New candidate");
+      return { tasks: [], revision: 1, as_of_date: "2026-07-23", next_cursor: null };
+    });
+
+    render(createElement(Host, { task: makeTask() }));
+    await act(async () => button(picker).click());
+    const search = container.querySelector<HTMLInputElement>(selector)!;
+    await typeSearch(search, "Old");
+    expect(container.textContent).toContain("Searching…");
+    await typeSearch(search, " New ");
+    const candidates = container.querySelector('[role="listbox"]');
+    expect(candidates?.textContent).toContain("New candidate");
+
+    await act(async () => resolveOldPage(page("old-candidate", "Old candidate")));
+    expect(container.querySelector('[role="listbox"]')?.textContent).toContain("New candidate");
+    expect(container.textContent).not.toContain("Old candidate");
   });
 
   it("creates a subtask with the open task as parent", async () => {

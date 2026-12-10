@@ -609,6 +609,66 @@ async fn capture_names_the_project_it_could_not_choose_and_saves_nothing() {
 }
 
 #[tokio::test]
+async fn capture_uses_the_project_and_day_the_screen_showed() {
+    let context = TestContext::new();
+    let post = |uri: &str, body: Value| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let project = context
+        .request(post(
+            "/api/v1/projects",
+            json!({ "name": "Garden", "color": "#112233" }),
+        ))
+        .await;
+    let project_id = json(project).await["event"]["snapshot"]["project"]["id"].clone();
+    let preview = context
+        .request(post(
+            "/api/v1/parse/quick-entry",
+            json!({ "input": "Water the beds", "include_tokens": true }),
+        ))
+        .await;
+    let today = json(preview).await["as_of_date"].clone();
+    let capture = |extra: Value| {
+        let mut body = json!({ "input": "Water the beds", "today_default": true });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        post("/api/v1/tasks/capture", body)
+    };
+
+    let saved = context
+        .request(capture(
+            json!({ "project_id": project_id, "expected_as_of_date": today }),
+        ))
+        .await;
+    assert_eq!(saved.status(), StatusCode::CREATED);
+    let task = json(saved).await["event"]["snapshot"]["task"].clone();
+    assert_eq!(task["project_id"], project_id);
+    assert_eq!(task["due_date"], today);
+
+    let stale = context
+        .request(capture(json!({ "expected_as_of_date": "2000-01-01" })))
+        .await;
+    assert_eq!(stale.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json(stale).await["error"]["fields"]["expected_as_of_date"],
+        "the owner's day has changed since it was reviewed"
+    );
+    let malformed = context
+        .request(capture(json!({ "project_id": "garden" })))
+        .await;
+    assert_eq!(malformed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json(malformed).await["error"]["fields"]["project_id"],
+        "must be a UUID"
+    );
+    assert_eq!(list_titles(&context, "").await, ["Water the beds"]);
+}
+
+#[tokio::test]
 async fn parser_metadata_is_opt_in_and_uses_browser_offsets() {
     let context = TestContext::new();
     let input = "𝄞 rehearsal 2090-07-21 p2";

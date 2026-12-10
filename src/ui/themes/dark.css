@@ -36,8 +36,6 @@
   --text-color-priority-2: #ff9f0a;
   --text-color-priority-3: #c35ef6;
   --text-color-priority-4: #878787;
-  --color-glass: rgba(10, 10, 10, 0.7);
-  --color-glass-border: rgba(255, 255, 255, 0.06);
 }
 
 /* Lightness is fixed per token so text contrast stays predictable; chroma follows the chosen accent,

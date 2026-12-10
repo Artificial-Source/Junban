@@ -58,8 +58,8 @@ use jiff::{Timestamp, civil::Date};
 use junban_app::{
     AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
     AiSessionCursor, AiSessionListPage, AnalysisTaskScope, AppSettings, BulkAction,
-    CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat, MoveTarget,
-    PluginCatalogQuery, PluginQueryError, PluginQueryFuture, PluginQueryRepository,
+    CaptureDefaults, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat,
+    MoveTarget, PluginCatalogQuery, PluginQueryError, PluginQueryFuture, PluginQueryRepository,
     PluginRepository, PluginTaskQuery, PreparedAiResponse, ProjectDraft, ProjectListPage,
     ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, Repository,
     RepositoryError, RepositoryFuture, ReserveDailyAiResponseRequest, RewriteAiResponseRequest,
@@ -1295,9 +1295,7 @@ impl SqliteRepository {
             })?;
             let (reply_sender, reply_receiver) = oneshot::channel();
             let slot = reserve_slot(&sender).await.map_err(|error| match error {
-                QueueError::Full => {
-                    RepositoryError::Storage("database worker queue is full".to_owned())
-                }
+                QueueError::Full => RepositoryError::Busy,
                 QueueError::Stopped => {
                     RepositoryError::Storage("database worker has stopped".to_owned())
                 }
@@ -1889,7 +1887,7 @@ impl Repository for SqliteRepository {
         &self,
         operation_id: OperationId,
         input: String,
-        today_default: bool,
+        defaults: CaptureDefaults,
         clock: jiff::ZonedDateTime,
     ) -> RepositoryFuture<'_, CommittedMutation> {
         mut_cmd!(
@@ -1897,7 +1895,7 @@ impl Repository for SqliteRepository {
             CaptureTask {
                 operation_id,
                 input,
-                today_default,
+                defaults,
                 clock
             }
         )
@@ -3476,7 +3474,7 @@ enum Command {
     CaptureTask {
         operation_id: OperationId,
         input: String,
-        today_default: bool,
+        defaults: CaptureDefaults,
         clock: jiff::ZonedDateTime,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
@@ -4295,7 +4293,7 @@ fn run_worker(
             Command::CaptureTask {
                 operation_id,
                 input,
-                today_default,
+                defaults,
                 clock,
                 reply,
             } => {
@@ -4303,7 +4301,7 @@ fn run_worker(
                     connection,
                     operation_id,
                     &input,
-                    today_default,
+                    defaults,
                     &clock,
                 ));
             }

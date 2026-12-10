@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use jiff::Timestamp;
 use junban_app::{
-    AffectedIds, BulkAction, CommittedMutation, EventType, MoveTarget, OrderAnchor, ReorderScope,
-    RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope, TaskPatch, TemporalContext,
+    AffectedIds, BulkAction, CaptureDefaults, CommittedMutation, EventType, MoveTarget,
+    OrderAnchor, ReorderScope, RepositoryError, ResourceRef, ResourceSnapshot, ResyncScope,
+    TaskPatch, TemporalContext,
 };
 use junban_domain::{
     MAX_BULK_IDS, NextOccurrenceRequest, OperationId, RecurrenceSource, SortOrder, TagId, Task,
@@ -41,6 +42,10 @@ pub(super) enum Req<'a> {
     Capture {
         input: &'a str,
         today_default: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project_id: Option<junban_domain::ProjectId>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_as_of_date: Option<jiff::civil::Date>,
     },
     /// A tag that the named capture operation created for its task.
     CaptureTag {
@@ -140,7 +145,7 @@ fn create_draft_effect(
     now: Timestamp,
     revision: u64,
 ) -> Result<MutationEffect, RepositoryError> {
-    let settings = crate::settings_ops::load_settings_tx(tx)?;
+    let settings = crate::settings_ops::get_settings(tx)?;
     if draft.priority.is_none() {
         draft.priority = settings.task_defaults.default_priority;
     }
@@ -158,7 +163,7 @@ pub(super) fn capture_task(
     c: &mut Connection,
     op: OperationId,
     input: &str,
-    today_default: bool,
+    defaults: CaptureDefaults,
     clock: &jiff::ZonedDateTime,
 ) -> Result<CommittedMutation, RepositoryError> {
     use crate::tx::{
@@ -169,7 +174,9 @@ pub(super) fn capture_task(
     let now = clock.timestamp();
     let request = canonical_json(&Req::Capture {
         input,
-        today_default,
+        today_default: defaults.today_default,
+        project_id: defaults.project_id,
+        expected_as_of_date: defaults.expected_as_of_date,
     })?;
     cleanup_expired_receipts(c, now)?;
     let tx = c
@@ -179,6 +186,15 @@ pub(super) fn capture_task(
     if let Some(receipt) = read_receipt_response(&tx, op, &request)? {
         return serde_json::from_str(&receipt).map_err(storage_error);
     }
+    if defaults
+        .expected_as_of_date
+        .is_some_and(|reviewed| reviewed != clock.date())
+    {
+        return Err(validation(ValidationError::Invalid {
+            field: "expected_as_of_date",
+            reason: "the owner's day has changed since it was reviewed",
+        }));
+    }
     let entry = parse_quick_entry(input, clock).map_err(validation)?;
     let (due_time, deadline) = entry
         .resolved_times(clock.time_zone())
@@ -187,7 +203,8 @@ pub(super) fn capture_task(
     draft.priority = entry.priority;
     draft.due_date = entry
         .due_date
-        .or_else(|| (today_default && !entry.someday).then(|| clock.date()));
+        .or_else(|| defaults.today_default.then(|| clock.date()));
+    draft.project_id = defaults.project_id;
     draft.due_time = due_time;
     draft.deadline = deadline;
     draft.someday = entry.someday;
@@ -195,23 +212,19 @@ pub(super) fn capture_task(
     draft.estimated_minutes = entry.estimated_minutes;
     draft.recurrence_rule = entry.recurrence_rule;
     if let Some(name) = entry.project_name {
-        let ids = crate::rows::project_ids_named(&tx, name.as_str())?;
-        let name = name.as_str().trim().to_owned();
-        draft.project_id = match ids.as_slice() {
-            [id] => Some(*id),
-            [] => {
-                return Err(validation(ValidationError::UnknownName {
+        draft.project_id = Some(
+            crate::rows::project_id_named(
+                &tx,
+                name.as_str(),
+                crate::rows::ProjectNameLookup::Unique,
+            )?
+            .ok_or_else(|| {
+                validation(ValidationError::UnknownName {
                     field: "project",
-                    name,
-                }));
-            }
-            _ => {
-                return Err(validation(ValidationError::AmbiguousName {
-                    field: "project",
-                    name,
-                }));
-            }
-        };
+                    name: name.as_str().trim().to_owned(),
+                })
+            })?,
+        );
     }
     let mut tag_events = Vec::new();
     for name in entry.tag_names {
@@ -458,8 +471,6 @@ struct CompletePendingResult {
     generated_ids: Vec<TaskId>,
     post_tasks: Vec<Task>,
     activity: Vec<junban_domain::TaskActivity>,
-    #[allow(dead_code)]
-    seq: u32,
 }
 
 fn complete_pending_set(
@@ -544,7 +555,6 @@ fn complete_pending_set(
         generated_ids,
         post_tasks,
         activity,
-        seq,
     })
 }
 

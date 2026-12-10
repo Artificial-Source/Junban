@@ -49,24 +49,18 @@ test("Today shows defaults and one destination toast; Show preserves receipt Und
   expect((await tasks()).map(({ title }) => title)).toEqual(["Take out recycling"]);
 });
 
-test("checking another list keeps the draft and retries the same tag and task writes", async ({
+test("checking another list keeps the draft and retries the same capture write", async ({
   page,
 }) => {
-  const calls: Array<{ path: string; key: string | undefined; body: string | null }> = [];
-  const recordLostFirstReply = async (path: "tags" | "tasks") => {
-    await page.route(`**/api/v1/${path}`, async (route) => {
-      const request = route.request();
-      if (request.method() !== "POST") return route.continue();
-      const first = !calls.some((call) => call.path === path);
-      calls.push({ path, body: request.postData(), key: request.headers()["idempotency-key"] });
-      if (first) return route.abort("connectionreset");
-      const response = await route.fetch();
-      expect(response.ok()).toBe(true);
-      await route.fulfill({ response });
-    });
-  };
-  await recordLostFirstReply("tags");
-  await recordLostFirstReply("tasks");
+  const calls: Array<{ key: string | undefined; body: string | null }> = [];
+  await page.route("**/api/v1/tasks/capture", async (route) => {
+    const request = route.request();
+    calls.push({ body: request.postData(), key: request.headers()["idempotency-key"] });
+    if (calls.length === 1) return route.abort("connectionreset");
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.fulfill({ response });
+  });
   const stream = page.waitForResponse(/\/api\/v1\/events\?/);
   await open(page, "/inbox");
   await stream;
@@ -84,16 +78,16 @@ test("checking another list keeps the draft and retries the same tag and task wr
   await expect(input).toHaveValue(raw);
   const retry = page.getByRole("button", { name: "Retry same change", exact: true });
   await retry.click();
-  await expect.poll(() => calls.length).toBe(3);
-  await expect(retry).toBeEnabled();
-  await retry.click();
   await expect(page.getByText("Task added", { exact: true })).toHaveCount(1);
   await expect(input).toBeEmpty();
-  expect(calls.map((call) => call.path)).toEqual(["tags", "tags", "tasks", "tasks"]);
+  expect(calls).toHaveLength(2);
   expect(calls[0]?.key).toBeTruthy();
-  expect(calls[2]?.key).toBeTruthy();
   expect(calls[0]).toEqual(calls[1]);
-  expect(calls[2]).toEqual(calls[3]);
+  // The box sends what was typed; the owner parses it and creates the new tag with the task.
+  expect(JSON.parse(calls[0]?.body ?? "")).toEqual({
+    input: raw,
+    expected_as_of_date: expect.any(String),
+  });
   const persisted = await tasks();
   expect(persisted).toHaveLength(1);
   expect(persisted[0]?.title).toBe("Pick up keys");
@@ -107,7 +101,7 @@ test("a live commit confirms a lost create reply and offers Undo without a secon
   page,
 }) => {
   let creates = 0;
-  await page.route("**/api/v1/tasks", async (route) => {
+  await page.route("**/api/v1/tasks/capture", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     creates++;
     const response = await route.fetch();

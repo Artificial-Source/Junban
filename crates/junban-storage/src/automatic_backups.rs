@@ -136,7 +136,7 @@ fn entries(
     }))
 }
 
-fn open_entry(directory: &Dir, date: Date) -> io::Result<Option<File>> {
+fn open_entry(directory: &Dir, date: Date) -> io::Result<Option<(File, cap_std::fs::Metadata)>> {
     let name = file_name(date);
     match directory.symlink_metadata(&name) {
         Ok(metadata) if !regular(&metadata) => return Ok(None),
@@ -152,7 +152,8 @@ fn open_entry(directory: &Dir, date: Date) -> io::Result<Option<File>> {
         options.custom_flags(libc::O_NONBLOCK);
     }
     let file = directory.open_with(name, &options)?;
-    Ok(regular(&file.metadata()?).then(|| file.into_std()))
+    let metadata = file.metadata()?;
+    Ok(regular(&metadata).then(|| (file.into_std(), metadata)))
 }
 
 fn compatible(file: &mut File) -> io::Result<bool> {
@@ -170,18 +171,41 @@ fn compatible(file: &mut File) -> io::Result<bool> {
     }
 }
 
-fn entry_compatibility(directory: &Dir, date: Date) -> io::Result<Option<bool>> {
-    open_entry(directory, date)?
-        .map(|mut file| compatible(&mut file))
-        .transpose()
-}
-
 /// Whether this day's file has a compatible frame; a read failure is not a reason to replace it.
 pub fn has_compatible_automatic_backup(profile: &Path, date: Date) -> io::Result<bool> {
     let Some(directory) = backup_directory(profile, false)? else {
         return Ok(false);
     };
-    Ok(entry_compatibility(&directory, date)?.unwrap_or(false))
+    let Some((mut file, _)) = open_entry(&directory, date)? else {
+        return Ok(false);
+    };
+    compatible(&mut file)
+}
+
+/// A regular entry can be replaced after enumeration. Describe the opened
+/// generation; use the directory metadata only if this file can't be opened.
+fn listed_entry(
+    directory: &Dir,
+    date: Date,
+    enumerated: cap_std::fs::Metadata,
+) -> io::Result<Option<AutomaticBackup>> {
+    let (metadata, check) = match open_entry(directory, date) {
+        Ok(Some((mut file, metadata))) => (metadata, compatible(&mut file)),
+        Ok(None) => return Ok(None),
+        Err(error) => (enumerated, Err(error)),
+    };
+    let restorable = match check {
+        Ok(compatible) => compatible,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => false,
+    };
+    Ok(Some(AutomaticBackup {
+        date,
+        created_at: Timestamp::try_from(metadata.modified()?.into_std())
+            .map_err(io::Error::other)?,
+        size_bytes: metadata.len(),
+        restorable,
+    }))
 }
 
 /// The kept automatic backups, newest day first.
@@ -196,21 +220,9 @@ pub fn list_automatic_backups(profile_dir: &Path) -> io::Result<Vec<AutomaticBac
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        // The listing can use directory-entry metadata even when the file cannot
-        // be read. Only this display path treats an I/O failure as unavailable.
-        let restorable = match entry_compatibility(&directory, date) {
-            Ok(Some(compatible)) => compatible,
-            Ok(None) => continue,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => false,
-        };
-        backups.push(AutomaticBackup {
-            date,
-            created_at: Timestamp::try_from(metadata.modified()?.into_std())
-                .map_err(io::Error::other)?,
-            size_bytes: metadata.len(),
-            restorable,
-        });
+        if let Some(backup) = listed_entry(&directory, date, metadata)? {
+            backups.push(backup);
+        }
     }
     backups.sort_unstable_by_key(|backup| Reverse(backup.date));
     Ok(backups)
@@ -383,7 +395,7 @@ pub fn copy_automatic_backup_for_restore(
     let Some(directory) = backup_directory(profile_dir, false)? else {
         return Ok(None);
     };
-    let Some(mut source) = open_entry(&directory, date)? else {
+    let Some((mut source, _)) = open_entry(&directory, date)? else {
         return Ok(None);
     };
     let len = read_backup_frame(&mut source)?.len;
@@ -548,6 +560,34 @@ mod tests {
             assert!(copy_automatic_backup_for_restore(&profile.0, day).is_err());
             assert!(profile.staging_is_empty());
         }
+    }
+
+    #[test]
+    fn listing_reports_the_opened_generation_or_skips_a_disappeared_entry() {
+        let profile = Profile::new();
+        let day = date(2026, 8, 1);
+        profile.keep("partial", day);
+        let path = profile.0.join(AUTOMATIC_BACKUPS_DIR).join(file_name(day));
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+            .unwrap();
+        let directory = backup_directory(&profile.0, false).unwrap().unwrap();
+        let (_, old) = entries(&directory).unwrap().next().unwrap().unwrap();
+        // Publication and rotation may happen between enumeration and inspection.
+        profile.keep(framed(CURRENT_SCHEMA_VERSION), day);
+        let current = fs::metadata(&path).unwrap();
+        let item = listed_entry(&directory, day, old.clone()).unwrap().unwrap();
+        assert!(item.restorable);
+        assert_eq!(item.size_bytes, current.len());
+        assert_eq!(
+            item.created_at,
+            Timestamp::try_from(current.modified().unwrap()).unwrap()
+        );
+        fs::remove_file(path).unwrap();
+        assert!(listed_entry(&directory, day, old).unwrap().is_none());
     }
 
     #[test]

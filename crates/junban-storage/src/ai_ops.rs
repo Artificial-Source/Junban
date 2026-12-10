@@ -1710,6 +1710,61 @@ pub(crate) fn set_ai_approval_status_with_content(
     })
 }
 
+pub(crate) fn write_ai_approval(
+    connection: &mut Connection,
+    operation_id: OperationId,
+    write: junban_app::AiApprovalWrite,
+    now: Timestamp,
+) -> Result<junban_app::AiApprovalSnapshot, RepositoryError> {
+    let (approval, run) = match write {
+        junban_app::AiApprovalWrite::SetStatus(request) => {
+            set_ai_approval_status_with_content(
+                connection,
+                operation_id,
+                request.approval_id,
+                request.status,
+                request.dispatch_operation_id.map(|id| id.to_string()),
+                request.assistant_content,
+                now,
+            )?;
+            let approval = get_ai_approval(connection, request.approval_id)?;
+            let run = get_ai_run_state(connection, approval.run_id)?;
+            (approval, run)
+        }
+        junban_app::AiApprovalWrite::FinishDispatch(request) => {
+            let dispatch_id = request
+                .dispatch_operation_id
+                .ok_or(RepositoryError::Conflict)?;
+            finish_ai_response(
+                connection,
+                operation_id,
+                request.assistant_message_id,
+                request.session_id,
+                request.turn_id,
+                request.run_id,
+                request.generation,
+                request.message_status,
+                request.content,
+                request.run_phase,
+                Some(dispatch_id.to_string()),
+                now,
+            )?;
+            let run = get_ai_run_state(connection, request.run_id)?;
+            let approval = get_ai_approval(
+                connection,
+                run.approval_id.ok_or(RepositoryError::Conflict)?,
+            )?;
+            (approval, run)
+        }
+    };
+    let message = get_ai_message(connection, run.assistant_message_id)?;
+    Ok(junban_app::AiApprovalSnapshot {
+        approval,
+        run,
+        message,
+    })
+}
+
 pub(crate) fn upsert_ai_run_state(
     connection: &mut Connection,
     operation_id: OperationId,

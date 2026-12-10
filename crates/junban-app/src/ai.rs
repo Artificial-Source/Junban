@@ -229,6 +229,20 @@ pub struct SetAiApprovalStatusRequest {
     pub assistant_content: Option<AiMessageContent>,
 }
 
+/// A decision write whose caller needs the authoritative approval, run and transcript together.
+#[derive(Debug)]
+pub enum AiApprovalWrite {
+    SetStatus(SetAiApprovalStatusRequest),
+    FinishDispatch(FinishAiResponseRequest),
+}
+
+#[derive(Debug)]
+pub struct AiApprovalSnapshot {
+    pub approval: junban_domain::AiToolApproval,
+    pub run: AiRunState,
+    pub message: AiMessage,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpsertAiRunStateRequest {
     pub state: AiRunState,

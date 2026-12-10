@@ -9,7 +9,9 @@
 
 use std::io;
 
-use junban_app::{FinishAiResponseRequest, SetAiApprovalStatusRequest};
+use junban_app::{
+    AiApprovalSnapshot, AiApprovalWrite, FinishAiResponseRequest, SetAiApprovalStatusRequest,
+};
 use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiMessage, AiMessageId, AiMessageStatus, AiRunPhase,
     AiRunState, AiToolApproval, AiToolEventType, OperationId,
@@ -44,12 +46,20 @@ pub(crate) enum ApprovalDecisionError {
     Unavailable,
     IdentityMismatch,
     DecisionUnavailable,
+    ApprovedButIncomplete,
     WorkerStopped,
 }
 
 impl From<junban_app::AppError> for ApprovalDecisionError {
     fn from(error: junban_app::AppError) -> Self {
         Self::App(error)
+    }
+}
+
+fn after_approval(error: junban_app::AppError) -> ApprovalDecisionError {
+    match error {
+        junban_app::AppError::Busy => ApprovalDecisionError::ApprovedButIncomplete,
+        other => ApprovalDecisionError::App(other),
     }
 }
 
@@ -103,21 +113,19 @@ pub(crate) async fn dispatch_approval_decision(
         && approval.status == AiApprovalStatus::Consumed
         && run.state.is_terminal()
     {
-        state
+        let snapshot = state
             .service
-            .set_ai_approval_status(
+            .write_ai_approval(
                 decision_receipt,
-                SetAiApprovalStatusRequest {
+                AiApprovalWrite::SetStatus(SetAiApprovalStatusRequest {
                     approval_id,
                     status: AiApprovalStatus::Approved,
                     dispatch_operation_id: None,
                     assistant_content: None,
-                },
+                }),
             )
             .await?;
-        return load_outcome(&state, approval_id, None)
-            .await
-            .map_err(ApprovalDecisionError::from);
+        return decision_outcome(snapshot, None).map_err(ApprovalDecisionError::from);
     }
     if decision == ApprovalDecision::Reject && approval.status == AiApprovalStatus::Rejected {
         let assistant_content = rejection_checkpoint_content(
@@ -129,22 +137,20 @@ pub(crate) async fn dispatch_approval_decision(
             &approval,
         )
         .ok_or(ApprovalDecisionError::App(junban_app::AppError::Conflict))?;
-        state
+        let snapshot = state
             .service
-            .set_ai_approval_status(
+            .write_ai_approval(
                 decision_receipt,
-                SetAiApprovalStatusRequest {
+                AiApprovalWrite::SetStatus(SetAiApprovalStatusRequest {
                     approval_id,
                     status: AiApprovalStatus::Rejected,
                     dispatch_operation_id: None,
                     assistant_content: Some(assistant_content),
-                },
+                }),
             )
             .await?;
         let result = stable_rejection_result(&approval.tool_name);
-        return load_outcome(&state, approval_id, Some(result))
-            .await
-            .map_err(ApprovalDecisionError::from);
+        return decision_outcome(snapshot, Some(result)).map_err(ApprovalDecisionError::from);
     }
     if jiff::Timestamp::now() >= approval.expires_at {
         return Err(ApprovalDecisionError::Expired);
@@ -178,7 +184,9 @@ pub(crate) async fn dispatch_approval_decision(
                 approve_worker(worker_state, approval, action, decision_receipt, permit).await
             }
             ApprovalDecision::Reject => {
-                reject_worker(worker_state, approval, decision_receipt, permit).await
+                reject_worker(worker_state, approval, decision_receipt, permit)
+                    .await
+                    .map_err(ApprovalDecisionError::from)
             }
         };
         let _ = result_tx.send(result);
@@ -186,7 +194,6 @@ pub(crate) async fn dispatch_approval_decision(
     result_rx
         .await
         .map_err(|_| ApprovalDecisionError::WorkerStopped)?
-        .map_err(ApprovalDecisionError::from)
 }
 
 fn rejection_checkpoint_content(
@@ -227,7 +234,7 @@ async fn approve_worker(
     action: ValidatedToolAction,
     decision_receipt: OperationId,
     permit: crate::AiDecisionPermit,
-) -> Result<ApprovalDecisionOutcome, junban_app::AppError> {
+) -> Result<ApprovalDecisionOutcome, ApprovalDecisionError> {
     let identities = AiApprovalDecisionIdentity::derive(approval.id);
     let assistant = state
         .service
@@ -255,7 +262,7 @@ async fn approve_worker(
                     && event.payload != json!({"approval_id": approval.id.to_string()}))
         })
     {
-        return Err(junban_app::AppError::Conflict);
+        return Err(junban_app::AppError::Conflict.into());
     }
     let settings = state.service.get_settings().await?;
 
@@ -267,7 +274,7 @@ async fn approve_worker(
             .ok_or(junban_app::AppError::Conflict)?;
         let parsed = OperationId::parse(raw).map_err(junban_app::AppError::Validation)?;
         if parsed.to_string() != raw {
-            return Err(junban_app::AppError::Conflict);
+            return Err(junban_app::AppError::Conflict.into());
         }
         parsed
     } else {
@@ -294,19 +301,20 @@ async fn approve_worker(
         // This cryptographically random, non-public root is created only by the trusted
         // approval worker, immediately before the approval/run pair durably consumes it.
         let dispatch_operation_id = OperationId::new();
-        state
+        let consumed = state
             .service
-            .set_ai_approval_status(
+            .write_ai_approval(
                 identities.consume_operation_id,
-                SetAiApprovalStatusRequest {
+                AiApprovalWrite::SetStatus(SetAiApprovalStatusRequest {
                     approval_id: approval.id,
                     status: AiApprovalStatus::Consumed,
                     dispatch_operation_id: Some(dispatch_operation_id),
-                    assistant_content: Some(approved_content.clone()),
-                },
+                    assistant_content: Some(approved_content),
+                }),
             )
-            .await?;
-        approved_content = state.service.get_ai_message(assistant.id).await?.content;
+            .await
+            .map_err(after_approval)?;
+        approved_content = consumed.message.content;
         dispatch_operation_id
     };
 
@@ -318,9 +326,10 @@ async fn approve_worker(
         dispatch_operation_id,
         recovering_dispatch,
     )
-    .await?;
+    .await
+    .map_err(after_approval)?;
     let result = bound_chat_result(executed)?;
-    let terminal = finish_dispatched_tool_result(
+    let (terminal, snapshot) = finish_dispatched_tool_result(
         &state,
         &approval,
         assistant.id,
@@ -328,14 +337,15 @@ async fn approve_worker(
         dispatch_operation_id,
         &result,
     )
-    .await?;
+    .await
+    .map_err(after_approval)?;
     // Live approve alone builds the process decision payload and completes the runtime permit.
     let payload = AiDecisionPayload::from_tool_result(dispatch_operation_id, terminal, &result)
         .map_err(|_| junban_app::AppError::Conflict)?;
     permit
         .complete(AiDecisionCompletion::Dispatched(payload))
         .map_err(|_| junban_app::AppError::Conflict)?;
-    load_outcome(&state, approval.id, None).await
+    decision_outcome(snapshot, None).map_err(ApprovalDecisionError::from)
 }
 
 async fn reject_worker(
@@ -373,35 +383,32 @@ async fn reject_worker(
     )?;
     content.tool_result_json =
         Some(serde_json::to_string(&rejection_value).map_err(|_| junban_app::AppError::Storage)?);
-    state
+    let snapshot = state
         .service
-        .set_ai_approval_status(
+        .write_ai_approval(
             decision_receipt,
-            SetAiApprovalStatusRequest {
+            AiApprovalWrite::SetStatus(SetAiApprovalStatusRequest {
                 approval_id: approval.id,
                 status: AiApprovalStatus::Rejected,
                 dispatch_operation_id: None,
                 assistant_content: Some(content),
-            },
+            }),
         )
         .await?;
     permit
         .complete(AiDecisionCompletion::Rejected)
         .map_err(|_| junban_app::AppError::Conflict)?;
-    load_outcome(&state, approval.id, Some(rejection_value)).await
+    decision_outcome(snapshot, Some(rejection_value))
 }
 
-async fn load_outcome(
-    state: &ServerState,
-    approval_id: AiApprovalId,
+fn decision_outcome(
+    AiApprovalSnapshot {
+        approval,
+        run,
+        message,
+    }: AiApprovalSnapshot,
     result_override: Option<Value>,
 ) -> Result<ApprovalDecisionOutcome, junban_app::AppError> {
-    let approval = state.service.get_ai_approval(approval_id).await?;
-    let run = state.service.get_ai_run_state(approval.run_id).await?;
-    let message = state
-        .service
-        .get_ai_message(run.assistant_message_id)
-        .await?;
     let persisted_result = message
         .content
         .tool_result_json
@@ -512,7 +519,7 @@ async fn finish_dispatched_tool_result(
     mut content: junban_domain::AiMessageContent,
     dispatch_operation_id: OperationId,
     result: &ToolResultEnvelope,
-) -> Result<AiTerminalOutcome, junban_app::AppError> {
+) -> Result<(AiTerminalOutcome, AiApprovalSnapshot), junban_app::AppError> {
     let terminal = if result.outcome == ToolOutcome::Success {
         AiTerminalOutcome::Completed
     } else {
@@ -527,11 +534,11 @@ async fn finish_dispatched_tool_result(
     push_tool_event(&mut content, AiToolEventType::ToolResult, result_value)?;
     content.tool_result_json =
         Some(serde_json::to_string(result).map_err(|_| junban_app::AppError::Storage)?);
-    state
+    let snapshot = state
         .service
-        .finish_ai_response(
+        .write_ai_approval(
             AiApprovalDecisionIdentity::derive(approval.id).finish_operation_id,
-            FinishAiResponseRequest {
+            AiApprovalWrite::FinishDispatch(FinishAiResponseRequest {
                 assistant_message_id,
                 session_id: approval.session_id,
                 turn_id: approval.turn_id,
@@ -545,10 +552,10 @@ async fn finish_dispatched_tool_result(
                 content,
                 run_phase,
                 dispatch_operation_id: Some(dispatch_operation_id),
-            },
+            }),
         )
         .await?;
-    Ok(terminal)
+    Ok((terminal, snapshot))
 }
 
 fn ai_recovery_invalid() -> io::Error {

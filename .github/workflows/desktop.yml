@@ -54,8 +54,8 @@ jobs:
             'crates/*windows*' 'crates/*macos*' crates/junban-server/tests
             crates/junban-server/src/{main.rs,owner_runtime.rs,local_transport.rs,routes.rs,tests_api.rs}
             'crates/junban-server/src/hosted_owner*' 'crates/junban-server/src/plugin*'
-            crates/junban-server/src/routes_plugins.rs crates/junban-cli/{src/{auth,discovery,executor,session}.rs,tests}
-            crates/junban-storage/src/{lib,backup_ops,package_store,tests}.rs
+            crates/junban-server/src/{automatic_backups.rs,routes/automatic_backups.rs,routes_plugins.rs}
+            crates/junban-cli/{src/{auth,discovery,executor,session}.rs,tests} crates/junban-storage
             # Shared build inputs and the workflows that consume them.
             .github/workflows Cargo.toml Cargo.lock 'crates/*/Cargo.toml' rust-toolchain.toml
             .node-version package.json pnpm-lock.yaml pnpm-workspace.yaml patches

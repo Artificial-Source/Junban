@@ -498,6 +498,46 @@ async fn await_step(steps: &mut tokio::sync::watch::Receiver<Option<Step>>, step
 }
 
 #[tokio::test]
+async fn unrelated_settings_commits_do_not_restart_the_blocked_backup_clock() {
+    let context = TestContext::new();
+    let _staging = context.state.try_acquire_staged_artifact().unwrap();
+    let mut steps = context.state.automatic_backups.steps.subscribe();
+    // Use the ordinary long retry interval: the actual settings commits drive
+    // these checks, not a test timer. Keep the same transfer lease throughout.
+    let scheduler = crate::automatic_backups::start(
+        context.state.clone(),
+        CancellationToken::new(),
+        Timing::PRODUCTION,
+    );
+    let start = date(2026, 8, 1)
+        .at(12, 0, 0, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .unwrap();
+    for (hour, value, expected) in [
+        (0, true, Step::Busy),
+        (23, false, Step::Busy),
+        (24, true, Step::Failed),
+    ] {
+        *context.state.automatic_backups.clock.lock().unwrap() =
+            Some(start.checked_add(hour.hours()).unwrap());
+        let request = operation_header(authenticated(Method::PATCH, "/api/v1/settings"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "frog_morning_only": value }).to_string(),
+            ))
+            .unwrap();
+        assert_eq!(context.request(request).await.status(), StatusCode::OK);
+        tokio::time::timeout(BACKUP_WAIT_LIMIT, steps.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(*steps.borrow_and_update(), Some(expected));
+    }
+    assert!(context.state.automatic_backups.last_failure().is_some());
+    scheduler.stop().await;
+}
+
+#[tokio::test]
 async fn a_disconnected_enable_wakes_the_disabled_scheduler_after_commit() {
     let context = TestContext::new();
     let day = date(2026, 8, 1);

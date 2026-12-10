@@ -158,7 +158,6 @@ async fn run(state: ServerState, stop: CancellationToken, timing: Timing) {
             () = stop.cancelled() => return,
             () = state.events.backup_settings_changed.notified() => {
                 schedule.kept_for = None;
-                schedule.blocked_since = None;
             }
             () = timer => {}
         }

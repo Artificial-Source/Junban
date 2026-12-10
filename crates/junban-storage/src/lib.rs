@@ -1153,18 +1153,30 @@ fn take_import_admission() -> Option<tokio::sync::OwnedSemaphorePermit> {
 /// Waits up to `QUEUE_WAIT` for a free worker queue slot. Dropping the caller
 /// abandons the wait, and slots are granted first come, first served.
 async fn reserve_slot(
-    sender: &tokio::sync::mpsc::Sender<Command>,
-) -> Result<tokio::sync::mpsc::Permit<'_, Command>, QueueError> {
+    sender: tokio::sync::mpsc::Sender<Command>,
+) -> Result<tokio::sync::mpsc::OwnedPermit<Command>, QueueError> {
     let wait = if FAIL_FAST.try_with(|()| ()).is_ok() {
         Duration::ZERO
     } else {
         QUEUE_WAIT
     };
-    match tokio::time::timeout(wait, sender.reserve()).await {
+    match tokio::time::timeout(wait, sender.reserve_owned()).await {
         Ok(Ok(slot)) => Ok(slot),
         Ok(Err(_)) => Err(QueueError::Stopped),
         Err(_) => Err(QueueError::Full),
     }
+}
+
+async fn dispatch_reserved<T>(
+    slot: tokio::sync::mpsc::OwnedPermit<Command>,
+    command: impl FnOnce(oneshot::Sender<Result<T, RepositoryError>>) -> Command,
+) -> Result<T, RepositoryError> {
+    let (reply, response) = oneshot::channel();
+    // Do not keep the worker alive while only waiting for its reply.
+    drop(slot.send(command(reply)));
+    response
+        .await
+        .map_err(|_| RepositoryError::Storage("database worker did not reply".to_owned()))?
 }
 
 impl SqliteRepository {
@@ -1275,12 +1287,9 @@ impl SqliteRepository {
         self.request(move |reply| Command::SkipAutomaticBackup { date, reply })
     }
 
-    fn request<T>(
+    fn reserve_command_slot(
         &self,
-        command: impl FnOnce(oneshot::Sender<Result<T, RepositoryError>>) -> Command + Send + 'static,
-    ) -> RepositoryFuture<'_, T>
-    where
-        T: Send + 'static,
+    ) -> impl Future<Output = Result<tokio::sync::mpsc::OwnedPermit<Command>, RepositoryError>> + use<>
     {
         let sender = self
             .worker
@@ -1289,25 +1298,28 @@ impl SqliteRepository {
             .expect("worker sender poisoned")
             .as_ref()
             .cloned();
-        Box::pin(async move {
+        async move {
             let sender = sender.ok_or_else(|| {
                 RepositoryError::Storage("database worker has stopped".to_owned())
             })?;
-            let (reply_sender, reply_receiver) = oneshot::channel();
-            let slot = reserve_slot(&sender).await.map_err(|error| match error {
+            reserve_slot(sender).await.map_err(|error| match error {
                 QueueError::Full => RepositoryError::Busy,
                 QueueError::Stopped => {
                     RepositoryError::Storage("database worker has stopped".to_owned())
                 }
-            })?;
-            slot.send(command(reply_sender));
-            // Release the sender now so a caller waiting only for its reply
-            // cannot keep the worker from stopping.
-            drop(sender);
-            reply_receiver
-                .await
-                .map_err(|_| RepositoryError::Storage("database worker did not reply".to_owned()))?
-        })
+            })
+        }
+    }
+
+    fn request<T>(
+        &self,
+        command: impl FnOnce(oneshot::Sender<Result<T, RepositoryError>>) -> Command + Send + 'static,
+    ) -> RepositoryFuture<'_, T>
+    where
+        T: Send + 'static,
+    {
+        let slot = self.reserve_command_slot();
+        Box::pin(async move { dispatch_reserved(slot.await?, command).await })
     }
 
     fn plugin_query_request<T>(
@@ -1333,7 +1345,7 @@ impl SqliteRepository {
         Box::pin(async move {
             let sender = sender.ok_or(PluginQueryError::Unavailable)?;
             let (reply_sender, reply_receiver) = oneshot::channel();
-            let slot = reserve_slot(&sender)
+            let slot = reserve_slot(sender)
                 .await
                 .map_err(|_| PluginQueryError::Unavailable)?;
             slot.send(Command::PluginQuery {
@@ -1344,7 +1356,6 @@ impl SqliteRepository {
                     );
                 }),
             });
-            drop(sender);
             reply_receiver
                 .await
                 .map_err(|_| PluginQueryError::Unavailable)?
@@ -3005,8 +3016,19 @@ impl Repository for SqliteRepository {
     fn prepare_restore(&self, upload: StagedFile) -> RepositoryFuture<'_, StagedFile> {
         mut_cmd!(self, PrepareRestore { upload })
     }
-    fn restore_backup(&self, candidate: StagedFile) -> RepositoryFuture<'_, ()> {
-        mut_cmd!(self, RestoreBackup { candidate })
+    fn reserve_restore(
+        &self,
+        candidate: StagedFile,
+    ) -> RepositoryFuture<'_, junban_app::ReservedRestore> {
+        let slot = self.reserve_command_slot();
+        Box::pin(async move {
+            let slot = slot.await?;
+            let cutover: junban_app::ReservedRestore =
+                Box::pin(dispatch_reserved(slot, move |reply| {
+                    Command::RestoreBackup { candidate, reply }
+                }));
+            Ok(cutover)
+        })
     }
 
     fn create_ai_session(

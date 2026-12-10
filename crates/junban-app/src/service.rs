@@ -1464,6 +1464,17 @@ where
             .map_err(AppError::from)
     }
 
+    /// Reserve the final cutover before the owner stops normal traffic or optional runtimes.
+    pub async fn reserve_restore(
+        &self,
+        candidate: StagedFile,
+    ) -> Result<crate::ReservedRestore, AppError> {
+        self.repository
+            .reserve_restore(candidate)
+            .await
+            .map_err(AppError::from)
+    }
+
     /// Cut over to a previously validated and epoch-rotated candidate.
     pub async fn restore_backup(&self, candidate: StagedFile) -> Result<(), AppError> {
         self.repository
@@ -3636,11 +3647,14 @@ mod tests {
                 ))
             })
         }
-        fn restore_backup(&self, _: StagedFile) -> crate::RepositoryFuture<'_, ()> {
-            self.calls.lock().unwrap().push("restore_backup");
+        fn reserve_restore(
+            &self,
+            _: StagedFile,
+        ) -> crate::RepositoryFuture<'_, crate::ReservedRestore> {
+            self.calls.lock().unwrap().push("reserve_restore");
             Box::pin(async {
                 Err(RepositoryError::Storage(
-                    "restore_backup unused in unit fake".into(),
+                    "reserve_restore unused in unit fake".into(),
                 ))
             })
         }

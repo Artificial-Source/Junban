@@ -457,6 +457,23 @@ describe("DataTab restore restart-required", () => {
     expect(container.textContent).not.toContain("Restore complete");
   });
 
+  it("keeps restore available after a busy refusal before cutover", async () => {
+    restoreBackup.mockRejectedValue(
+      new ApiError("Busy", {
+        status: 503,
+        code: "storage_busy",
+        retryable: true,
+        requestId: "req-restore-busy",
+      }),
+    );
+    mount();
+    await stageAndConfirmRestore();
+
+    expect(container.textContent).toContain("The backup wasn’t applied. Try again.");
+    expect(enterRestartRequired).not.toHaveBeenCalled();
+    expect(button("Restore a backup…").disabled).toBe(false);
+  });
+
   it("keeps rollback instructions and Data actions locked when Data is reopened", async () => {
     restoreBackup.mockRejectedValue(
       new ApiError("Rolled back", {

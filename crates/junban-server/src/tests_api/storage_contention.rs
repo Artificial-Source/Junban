@@ -59,23 +59,32 @@ async fn run_with_full_queue(
     };
     drop(sink);
 
-    // Queue the blocker behind the commit. Don't yield to the handler until every slot is taken.
+    with_full_storage_queue(&repo, || release_commit.send(()).unwrap(), saving)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+pub(super) async fn with_full_storage_queue<T>(
+    repo: &junban_storage::SqliteRepository,
+    release_previous: impl FnOnce(),
+    work: impl Future<Output = T>,
+) -> T {
+    const LIMIT: Duration = Duration::from_secs(15);
+    // Put the blocker behind any in-flight command. Don't yield to the caller until all slots are taken.
     let mut cx = Context::from_waker(std::task::Waker::noop());
     let (entered, blocked) = std::sync::mpsc::channel();
     let (release, resume) = std::sync::mpsc::channel();
     let mut blocker = repo.block_worker(entered, resume);
     assert!(blocker.as_mut().poll(&mut cx).is_pending());
-    release_commit.send(()).unwrap();
+    release_previous();
     blocked.recv_timeout(LIMIT).unwrap();
     let mut reads: Vec<_> = (0..8).map(|_| repo.get_sync_state()).collect();
     for read in &mut reads {
         assert!(read.as_mut().poll(&mut cx).is_pending());
     }
-    let response = tokio::time::timeout(LIMIT, saving).await;
+    let response = tokio::time::timeout(LIMIT, work).await;
     release.send(()).unwrap();
     blocker.await.unwrap();
-    response
-        .expect("request did not finish under contention")
-        .unwrap()
-        .unwrap()
+    response.expect("request did not finish under contention")
 }

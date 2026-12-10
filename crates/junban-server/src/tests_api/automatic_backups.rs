@@ -325,6 +325,14 @@ async fn restoring_an_automatic_backup_uses_the_restore_flow_and_keeps_the_file(
     }
     assert!(context.state.maintenance().is_normal());
 
+    super::recovery::assert_busy_restore_preserves_profile(
+        &context,
+        restore_day("2026-08-01"),
+        &later,
+    )
+    .await;
+    assert_eq!(kept_days(&context), [day]);
+
     let restored = context.request(restore_day("2026-08-01")).await;
     assert_eq!(restored.status(), StatusCode::OK);
     assert_eq!(json(restored).await, json!({ "restart_required": true }));

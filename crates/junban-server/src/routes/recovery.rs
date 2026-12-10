@@ -370,17 +370,36 @@ async fn restore_owned_profile(
         .prepare_restore(upload)
         .await
         .map_err(|error| ApiError::from_app(error, request_id))?;
+    #[cfg(test)]
+    {
+        let checkpoint = state.test_hooks.restore_validated.lock().unwrap().take();
+        if let Some(checkpoint) = checkpoint {
+            checkpoint.reached.notify_one();
+            checkpoint.release.notified().await;
+        }
+    }
+    // Reserve capacity, not the worker itself: already-admitted work can finish during
+    // the drain, and the replacement is not sent unless all cutover preconditions pass.
+    let cutover = state
+        .service
+        .reserve_restore(candidate)
+        .await
+        .map_err(|error| ApiError::from_app(error, request_id))?;
 
     let gate = state.maintenance();
     if gate.recovery_mode() {
         // The normal owner and SQLite worker remain lock-retaining after a catastrophic
         // rollback. Reuse only their validated restore primitive; every other application
         // route remains closed by maintenance_guard until this process restarts.
-        return match state.service.restore_backup(candidate).await {
+        return match cutover.await {
             Ok(()) => Ok(Json(RestoreResponse {
                 restart_required: true,
             })),
-            Err(error) => Err(restore_failure_after_quiescence(gate, error, request_id)),
+            Err(error) => Err(restore_failure_after_quiescence(
+                gate,
+                error.into(),
+                request_id,
+            )),
         };
     }
     if !gate.enter_maintenance() {
@@ -439,11 +458,15 @@ async fn restore_owned_profile(
     }
 
     state.stop_reminder_coordinator().await;
-    match state.service.restore_backup(candidate).await {
+    match cutover.await {
         Ok(()) => Ok(Json(RestoreResponse {
             restart_required: true,
         })),
-        Err(error) => Err(restore_failure_after_quiescence(gate, error, request_id)),
+        Err(error) => Err(restore_failure_after_quiescence(
+            gate,
+            error.into(),
+            request_id,
+        )),
     }
 }
 

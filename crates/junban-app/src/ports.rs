@@ -30,6 +30,10 @@ use crate::{
 pub type RepositoryFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, RepositoryError>> + Send + 'a>>;
 
+/// Owns one admitted storage slot and the prepared candidate. Poll only after quiescence;
+/// dropping this unpolled releases both without touching the live profile.
+pub type ReservedRestore = RepositoryFuture<'static, ()>;
+
 /// Atomic event-stream identity and head revision read from `app_state`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncState {
@@ -638,7 +642,11 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
     fn prepare_restore(&self, upload: StagedFile) -> RepositoryFuture<'_, StagedFile>;
 
     /// Apply a previously validated and epoch-rotated SQLite candidate.
-    fn restore_backup(&self, candidate: StagedFile) -> RepositoryFuture<'_, ()>;
+    fn restore_backup(&self, candidate: StagedFile) -> RepositoryFuture<'_, ()> {
+        Box::pin(async move { self.reserve_restore(candidate).await?.await })
+    }
+
+    fn reserve_restore(&self, candidate: StagedFile) -> RepositoryFuture<'_, ReservedRestore>;
 
     // ── AI persistence (Wave 3a) ────────────────────────────────────────────
 

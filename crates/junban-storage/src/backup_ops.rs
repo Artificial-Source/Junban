@@ -141,27 +141,43 @@ pub(crate) fn create_backup(
     Ok(artifact)
 }
 
-/// Whether a backup file was written by this version of Junban for the current database
-/// layout, judged from its small header and manifest alone. Restore refuses any other.
-pub(crate) fn is_restorable_backup(path: &Path) -> bool {
-    let Ok(mut file) = File::open(path) else {
-        return false;
-    };
-    let Ok(header) = read_backup_header(&mut file) else {
-        return false;
-    };
-    if validate_backup_header(&header).is_err() {
-        return false;
+pub(crate) struct BackupFrame {
+    pub(crate) len: u64,
+    manifest: BackupManifest,
+    payload_len: u64,
+    payload_hash: [u8; 32],
+}
+
+/// Read only the bounded envelope and check the length of this open file. The payload
+/// itself is verified later by the full restore preflight.
+pub(crate) fn read_backup_frame(source: &mut File) -> io::Result<BackupFrame> {
+    fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidData, error)
     }
-    let mut manifest_json = vec![0; header.manifest_len as usize];
-    if file.read_exact(&mut manifest_json).is_err()
-        || sha256_bytes(&manifest_json) != header.manifest_sha256
+    let header = read_backup_header(source)?;
+    validate_backup_header(&header).map_err(invalid)?;
+    let len = BACKUP_HEADER_LEN as u64 + u64::from(header.manifest_len) + header.payload_len;
+    if source.metadata()?.len() != len {
+        return Err(invalid("backup length does not match framing"));
+    }
+    let mut bytes = vec![0; header.manifest_len as usize];
+    source.read_exact(&mut bytes)?;
+    if sha256_bytes(&bytes) != header.manifest_sha256 {
+        return Err(invalid(BackupError::ManifestHashMismatch));
+    }
+    let manifest: BackupManifest = serde_json::from_slice(&bytes).map_err(invalid)?;
+    manifest.created_at.parse::<Timestamp>().map_err(invalid)?;
+    if manifest.artifact_version != BACKUP_VERSION
+        || manifest.schema_version != CURRENT_SCHEMA_VERSION
     {
-        return false;
+        return Err(invalid("incompatible backup version"));
     }
-    serde_json::from_slice::<BackupManifest>(&manifest_json).is_ok_and(|manifest| {
-        manifest.artifact_version == BACKUP_VERSION
-            && manifest.schema_version == CURRENT_SCHEMA_VERSION
+    let payload_hash = decode_sha256_hex(&manifest.payload_sha256).map_err(invalid)?;
+    Ok(BackupFrame {
+        len,
+        manifest,
+        payload_len: header.payload_len,
+        payload_hash,
     })
 }
 
@@ -180,44 +196,27 @@ pub(crate) fn prepare_restore(
     }
 
     let mut source = File::open(upload.path()).map_err(storage_error)?;
-    let header = read_backup_header(&mut source)
+    let BackupFrame {
+        manifest,
+        len,
+        payload_len,
+        payload_hash,
+    } = read_backup_frame(&mut source)
         .map_err(BackupError::from)
         .map_err(map_backup_error)?;
-    validate_backup_header(&header).map_err(map_backup_error)?;
-    let expected_len = u64::try_from(BACKUP_HEADER_LEN)
-        .unwrap_or(u64::MAX)
-        .saturating_add(u64::from(header.manifest_len))
-        .saturating_add(header.payload_len);
-    if upload.len() != expected_len {
-        return Err(map_backup_error(BackupError::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "backup length does not match framing",
-        ))));
+    if upload.len() != len {
+        return Err(invalid_backup());
     }
 
-    let mut manifest_json = vec![0; header.manifest_len as usize];
-    source
-        .read_exact(&mut manifest_json)
-        .map_err(BackupError::from)
-        .map_err(map_backup_error)?;
-    if sha256_bytes(&manifest_json) != header.manifest_sha256 {
-        return Err(map_backup_error(BackupError::ManifestHashMismatch));
-    }
-    let manifest: BackupManifest = serde_json::from_slice(&manifest_json)
-        .map_err(|error| map_backup_error(BackupError::InvalidManifest(error.to_string())))?;
-    validate_manifest_basics(&manifest)?;
-
-    let expected_payload_hash =
-        decode_sha256_hex(&manifest.payload_sha256).map_err(map_backup_error)?;
     let candidate_path = temp_backup_path(profile_dir, "candidate", "sqlite3");
     let file = crate::create_owner_private_file(&candidate_path).map_err(storage_error)?;
-    let candidate = StagedFile::new(candidate_path, header.payload_len);
+    let candidate = StagedFile::new(candidate_path, payload_len);
     // The open handle must drop before cleanup (including on Windows).
     let mut file = file;
-    let actual_payload_hash = copy_exact_hashed(&mut source, &mut file, header.payload_len)
+    let actual_payload_hash = copy_exact_hashed(&mut source, &mut file, payload_len)
         .map_err(BackupError::from)
         .map_err(map_backup_error)?;
-    if actual_payload_hash != expected_payload_hash {
+    if actual_payload_hash != payload_hash {
         return Err(map_backup_error(BackupError::PayloadHashMismatch));
     }
     sync_candidate(&file).map_err(storage_error)?;
@@ -480,6 +479,11 @@ fn validate_payload(
         return Err(invalid_backup());
     }
 
+    // Portable backups have exactly one settings row. Never admit local scheduling
+    // state from an uploaded database, even if the value happens to be well formed.
+    if table_count(connection, "app_settings")? != 1 {
+        return Err(invalid_backup());
+    }
     validate_authoritative_rows(connection).map_err(|_| invalid_backup())?;
     let inventory = read_inventory(connection).map_err(|_| invalid_backup())?;
     if inventory.task_count != manifest.task_count
@@ -489,24 +493,6 @@ fn validate_payload(
         || inventory.revision != manifest.revision
     {
         return Err(invalid_backup());
-    }
-    Ok(())
-}
-
-fn validate_manifest_basics(manifest: &BackupManifest) -> Result<(), RepositoryError> {
-    manifest
-        .created_at
-        .parse::<Timestamp>()
-        .map_err(|_| invalid_backup())?;
-    if manifest.artifact_version != BACKUP_VERSION {
-        return Err(map_backup_error(BackupError::UnsupportedVersion(
-            manifest.artifact_version,
-        )));
-    }
-    if manifest.schema_version != CURRENT_SCHEMA_VERSION {
-        return Err(map_backup_error(BackupError::UnsupportedVersion(
-            manifest.artifact_version,
-        )));
     }
     Ok(())
 }
@@ -676,22 +662,26 @@ fn validate_settings_rows(tx: &Transaction<'_>) -> Result<(), RepositoryError> {
         .prepare("SELECT key, value_json, updated_at FROM app_settings ORDER BY key")
         .map_err(storage_error)?;
     let mut rows = statement.query([]).map_err(storage_error)?;
-    let mut count = 0usize;
+    let mut found_settings = false;
     while let Some(row) = rows.next().map_err(storage_error)? {
-        count += 1;
         let key: String = row.get(0).map_err(storage_error)?;
         let json: String = row.get(1).map_err(storage_error)?;
         let updated_at: String = row.get(2).map_err(storage_error)?;
+        updated_at.parse::<Timestamp>().map_err(storage_error)?;
+        if key == crate::settings_ops::SKIPPED_BACKUP_DATE {
+            serde_json::from_str::<jiff::civil::Date>(&json).map_err(storage_error)?;
+            continue;
+        }
         if key != SETTINGS_KEY {
             return Err(RepositoryError::Storage("unknown settings row".to_owned()));
         }
         let settings: AppSettings = serde_json::from_str(&json).map_err(storage_error)?;
         settings.validate().map_err(crate::helpers::validation)?;
-        updated_at.parse::<Timestamp>().map_err(storage_error)?;
+        found_settings = true;
     }
-    if count != 1 {
+    if !found_settings {
         return Err(RepositoryError::Storage(
-            "settings_json must be the only settings row".to_owned(),
+            "settings_json row missing".to_owned(),
         ));
     }
     Ok(())
@@ -2489,6 +2479,13 @@ fn validate_post_image(post: &crate::ops_types::PostImage) -> Result<(), Reposit
 }
 
 fn normalize_runtime_state(connection: &Connection) -> Result<(), RepositoryError> {
+    // A delete decision is local to the backups kept on this computer, not exported state.
+    connection
+        .execute(
+            "DELETE FROM app_settings WHERE key = ?1",
+            [crate::settings_ops::SKIPPED_BACKUP_DATE],
+        )
+        .map_err(storage_error)?;
     connection
         .execute(
             "UPDATE reminder_occurrences

@@ -605,23 +605,33 @@ describe("DataTab automatic backups", () => {
     expect(enterRestartRequired).toHaveBeenCalledTimes(1);
   });
 
-  it("deletes the kept backups only after a confirmation", async () => {
-    deleteAutomaticBackups.mockResolvedValue({ ...kept, backups: [] });
-    await mountLoaded({ ...kept, enabled: false });
+  it.each([true, false])(
+    "confirms deletion with the backup schedule enabled=%s",
+    async (enabled) => {
+      deleteAutomaticBackups.mockResolvedValue({ ...kept, backups: [] });
+      await mountLoaded({ ...kept, enabled });
 
-    act(() => button("Delete automatic backups…").click());
-    expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain(
-      "Delete the 2 automatic backups",
-    );
-    expect(deleteAutomaticBackups).not.toHaveBeenCalled();
+      act(() => button("Delete automatic backups…").click());
+      expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain(
+        "Delete the 2 automatic backups",
+      );
+      expect(
+        container
+          .querySelector('[role="alertdialog"]')
+          ?.textContent?.includes(
+            "Junban will wait until tomorrow to make another automatic backup.",
+          ),
+      ).toBe(enabled);
+      expect(deleteAutomaticBackups).not.toHaveBeenCalled();
 
-    await act(async () => {
-      button("Delete backups").click();
-      await Promise.resolve();
-    });
-    expect(deleteAutomaticBackups).toHaveBeenCalledTimes(1);
-    expect(container.textContent).not.toContain("Delete automatic backups…");
-  });
+      await act(async () => {
+        button("Delete backups").click();
+        await Promise.resolve();
+      });
+      expect(deleteAutomaticBackups).toHaveBeenCalledTimes(1);
+      expect(container.textContent).not.toContain("Delete automatic backups…");
+    },
+  );
 
   it("does not offer a backup from another database version", async () => {
     await mountLoaded({

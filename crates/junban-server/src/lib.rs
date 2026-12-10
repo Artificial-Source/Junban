@@ -614,6 +614,7 @@ pub struct ServerState {
 #[cfg(test)]
 #[derive(Default)]
 struct ServerTestHooks {
+    backups_enumerated: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     ai_reconfigure: AiReconfigureTestGate,
     ai_response_setup: AiResponseSetupTestGate,
     allocator_reclaim_calls: AtomicUsize,
@@ -682,6 +683,8 @@ impl ServerState {
         let automation_credentials = AutomationCredentialStore::load(&profile_dir)?;
         let reminder_wakes = Arc::new(ReminderWakeHub::new());
         let events = Arc::new(BroadcastEventSink::new(128, Arc::clone(&reminder_wakes)));
+        let automatic_backups =
+            Arc::new(automatic_backups::AutomaticBackups::new(repository.clone()));
         let service = JunbanService::new(Arc::new(repository), Arc::clone(&events));
         #[cfg(feature = "plugin-sdk")]
         let plugin_runtime = Arc::new(plugin_runtime::PluginRuntimeSupervisor::new(
@@ -719,7 +722,7 @@ impl ServerState {
             automation_credentials: Arc::new(automation_credentials),
             shutdown,
             staged_artifact_active: Arc::new(AtomicBool::new(false)),
-            automatic_backups: Arc::default(),
+            automatic_backups,
             diagnostics,
             sse_connections: Arc::new(AtomicUsize::new(0)),
             active_forwarders: Arc::new(AtomicUsize::new(0)),

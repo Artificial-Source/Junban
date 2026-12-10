@@ -256,24 +256,7 @@ pub(crate) fn mutate_in_transaction(
         )
         .map_err(storage_error)?;
 
-    // Timestamp arithmetic rejects calendar units; approximate 30 days as hours.
-    let expires_at = now
-        .checked_add((RECEIPT_TTL_DAYS * 24).hours())
-        .map_err(|error| RepositoryError::Storage(error.to_string()))?;
-    connection
-        .execute(
-            "INSERT INTO operation_receipts(
-                operation_id, request_json, response_json, created_at, expires_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                operation_id.to_string(),
-                request_json,
-                response_json,
-                now.to_string(),
-                expires_at.to_string(),
-            ],
-        )
-        .map_err(storage_error)?;
+    insert_receipt(connection, operation_id, &request_json, &response_json, now)?;
 
     if let Some(undo) = effect.undo {
         connection
@@ -380,6 +363,26 @@ pub(crate) fn write_receipt_response_in_transaction(
     if request_json.len().saturating_add(response_json.len()) > RECEIPT_MATERIAL_MAX_BYTES {
         return Err(RepositoryError::OperationTooLarge);
     }
+    insert_receipt(connection, operation_id, request_json, response_json, now)
+}
+
+/// The one writer of `operation_receipts` rows. Replay matches the request bytes exactly
+/// and backup validation reads them as a contract object, so anything else is refused here.
+fn insert_receipt(
+    connection: &Connection,
+    operation_id: OperationId,
+    request_json: &str,
+    response_json: &str,
+    now: Timestamp,
+) -> Result<(), RepositoryError> {
+    if !request_json.starts_with('{')
+        || serde_json::from_str::<serde::de::IgnoredAny>(request_json).is_err()
+    {
+        return Err(RepositoryError::Storage(
+            "receipt request is not a contract object".to_owned(),
+        ));
+    }
+    // Timestamp arithmetic rejects calendar units; approximate 30 days as hours.
     let expires_at = now
         .checked_add((RECEIPT_TTL_DAYS * 24).hours())
         .map_err(|error| RepositoryError::Storage(error.to_string()))?;

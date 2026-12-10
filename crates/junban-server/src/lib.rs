@@ -1284,16 +1284,19 @@ impl ServerState {
         if !self.plugins_allowed {
             return Err(plugin_runtime::PluginRuntimeError::NotAdmitting);
         }
-        let snapshot = self.plugin_runtime.reconcile().await;
-        let retry = self.plugin_runtime.next_reconcile_retry_at().await?;
+        let result = self.plugin_runtime.reconcile_with_profile().await;
+        let retry = self
+            .plugin_runtime
+            .next_reconcile_retry_at(result.as_ref().ok().map(|(_, profile)| profile))
+            .await?;
         if retry.is_some()
-            || snapshot
-                .as_ref()
-                .is_ok_and(|s| s.lifecycle != plugin_runtime::PluginRuntimeLifecycle::Dormant)
+            || result.as_ref().is_ok_and(|(snapshot, _)| {
+                snapshot.lifecycle != plugin_runtime::PluginRuntimeLifecycle::Dormant
+            })
         {
             self.ensure_plugin_event_worker(retry);
         }
-        snapshot.map(|_| ())
+        result.map(|_| ())
     }
 
     #[cfg(feature = "plugin-sdk")]
@@ -1344,9 +1347,9 @@ impl ServerState {
                     () = worker_cancel.cancelled() => break,
                     guard = transition.lock() => guard,
                 };
-                let result = runtime.reconcile().await;
+                let result = runtime.reconcile_with_profile().await;
                 next_retry = runtime
-                    .next_reconcile_retry_at()
+                    .next_reconcile_retry_at(result.as_ref().ok().map(|(_, profile)| profile))
                     .await
                     .unwrap_or(next_retry);
                 if result.is_err()

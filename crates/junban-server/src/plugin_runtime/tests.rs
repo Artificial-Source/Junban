@@ -246,6 +246,10 @@ impl PluginCallbackPort for BlockingSettingsCallbacks {
 use super::*;
 use crate::plugin_host_process::ProcessDeadlines;
 
+#[cfg(unix)]
+#[path = "route_contention_tests.rs"]
+mod route_contention;
+
 fn timestamp(raw: &str) -> Timestamp {
     raw.parse().expect("test timestamp")
 }
@@ -2073,6 +2077,8 @@ def outcome_body(kind, request_body=None, mode="success"):
                 "val": {"session-id": fields["session-id"], "choice": "leave-kv"},
             }
         value = {"tag": "ok", "val": result}
+    elif kind == "validate_settings" and CFG.get("accept_settings", False):
+        value = {"tag": "ok", "val": []}
     else:
         value = {"tag": "err", "val": {"code": "unavailable", "field": None, "message": "fixture"}}
     return json.dumps({"tag": tag, "val": value}, separators=(",", ":")).encode()
@@ -6199,12 +6205,15 @@ async fn due_retry_startup_and_restore_paths_preserve_dormancy_rules() {
         Arc::new(DenyCallbacks),
     );
     assert_eq!(
-        supervisor.next_reconcile_retry_at().await.unwrap(),
+        supervisor.next_reconcile_retry_at(None).await.unwrap(),
         Some(retry_at)
     );
     let snapshot = supervisor.reconcile().await.unwrap();
     assert_eq!(snapshot.admitting_plugins.len(), 1);
-    assert_eq!(supervisor.next_reconcile_retry_at().await.unwrap(), None);
+    assert_eq!(
+        supervisor.next_reconcile_retry_at(None).await.unwrap(),
+        None
+    );
     {
         let state = service.lock();
         assert_eq!(state.counts.due_retries, 1);
@@ -6347,6 +6356,22 @@ async fn cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once() {
     fs::remove_dir_all(profile_dir).unwrap();
 }
 
+#[test]
+fn runtime_outcomes_without_receipts_are_not_durable_operator_results() {
+    for outcome in [
+        InvocationOutcome::Completed(Box::new(GuestInvocationOutcome::Deactivate(WitResult::Ok(
+            (),
+        )))),
+        InvocationOutcome::Cancelled,
+        InvocationOutcome::Failed(InvocationFailure::GuestTrap),
+    ] {
+        assert!(matches!(
+            InvocationTerminal::Local(outcome).receipt(),
+            Err(PluginRuntimeError::SessionLost)
+        ));
+    }
+}
+
 #[cfg(unix)]
 async fn install_reopenable_plugin(service: &AppService, profile_dir: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
@@ -6385,7 +6410,24 @@ async fn install_reopenable_plugin(service: &AppService, profile_dir: &Path) {
         unscoped(Capability::TagsRead),
         unscoped(Capability::TasksRead),
         unscoped(Capability::TasksWrite),
+        unscoped(Capability::UiView),
     ];
+    manifest.surfaces.push(SurfaceDeclaration {
+        id: "main".to_owned(),
+        kind: SurfaceKind::View,
+        title: "Main".to_owned(),
+        icon: None,
+        location: SurfaceLocation::Workspace,
+        actions: vec!["apply".to_owned()],
+    });
+    manifest
+        .settings
+        .push(junban_plugin_sdk::SettingDeclaration {
+            id: "notify".to_owned(),
+            label: "Notify".to_owned(),
+            description: "Enable test notifications".to_owned(),
+            schema: junban_plugin_sdk::SettingSchema::Boolean { default: false },
+        });
     let bytes = junban_plugin_sdk::pack_package(&manifest, component, &key).unwrap();
     let staged_path = profile_dir.join("fixture.jbp");
     fs::write(&staged_path, &bytes).unwrap();

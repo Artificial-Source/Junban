@@ -9480,6 +9480,78 @@ async fn install_command_plugin(context: &TestContext) -> junban_app::InstalledP
         .unwrap()
 }
 
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn plugin_route_contention_preserves_install_disable_and_uninstall_receipts() {
+    let context = TestContext::new();
+    let (_, entry) = get_json(
+        &context,
+        "/api/v1/plugins/registry/automation?version=0.1.0",
+    )
+    .await;
+    let install_key = new_id();
+    let install = || {
+        operation_header_key(authenticated(Method::POST, "/api/v1/plugins/registry/automation/install"), &install_key)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"version":entry["version"], "expected_package_sha256": entry["package_sha256"], "replace_existing":false}).to_string())).unwrap()
+    };
+    let partial = request_with_full_storage_after_commit(&context, install()).await;
+    assert_eq!(partial.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let partial = json(partial).await;
+    assert_eq!(partial["error"]["code"], "plugin_runtime_unavailable");
+    assert!(
+        partial["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("was saved")
+    );
+    let replay = context.request(install()).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(json(replay).await["event"]["operation_id"], install_key);
+
+    let id = junban_plugin_sdk::PluginId::parse("automation").unwrap();
+    context
+        .state
+        .service
+        .set_plugin_desired_enabled(OperationId::new(), id.clone(), true, Timestamp::now())
+        .await
+        .unwrap();
+    for (method, path, event) in [
+        (
+            Method::POST,
+            "/api/v1/plugins/automation/disable",
+            EventType::PLUGIN_DISABLED,
+        ),
+        (
+            Method::DELETE,
+            "/api/v1/plugins/automation",
+            EventType::PLUGIN_UNINSTALLED,
+        ),
+    ] {
+        let key = new_id();
+        let request = || {
+            operation_header_key(authenticated(method.clone(), path), &key)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let removed = request_with_full_storage_after_matching_commit(
+            &context,
+            request(),
+            move |committed| committed.event_type.as_str() == event,
+        )
+        .await;
+        assert_eq!(removed.status(), StatusCode::OK);
+        let receipt = json(removed).await;
+        assert_eq!(receipt["event"]["event_type"], event);
+        assert_eq!(receipt["event"]["operation_id"], key);
+        assert_eq!(json(context.request(request()).await).await, receipt);
+    }
+    assert!(matches!(
+        context.state.service.get_installed_plugin(id).await,
+        Err(AppError::NotFound)
+    ));
+}
+
 #[cfg(all(feature = "plugin-sdk", unix))]
 fn install_test_plugin_host_sibling() {
     let current = env::current_exe().expect("server test executable");
@@ -9594,7 +9666,7 @@ async fn plugin_worker_retries_a_due_plugin_without_an_unrelated_event() {
     let retry = context
         .state
         .plugin_runtime
-        .next_reconcile_retry_at()
+        .next_reconcile_retry_at(None)
         .await
         .unwrap();
     assert_eq!(retry, Some(due));

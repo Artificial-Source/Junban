@@ -4,6 +4,7 @@
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 
 use super::*;
+use crate::test_executable::write_executable;
 
 struct Installation {
     root: PathBuf,
@@ -25,8 +26,7 @@ impl Installation {
         let app = dir.join("junban-desktop");
         let host = dir.join(HOST_FILENAME);
         for file in [&app, &host] {
-            fs::write(file, b"trust fixture; never executed").unwrap();
-            mode(file, 0o700);
+            write_executable(file, b"trust fixture; never executed");
         }
         Self {
             root,
@@ -192,7 +192,7 @@ fn os_loader_or_access_rejection_is_sticky_only_for_desktop_before_spawn() {
     }
     // Mode/ACL inspection cannot detect a missing interpreter. Ask the real
     // loader to resolve a path beneath a non-directory; no program can start.
-    fs::write(&install.host, b"#!/dev/null/junban-missing-loader\n").unwrap();
+    write_executable(&install.host, b"#!/dev/null/junban-missing-loader\n");
     let policy = DesktopPolicy::new();
     assert!(policy.register(&install.app));
     let error = std::process::Command::new(&install.host)

@@ -70,7 +70,9 @@ fn backup_directory(profile: &Path, create: bool) -> io::Result<Option<Dir>> {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::*;
         if create {
-            options.access_mode(READ_CONTROL | WRITE_DAC);
+            // Windows ignores share flags on a security-only handle. Include
+            // directory-read access so denying FILE_SHARE_DELETE pins its name.
+            options.access_mode(FILE_LIST_DIRECTORY | READ_CONTROL | WRITE_DAC);
         }
         // Also pin the directory name for MoveFileExW's write-through publication.
         options
@@ -497,6 +499,23 @@ mod tests {
             assert!(copy_automatic_backup_for_restore(&profile.0, day).is_err());
             assert!(profile.staging_is_empty());
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn publication_pins_the_directory_name_until_its_handle_closes() {
+        use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+        let profile = Profile::new();
+        let original = profile.0.join(AUTOMATIC_BACKUPS_DIR);
+        let moved = profile.0.join("moved");
+        let directory = backup_directory(&profile.0, true).unwrap().unwrap();
+        assert_eq!(
+            fs::rename(&original, &moved).unwrap_err().raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION.cast_signed())
+        );
+        drop(directory);
+        fs::rename(&original, &moved).unwrap();
+        assert!(moved.is_dir());
     }
 
     #[cfg(unix)]

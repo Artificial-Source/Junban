@@ -52,7 +52,6 @@ import type {
   NudgesResponse,
   ParseFilterRequest,
   ParseQuickEntryRequest,
-  ParseTextImportRequest,
   ParsedFilterResponse,
   PatchCommentRequest,
   PatchProjectRequest,
@@ -64,7 +63,6 @@ import type {
   PatchTemplateRequest,
   PatchTimeBlockRequest,
   PatchTimeSlotRequest,
-  ProfileResponse,
   QuickEntryDto,
   RecurrencePreviewRequest,
   RecurrencePreviewResponse,
@@ -90,7 +88,6 @@ import type {
   TaskListParams,
   TaskListResponse,
   TemporalSettingsResponse,
-  TextImportResponse,
   TimeBlockListResponse,
   TimeBlockRangeParams,
   TimeSlotListResponse,
@@ -704,28 +701,12 @@ export async function parseAuthenticatedResponse<T>(response: Response): Promise
 }
 
 // ---------------------------------------------------------------------------
-// Health / profile
+// Health and sync state
 // ---------------------------------------------------------------------------
-
-/** Check server health (unauthenticated). */
-export async function checkHealth(): Promise<boolean> {
-  try {
-    return await rawFetch("/api/v1/health", undefined, undefined, async (response) => {
-      await response.body?.cancel();
-      return response.ok;
-    });
-  } catch {
-    return false;
-  }
-}
 
 /** Health payload (unauthenticated). */
 export async function getHealth(): Promise<HealthResponse> {
   return rawFetch("/api/v1/health", undefined, undefined, parseResponse<HealthResponse>);
-}
-
-export async function getProfile(): Promise<ProfileResponse> {
-  return getJson<ProfileResponse>("/api/v1/profile");
 }
 
 /** Atomic event-stream epoch and revision snapshot. */
@@ -1069,14 +1050,6 @@ export function previewTaskRecurrence(
 
 export async function parseFilter(body: ParseFilterRequest): Promise<ParsedFilterResponse> {
   return authenticatedJson("/api/v1/parse/filter", { method: "POST", body, retryNetwork: false });
-}
-
-export async function parseTextImport(body: ParseTextImportRequest): Promise<TextImportResponse> {
-  return authenticatedJson("/api/v1/parse/text-import", {
-    method: "POST",
-    body,
-    retryNetwork: false,
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1571,14 +1544,6 @@ export type SseTerminalError = {
 };
 
 export type SseResyncScope = { tasks: boolean; catalog: boolean; settings?: boolean };
-
-export type SseSubscribeHandlers = {
-  onEvent: (event: SseEvent) => void;
-  /** Called when the stream asks for a coalesced query/catalog/settings refresh. */
-  onResync: (scope: SseResyncScope, reason: string) => void | Promise<void>;
-  onReconnect: () => void;
-  onTerminal: (error: SseTerminalError) => void;
-};
 
 function reconnectDelay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {

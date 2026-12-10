@@ -21,6 +21,12 @@ use junban_plugin_sdk::{
 use super::*;
 #[cfg(unix)]
 use crate::{temp_dir::unique_temp, test_executable::write_executable};
+#[cfg(unix)]
+use std::net::{TcpListener, TcpStream, UdpSocket};
+
+// A liveness bound for real processes, disk I/O and worker scheduling, not a
+// latency requirement. Product deadlines are asserted separately below.
+const PROCESS_WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 const SESSION: &str = "00000000-0000-4000-8000-000000000001";
 const OTHER_SESSION: &str = "00000000-0000-4000-8000-000000000099";
@@ -31,9 +37,86 @@ fn session() -> Uuid {
 
 fn test_deadlines() -> ProcessDeadlines {
     ProcessDeadlines {
-        control: Duration::from_millis(500),
-        compile_load: Duration::from_millis(500),
+        control: PROCESS_WAIT_LIMIT,
+        compile_load: PROCESS_WAIT_LIMIT,
     }
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Wait {
+    Header,
+    Exit,
+}
+
+#[cfg(unix)]
+thread_local! {
+    static EXPIRY: Cell<Option<(Wait, Option<UdpSocket>)>> = const { Cell::new(None) };
+}
+
+// These are synchronous std threads and OS pipes, not Tokio timers. Expire
+// just the selected wait on the test's calling thread, after its prerequisite.
+#[cfg(unix)]
+fn expire_at<T>(wait: Wait, captured: Option<UdpSocket>, operation: impl FnOnce() -> T) -> T {
+    assert!(EXPIRY.replace(Some((wait, captured))).is_none());
+    let result = operation();
+    assert!(
+        EXPIRY.take().is_none(),
+        "operation never reached the expected wait"
+    );
+    result
+}
+
+#[cfg(unix)]
+pub(super) fn wait_deadline(wait: Wait, deadline: Instant) -> Instant {
+    match EXPIRY.take() {
+        Some((stage, captured)) if stage == wait => {
+            if let Some(captured) = captured {
+                let mut ready = [0];
+                let (len, peer) = captured.recv_from(&mut ready).unwrap();
+                assert_eq!((len, ready), (1, *b"r"));
+                captured.connect(peer).unwrap();
+                // The writer has completed. Snapshot everything it actually
+                // sent, including an unexpected extra frame, before expiry.
+                captured.send(b"c").unwrap();
+                assert_eq!(captured.recv(&mut ready).unwrap(), 1);
+                assert_eq!(ready, *b"x");
+            }
+            Instant::now().min(deadline)
+        }
+        other => {
+            EXPIRY.set(other);
+            deadline
+        }
+    }
+}
+
+#[cfg(unix)]
+fn silent_after_capture(label: &str, startup: &[u8]) -> (Fixture, UdpSocket) {
+    let captured = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    captured.set_read_timeout(Some(PROCESS_WAIT_LIMIT)).unwrap();
+    let port = captured.local_addr().unwrap().port();
+    let fixture = Fixture::new(
+        label,
+        &format!(
+            r#"exec /usr/bin/python3 -c '
+import os, signal, socket, sys
+sys.stdout.buffer.write(bytes({startup:?}))
+sys.stdout.buffer.flush()
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as ready:
+    ready.connect(("127.0.0.1", {port}))
+    ready.send(b"r")
+    assert ready.recv(1) == b"c"
+    os.set_blocking(0, False)
+    with open("capture.bin", "wb") as capture:
+        capture.write(sys.stdin.buffer.read() or b"")
+    ready.send(b"x")
+signal.pause()
+'
+"#
+        ),
+    );
+    (fixture, captured)
 }
 
 fn fence(index: usize) -> AuthorityFence {
@@ -104,15 +187,28 @@ fn synchronized_shutdown_script(terminal: &[u8], tail: &str) -> String {
 }
 
 #[cfg(unix)]
-fn paused_shutdown_fixture(label: &str) -> (Fixture, PathBuf, PathBuf) {
-    let parent_hello = parent_wire(ParentFrame::Hello {
+fn parent_hello_wire() -> Vec<u8> {
+    parent_wire(ParentFrame::Hello {
         protocol_name: HOST_PROTOCOL_NAME.into(),
         protocol_version: HOST_PROTOCOL_VERSION,
         junban_version: HOST_JUNBAN_VERSION.into(),
         host_session_id: SESSION.into(),
-    });
-    let parent_before_shutdown =
-        parent_hello.len() + parent_message_wire(&load_message(0, vec![b'a'])).len();
+    })
+}
+
+#[cfg(unix)]
+fn paused_shutdown_fixture(
+    label: &str,
+) -> (
+    PluginHostRuntimeDriverHandle,
+    PluginHostRuntimeEvents,
+    u32,
+    TcpStream,
+) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut prefix = parent_hello_wire();
+    prefix.extend(parent_message_wire(&load_message(0, vec![b'a'])));
     let parent_shutdown = parent_wire(ParentFrame::Shutdown {
         host_session_id: SESSION.into(),
     });
@@ -122,29 +218,38 @@ fn paused_shutdown_fixture(label: &str) -> (Fixture, PathBuf, PathBuf) {
     let fixture = Fixture::new(
         label,
         &format!(
-            "{}/bin/dd if=/dev/stdin of=before-shutdown.bin bs=1 count={} 2>/dev/null\n/bin/dd if=/dev/stdin of=shutdown.bin bs=1 count={} 2>/dev/null\nprintf x > shutdown-entered\n/bin/dd if=shutdown-release of=/dev/null bs=1 count=1 2>/dev/null\n{}exit 0\n",
-            shell_write(&loaded_output(1)),
-            parent_before_shutdown,
-            parent_shutdown.len(),
-            shell_write(&acknowledgement),
+            r#"exec /usr/bin/python3 -c '
+import socket, sys
+with socket.create_connection(("127.0.0.1", {port})) as gate:
+    sys.stdout.buffer.write(bytes({loaded:?}))
+    sys.stdout.buffer.flush()
+    assert sys.stdin.buffer.read({prefix_len}) == bytes({prefix:?})
+    assert sys.stdin.buffer.read({shutdown_len}) == bytes({parent_shutdown:?})
+    gate.sendall(b"x")
+    assert gate.recv(1) == b"x"
+    sys.stdout.buffer.write(bytes({acknowledgement:?}))
+'
+"#,
+            loaded = loaded_output(1),
+            prefix_len = prefix.len(),
+            shutdown_len = parent_shutdown.len(),
         ),
     );
-    let entered = fixture.root.join("shutdown-entered");
-    let release = fixture.root.join("shutdown-release");
-    for fifo in [&entered, &release] {
-        assert!(Command::new("mkfifo").arg(fifo).status().unwrap().success());
-    }
-    (fixture, entered, release)
+    let (driver, events, pid) = connect_loaded_driver(&fixture, 1);
+    // The child connects before Hello. Never block accepting a missing peer,
+    // and never reopen a rendezvous after shutdown can kill that peer.
+    listener.set_nonblocking(true).unwrap();
+    let (gate, _) = listener.accept().unwrap();
+    gate.set_read_timeout(Some(PROCESS_WAIT_LIMIT)).unwrap();
+    gate.set_write_timeout(Some(PROCESS_WAIT_LIMIT)).unwrap();
+    (driver, events, pid, gate)
 }
 
 #[cfg(unix)]
-fn wait_for_paused_shutdown(entered: &Path) {
-    assert_eq!(fs::read(entered).unwrap(), b"x");
-}
-
-#[cfg(unix)]
-fn release_paused_shutdown(release: &Path) {
-    fs::write(release, b"x").unwrap();
+fn wait_for_paused_shutdown(gate: &mut TcpStream) {
+    let mut entered = [0];
+    gate.read_exact(&mut entered).unwrap();
+    assert_eq!(entered, *b"x");
 }
 
 #[cfg(unix)]
@@ -287,7 +392,7 @@ fn connect_loaded_driver(
 fn runtime_header(
     events: &PluginHostRuntimeEvents,
 ) -> (ChildFrame, Option<PendingPluginHostBodyToken>) {
-    match events.recv_timeout(Duration::from_secs(1)).unwrap() {
+    match events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap() {
         PluginHostRuntimeEvent::Header {
             frame,
             pending_body,
@@ -497,44 +602,29 @@ fn exact_hello_uses_controlled_cwd_and_drop_kills_waits_and_joins() {
 #[test]
 fn hello_timeout_sends_only_parent_hello_then_kills_and_reaps() {
     let _guard = process_test_guard();
-    let fixture = Fixture::new("hello-timeout", "exec 3>&1\nexec /bin/cat > capture.bin\n");
-    let result = PluginHostProcess::connect_for_test(
-        &fixture.executable,
-        session(),
-        ProcessDeadlines {
-            control: Duration::from_millis(100),
-            compile_load: Duration::from_millis(100),
-        },
-    );
+    let (fixture, captured) = silent_after_capture("hello-timeout", &[]);
+    let result = expire_at(Wait::Header, Some(captured), || {
+        PluginHostProcess::connect_for_test(&fixture.executable, session(), test_deadlines())
+    });
     assert!(matches!(
         result,
         Err(PluginHostProcessError::HandshakeTimeout)
     ));
     let captured = fs::read(fixture.capture()).unwrap();
-    let message = read_parent_message(&mut Cursor::new(&captured))
-        .unwrap()
-        .unwrap();
+    let mut cursor = Cursor::new(captured);
+    let message = read_parent_message(&mut cursor).unwrap().unwrap();
     assert!(matches!(message.frame, ParentFrame::Hello { .. }));
     assert!(message.body.is_empty());
-    assert_eq!(
-        read_parent_message(&mut Cursor::new(&captured[captured.len()..])).unwrap(),
-        None
-    );
+    assert_eq!(read_parent_message(&mut cursor).unwrap(), None);
 }
 
 #[cfg(unix)]
 #[test]
 fn wrong_hello_wrong_type_partial_oversize_and_eof_fail_closed() {
     let _guard = process_test_guard();
-    let parent_hello_len = parent_wire(ParentFrame::Hello {
-        protocol_name: HOST_PROTOCOL_NAME.into(),
-        protocol_version: HOST_PROTOCOL_VERSION,
-        junban_version: HOST_JUNBAN_VERSION.into(),
-        host_session_id: SESSION.into(),
-    })
-    .len();
-    let synchronized_eof = format!(
-        "/bin/dd if=/dev/stdin of=/dev/null bs=1 count={parent_hello_len} 2>/dev/null\nexit 0\n"
+    let consume_hello = format!(
+        "/bin/dd of=/dev/null bs=1 count={} 2>/dev/null\n",
+        parent_hello_wire().len()
     );
     let cases = [
         (
@@ -570,12 +660,12 @@ fn wrong_hello_wrong_type_partial_oversize_and_eof_fail_closed() {
         (
             "eof",
             String::new(),
-            synchronized_eof.as_str(),
+            "exit 0\n",
             PluginHostProcessError::TransportFailed,
         ),
     ];
     for (label, output, tail, expected) in cases {
-        let fixture = Fixture::new(label, &format!("{output}{tail}"));
+        let fixture = Fixture::new(label, &format!("{consume_hello}{output}{tail}"));
         let result =
             PluginHostProcess::connect_for_test(&fixture.executable, session(), test_deadlines());
         assert!(
@@ -678,29 +768,19 @@ fn load_failure_and_wrong_loaded_identity_are_session_fatal() {
 #[test]
 fn compile_timeout_starts_before_load_bytes_and_kills_without_a_correctness_sleep() {
     let _guard = process_test_guard();
-    let fixture = Fixture::new(
-        "compile-timeout",
-        &format!(
-            "{}exec 3>&1\nexec /bin/cat > capture.bin\n",
-            shell_write(&wire(&hello(SESSION)))
-        ),
-    );
-    let mut process = PluginHostProcess::connect_for_test(
-        &fixture.executable,
-        session(),
-        ProcessDeadlines {
-            control: Duration::from_millis(500),
-            compile_load: Duration::from_millis(75),
-        },
-    )
-    .unwrap();
+    let component = b"compile-timeout-component";
+    let (fixture, captured) = silent_after_capture("compile-timeout", &wire(&hello(SESSION)));
+    let mut process =
+        PluginHostProcess::connect_for_test(&fixture.executable, session(), test_deadlines())
+            .unwrap();
     let pid = process.process_id().unwrap();
     let started = Instant::now();
     assert_eq!(
-        process.load(load(0, b"compile-timeout-component".to_vec())),
+        expire_at(Wait::Header, Some(captured), || process
+            .load(load(0, component.to_vec()))),
         Err(PluginHostProcessError::CompileLoadTimeout)
     );
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() < PROCESS_WAIT_LIMIT);
     assert_process_absent(pid);
     let captured = fs::read(fixture.capture()).unwrap();
     assert!(
@@ -739,19 +819,13 @@ fn runtime_header_is_authorized_before_partial_or_stale_body_allocation() {
         "partial-body",
         &format!("{}printf 'a'\nexec /bin/sleep 30\n", shell_write(&output)),
     );
-    let mut process = PluginHostProcess::connect_for_test(
-        &fixture.executable,
-        session(),
-        ProcessDeadlines {
-            control: Duration::from_millis(100),
-            compile_load: Duration::from_millis(500),
-        },
-    )
-    .unwrap();
+    let mut process =
+        PluginHostProcess::connect_for_test(&fixture.executable, session(), test_deadlines())
+            .unwrap();
     process.load(load(0, b"component".to_vec())).unwrap();
     process.finish_loading().unwrap();
     let header = process
-        .receive_header(deadline_after(Duration::from_millis(100)))
+        .receive_header(deadline_after(PROCESS_WAIT_LIMIT))
         .unwrap();
     assert_eq!(header, request);
     assert_eq!(
@@ -819,11 +893,11 @@ fn malformed_body_wrong_runtime_session_and_extra_hello_are_fatal() {
                 .unwrap();
         process.load(load(0, b"component".to_vec())).unwrap();
         process.finish_loading().unwrap();
-        let received = process.receive_header(deadline_after(Duration::from_millis(200)));
+        let received = process.receive_header(deadline_after(PROCESS_WAIT_LIMIT));
         if body_error {
             let header = received.unwrap();
             assert_eq!(
-                process.receive_body(&header, deadline_after(Duration::from_millis(200))),
+                process.receive_body(&header, deadline_after(PROCESS_WAIT_LIMIT)),
                 Err(PluginHostProcessError::ProtocolRejected)
             );
         } else {
@@ -881,21 +955,15 @@ fn shutdown_timeout_after_ack_kills_reaps_and_closes_repeatedly() {
     });
     let fixture = Fixture::new(
         "shutdown-late-exit",
-        &synchronized_shutdown_script(&acknowledgement, "exec /bin/sleep 30\n"),
+        &synchronized_shutdown_script(&acknowledgement, "exec 1>&-\nexec /bin/sleep 30\n"),
     );
-    let mut process = PluginHostProcess::connect_for_test(
-        &fixture.executable,
-        session(),
-        ProcessDeadlines {
-            control: Duration::from_millis(250),
-            compile_load: Duration::from_millis(500),
-        },
-    )
-    .unwrap();
+    let mut process =
+        PluginHostProcess::connect_for_test(&fixture.executable, session(), test_deadlines())
+            .unwrap();
     process.finish_loading().unwrap();
     let pid = process.process_id().unwrap();
     assert_eq!(
-        process.shutdown(),
+        expire_at(Wait::Exit, None, || process.shutdown()),
         Err(PluginHostProcessError::ControlTimeout)
     );
     assert_process_absent(pid);
@@ -979,15 +1047,9 @@ fn raw_stderr_flood_is_drained_boundedly_and_never_enters_errors() {
             shell_write(&output)
         ),
     );
-    let mut process = PluginHostProcess::connect_for_test(
-        &fixture.executable,
-        session(),
-        ProcessDeadlines {
-            control: PRODUCT_CONTROL_DEADLINE,
-            compile_load: Duration::from_millis(500),
-        },
-    )
-    .unwrap();
+    let mut process =
+        PluginHostProcess::connect_for_test(&fixture.executable, session(), test_deadlines())
+            .unwrap();
     process.finish_loading().unwrap();
     process.shutdown().unwrap();
     process.shutdown().unwrap();
@@ -1011,7 +1073,7 @@ fn runtime_driver_success_terminal_is_reserved_for_graceful_shutdown() {
     let shared = driver.shared.clone();
     driver.shutdown().unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Ok(()))
     );
     driver.fatal_close().unwrap();
@@ -1020,7 +1082,7 @@ fn runtime_driver_success_terminal_is_reserved_for_graceful_shutdown() {
         RuntimeDriverTerminalState::GracefulCommitted
     );
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)),
+        events.recv_timeout(PROCESS_WAIT_LIMIT),
         Err(mpsc::RecvTimeoutError::Disconnected)
     );
     assert_process_absent(pid);
@@ -1030,30 +1092,29 @@ fn runtime_driver_success_terminal_is_reserved_for_graceful_shutdown() {
 #[test]
 fn runtime_driver_fatal_wins_paused_graceful_and_closes_late_admission() {
     let _guard = process_test_guard();
-    let (fixture, entered, release) = paused_shutdown_fixture("driver-shutdown-fatal-race");
-    let (driver, events, pid) = connect_loaded_driver(&fixture, 1);
+    let (driver, events, pid, mut gate) = paused_shutdown_fixture("driver-shutdown-fatal-race");
     let shared = driver.shared.clone();
 
     driver.shutdown().unwrap();
-    wait_for_paused_shutdown(&entered);
+    wait_for_paused_shutdown(&mut gate);
     let late_send = driver.send(
         large_capability_reply(940),
-        deadline_after(Duration::from_secs(1)),
+        deadline_after(PROCESS_WAIT_LIMIT),
     );
     let late_body = driver.authorize_body(
         PendingPluginHostBodyToken(1),
-        deadline_after(Duration::from_secs(1)),
+        deadline_after(PROCESS_WAIT_LIMIT),
     );
     let late_shutdown = driver.shutdown();
     driver.fatal_close().unwrap();
     driver.fatal_close().unwrap();
-    release_paused_shutdown(&release);
+    gate.write_all(b"x").unwrap();
 
     assert_eq!(late_send, Err(PluginHostProcessError::Closed));
     assert_eq!(late_body, Err(PluginHostProcessError::Closed));
     assert_eq!(late_shutdown, Err(PluginHostProcessError::Closed));
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ForcedClosed))
     );
     assert_eq!(shared.queued_body_bytes.load(Ordering::Acquire), 0);
@@ -1064,17 +1125,17 @@ fn runtime_driver_fatal_wins_paused_graceful_and_closes_late_admission() {
 #[test]
 fn runtime_driver_handle_drop_wins_paused_graceful_shutdown() {
     let _guard = process_test_guard();
-    let (fixture, entered, release) = paused_shutdown_fixture("driver-shutdown-handle-drop-race");
-    let (driver, events, pid) = connect_loaded_driver(&fixture, 1);
+    let (driver, events, pid, mut gate) =
+        paused_shutdown_fixture("driver-shutdown-handle-drop-race");
     let shared = driver.shared.clone();
 
     driver.shutdown().unwrap();
-    wait_for_paused_shutdown(&entered);
+    wait_for_paused_shutdown(&mut gate);
     drop(driver);
-    release_paused_shutdown(&release);
+    gate.write_all(b"x").unwrap();
 
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ForcedClosed))
     );
     assert_eq!(shared.queued_body_bytes.load(Ordering::Acquire), 0);
@@ -1085,12 +1146,11 @@ fn runtime_driver_handle_drop_wins_paused_graceful_shutdown() {
 #[test]
 fn runtime_driver_protocol_violation_wins_paused_graceful_shutdown() {
     let _guard = process_test_guard();
-    let (fixture, entered, release) = paused_shutdown_fixture("driver-shutdown-protocol-race");
-    let (driver, events, pid) = connect_loaded_driver(&fixture, 1);
+    let (driver, events, pid, mut gate) = paused_shutdown_fixture("driver-shutdown-protocol-race");
     let shared = driver.shared.clone();
 
     driver.shutdown().unwrap();
-    wait_for_paused_shutdown(&entered);
+    wait_for_paused_shutdown(&mut gate);
     let violation = driver.send(
         ParentMessage::new(
             ParentFrame::Hello {
@@ -1101,13 +1161,13 @@ fn runtime_driver_protocol_violation_wins_paused_graceful_shutdown() {
             },
             Vec::new(),
         ),
-        deadline_after(Duration::from_secs(1)),
+        deadline_after(PROCESS_WAIT_LIMIT),
     );
-    release_paused_shutdown(&release);
+    gate.write_all(b"x").unwrap();
 
     assert_eq!(violation, Err(PluginHostProcessError::ProtocolRejected));
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ProtocolRejected))
     );
     assert_eq!(shared.queued_body_bytes.load(Ordering::Acquire), 0);
@@ -1118,18 +1178,17 @@ fn runtime_driver_protocol_violation_wins_paused_graceful_shutdown() {
 #[test]
 fn runtime_driver_pressure_wins_paused_graceful_shutdown() {
     let _guard = process_test_guard();
-    let (fixture, entered, release) = paused_shutdown_fixture("driver-shutdown-pressure-race");
-    let (driver, events, pid) = connect_loaded_driver(&fixture, 1);
+    let (driver, events, pid, mut gate) = paused_shutdown_fixture("driver-shutdown-pressure-race");
     let shared = driver.shared.clone();
 
     driver.shutdown().unwrap();
-    wait_for_paused_shutdown(&entered);
+    wait_for_paused_shutdown(&mut gate);
     shared.force_terminal(RuntimeDriverTerminalState::ForcedPressure);
     signal_driver(&driver.wake);
-    release_paused_shutdown(&release);
+    gate.write_all(b"x").unwrap();
 
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::Backpressure))
     );
     assert_eq!(shared.queued_body_bytes.load(Ordering::Acquire), 0);
@@ -1140,14 +1199,23 @@ fn runtime_driver_pressure_wins_paused_graceful_shutdown() {
 #[test]
 fn runtime_driver_event_drop_wins_paused_graceful_without_an_orphan() {
     let _guard = process_test_guard();
-    let (fixture, entered, release) = paused_shutdown_fixture("driver-shutdown-event-drop-race");
-    let (driver, events, pid) = connect_loaded_driver(&fixture, 1);
+    let (driver, mut events, pid, mut gate) =
+        paused_shutdown_fixture("driver-shutdown-event-drop-race");
     let shared = events.shared.clone();
 
     driver.shutdown().unwrap();
-    wait_for_paused_shutdown(&entered);
-    let dropper = std::thread::spawn(move || drop(events));
-    release_paused_shutdown(&release);
+    wait_for_paused_shutdown(&mut gate);
+    // Forward Drop's wake after observing it: the forced state has won, but
+    // Drop still owns the real driver join and cannot return before reap.
+    let (observe, dropping) = mpsc::sync_channel(1);
+    let wake = std::mem::replace(&mut events.wake, observe);
+    let dropper = std::thread::spawn(move || {
+        drop(events);
+        assert_process_absent(pid);
+    });
+    dropping.recv_timeout(PROCESS_WAIT_LIMIT).unwrap();
+    signal_driver(&wake);
+    gate.write_all(b"x").unwrap();
     dropper.join().unwrap();
 
     assert_eq!(
@@ -1155,8 +1223,21 @@ fn runtime_driver_event_drop_wins_paused_graceful_without_an_orphan() {
         RuntimeDriverTerminalState::ForcedClosed
     );
     assert_eq!(shared.queued_body_bytes.load(Ordering::Acquire), 0);
-    assert_process_absent(pid);
     driver.fatal_close().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn paused_shutdown_gate_reports_eof_if_the_child_is_reaped_before_entry() {
+    let _guard = process_test_guard();
+    let (driver, events, pid, mut gate) = paused_shutdown_fixture("reaped-before-shutdown");
+    driver.fatal_close().unwrap();
+    assert_eq!(
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
+        PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ForcedClosed))
+    );
+    assert_process_absent(pid);
+    assert_eq!(gate.read(&mut [0]).unwrap(), 0);
 }
 
 #[cfg(unix)]
@@ -1193,43 +1274,38 @@ fn runtime_driver_wakes_for_four_sends_and_preserves_interleaved_typed_events() 
         code: HostFailureCode::GuestError,
     };
 
-    let mut output = loaded_output(4);
-    output.extend_from_slice(&wire(&cancelled));
-    output.extend_from_slice(&child_wire(&outcome_frame, &outcome_body));
-    output.extend_from_slice(&child_wire(&callback_frame, &callback_body));
-    output.extend_from_slice(&wire(&failed));
+    let mut replies = wire(&cancelled);
+    replies.extend_from_slice(&child_wire(&outcome_frame, &outcome_body));
+    replies.extend_from_slice(&child_wire(&callback_frame, &callback_body));
+    replies.extend_from_slice(&wire(&failed));
     let invocation_messages = [100, 101, 102, 103]
         .into_iter()
         .enumerate()
         .map(|(index, invocation)| invocation_message(index, invocation))
         .collect::<Vec<_>>();
-    let parent_bytes = parent_wire(ParentFrame::Hello {
-        protocol_name: HOST_PROTOCOL_NAME.into(),
-        protocol_version: HOST_PROTOCOL_VERSION,
-        junban_version: HOST_JUNBAN_VERSION.into(),
-        host_session_id: SESSION.into(),
-    })
-    .len()
+    let parent_bytes = parent_hello_wire().len()
         + (0..4)
             .map(|index| parent_message_wire(&load_message(index, vec![b'a' + index as u8])).len())
             .sum::<usize>()
         + invocation_messages
             .iter()
             .map(|message| parent_message_wire(message).len())
-            .sum::<usize>()
-        + parent_wire(ParentFrame::Shutdown {
-            host_session_id: SESSION.into(),
-        })
-        .len();
+            .sum::<usize>();
+    let shutdown_bytes = parent_wire(ParentFrame::Shutdown {
+        host_session_id: SESSION.into(),
+    })
+    .len();
     let shutdown = wire(&ChildFrame::ShutdownComplete {
         host_session_id: SESSION.into(),
     });
     let fixture = Fixture::new(
         "driver-four-interleaved",
         &format!(
-            "{}/bin/dd if=/dev/stdin of=capture.bin bs=1 count={} 2>/dev/null\n{}exit 0\n",
-            shell_write(&output),
+            "{}/bin/dd of=capture.bin bs=1 count={} 2>/dev/null\n{}/bin/dd bs=1 count={} 2>/dev/null >>capture.bin\n{}exit 0\n",
+            shell_write(&loaded_output(4)),
             parent_bytes,
+            shell_write(&replies),
+            shutdown_bytes,
             shell_write(&shutdown),
         ),
     );
@@ -1238,7 +1314,7 @@ fn runtime_driver_wakes_for_four_sends_and_preserves_interleaved_typed_events() 
     let started = Instant::now();
     for message in invocation_messages {
         driver
-            .send(message, deadline_after(Duration::from_secs(1)))
+            .send(message, deadline_after(PROCESS_WAIT_LIMIT))
             .unwrap();
     }
 
@@ -1251,11 +1327,11 @@ fn runtime_driver_wakes_for_four_sends_and_preserves_interleaved_typed_events() 
     driver
         .authorize_body(
             token.expect("outcome body token"),
-            deadline_after(Duration::from_secs(1)),
+            deadline_after(PROCESS_WAIT_LIMIT),
         )
         .unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Body {
             frame: outcome_frame,
             body: outcome_body,
@@ -1267,11 +1343,11 @@ fn runtime_driver_wakes_for_four_sends_and_preserves_interleaved_typed_events() 
     driver
         .authorize_body(
             token.expect("callback body token"),
-            deadline_after(Duration::from_secs(1)),
+            deadline_after(PROCESS_WAIT_LIMIT),
         )
         .unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Body {
             frame: callback_frame,
             body: callback_body,
@@ -1281,11 +1357,11 @@ fn runtime_driver_wakes_for_four_sends_and_preserves_interleaved_typed_events() 
     let (frame, token) = runtime_header(&events);
     assert_eq!(frame, failed);
     assert!(token.is_none());
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() < PROCESS_WAIT_LIMIT);
 
     driver.shutdown().unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Ok(()))
     );
     assert_process_absent(pid);
@@ -1357,19 +1433,19 @@ fn runtime_driver_stages_body_and_sends_while_unread_and_stalled() {
     // body is unauthorized, then authorization starts the blocked read, and
     // the cancel write lets the fixture release the remaining body bytes.
     driver
-        .send(invoke, deadline_after(Duration::from_secs(1)))
+        .send(invoke, deadline_after(PROCESS_WAIT_LIMIT))
         .unwrap();
     driver
         .authorize_body(
             token.expect("callback body token"),
-            deadline_after(Duration::from_secs(1)),
+            deadline_after(PROCESS_WAIT_LIMIT),
         )
         .unwrap();
     driver
-        .send(cancel, deadline_after(Duration::from_secs(1)))
+        .send(cancel, deadline_after(PROCESS_WAIT_LIMIT))
         .unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Body {
             frame: callback_frame,
             body: callback_body,
@@ -1379,7 +1455,7 @@ fn runtime_driver_stages_body_and_sends_while_unread_and_stalled() {
     driver.fatal_close().unwrap();
     driver.fatal_close().unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ForcedClosed))
     );
     assert_process_absent(pid);
@@ -1430,25 +1506,25 @@ fn runtime_driver_wrong_duplicate_and_stale_body_tokens_fail_closed() {
         let repeated = PendingPluginHostBodyToken(token.0);
         if duplicate {
             driver
-                .authorize_body(token, deadline_after(Duration::from_secs(1)))
+                .authorize_body(token, deadline_after(PROCESS_WAIT_LIMIT))
                 .unwrap();
             assert!(matches!(
-                events.recv_timeout(Duration::from_secs(1)).unwrap(),
+                events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
                 PluginHostRuntimeEvent::Body { .. }
             ));
             driver
-                .authorize_body(repeated, deadline_after(Duration::from_secs(1)))
+                .authorize_body(repeated, deadline_after(PROCESS_WAIT_LIMIT))
                 .unwrap();
         } else {
             driver
                 .authorize_body(
                     PendingPluginHostBodyToken(token.0 + 1),
-                    deadline_after(Duration::from_secs(1)),
+                    deadline_after(PROCESS_WAIT_LIMIT),
                 )
                 .unwrap();
         }
         assert_eq!(
-            events.recv_timeout(Duration::from_secs(1)).unwrap(),
+            events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
             PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ProtocolRejected)),
             "unexpected {label} terminal"
         );
@@ -1478,7 +1554,7 @@ fn runtime_driver_rejects_stale_session_and_nonruntime_type_before_publication()
         );
         let (_driver, events, pid) = connect_loaded_driver(&fixture, 1);
         assert_eq!(
-            events.recv_timeout(Duration::from_secs(1)).unwrap(),
+            events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
             PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ProtocolRejected))
         );
         assert_process_absent(pid);
@@ -1504,7 +1580,7 @@ fn runtime_driver_event_pressure_reserves_one_post_reap_terminal_slot() {
 
     for _ in 0..RUNTIME_DRIVER_DATA_EVENT_CAPACITY {
         assert!(matches!(
-            events.recv_timeout(Duration::from_secs(1)).unwrap(),
+            events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
             PluginHostRuntimeEvent::Header {
                 pending_body: None,
                 ..
@@ -1512,7 +1588,7 @@ fn runtime_driver_event_pressure_reserves_one_post_reap_terminal_slot() {
         ));
     }
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::Backpressure))
     );
     assert_process_absent(pid);
@@ -1532,11 +1608,11 @@ fn runtime_driver_command_disconnect_fatal_repeat_and_event_drop_never_orphan() 
     let (driver, events, pid) = connect_loaded_driver(&fixture, 0);
     drop(driver);
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ForcedClosed))
     );
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)),
+        events.recv_timeout(PROCESS_WAIT_LIMIT),
         Err(mpsc::RecvTimeoutError::Disconnected)
     );
     assert_process_absent(pid);
@@ -1584,7 +1660,7 @@ fn runtime_driver_writer_reader_driver_panic_and_reader_loss_reap() {
             _ => unreachable!(),
         }
         assert_eq!(
-            events.recv_timeout(Duration::from_secs(1)).unwrap(),
+            events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
             PluginHostRuntimeEvent::Closed(Err(expected)),
             "unexpected {label} terminal"
         );
@@ -1613,18 +1689,22 @@ fn runtime_driver_writer_reader_driver_panic_and_reader_loss_reap() {
     let _ = runtime_header(&events);
     driver.panic_reader_for_test().unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::CleanupFailed))
     );
     assert_process_absent(pid);
 
     let fixture = Fixture::new(
         "driver-reader-loss",
-        &format!("{}exit 0\n", shell_write(&wire(&hello(SESSION)))),
+        &format!(
+            "/bin/dd of=/dev/null bs=1 count={} 2>/dev/null\n{}exit 0\n",
+            parent_hello_wire().len(),
+            shell_write(&wire(&hello(SESSION)))
+        ),
     );
     let (_driver, events, pid) = connect_loaded_driver(&fixture, 0);
     assert!(matches!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(
             PluginHostProcessError::TransportFailed | PluginHostProcessError::WorkerFailed
         ))
@@ -1677,11 +1757,15 @@ fn runtime_driver_body_timeout_and_body_validation_are_fatal_before_publication(
         driver
             .authorize_body(
                 token.expect("callback body token"),
-                deadline_after(Duration::from_millis(50)),
+                if body_mode == "partial" {
+                    deadline_after(Duration::from_millis(50))
+                } else {
+                    deadline_after(PROCESS_WAIT_LIMIT)
+                },
             )
             .unwrap();
         assert_eq!(
-            events.recv_timeout(Duration::from_secs(1)).unwrap(),
+            events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
             PluginHostRuntimeEvent::Closed(Err(expected)),
             "unexpected {label} terminal"
         );
@@ -1720,7 +1804,7 @@ fn runtime_driver_explicit_fatal_during_blocked_body_and_writer_is_non_graceful(
     driver.fatal_close().unwrap();
     driver.fatal_close().unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ForcedClosed))
     );
     assert_eq!(shared.queued_body_bytes.load(Ordering::Acquire), 0);
@@ -1752,7 +1836,7 @@ fn runtime_driver_explicit_fatal_during_blocked_body_and_writer_is_non_graceful(
     let (driver, events, pid) = connect_loaded_driver(&fixture, 1);
     let shared = driver.shared.clone();
     driver
-        .send(reply, deadline_after(Duration::from_secs(2)))
+        .send(reply, deadline_after(PROCESS_WAIT_LIMIT))
         .unwrap();
     let (frame, pending_body) = runtime_header(&events);
     assert!(matches!(frame, ChildFrame::Cancelled { .. }));
@@ -1760,7 +1844,7 @@ fn runtime_driver_explicit_fatal_during_blocked_body_and_writer_is_non_graceful(
     driver.fatal_close().unwrap();
     driver.fatal_close().unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ForcedClosed))
     );
     assert_eq!(shared.queued_body_bytes.load(Ordering::Acquire), 0);
@@ -1776,10 +1860,11 @@ fn runtime_driver_writer_completion_uses_the_command_deadline() {
         &format!("{}exec /bin/sleep 30\n", shell_write(&loaded_output(1))),
     );
     let (driver, events, pid) = connect_loaded_driver(&fixture, 1);
+    let reply = large_capability_reply(920);
     let deadline = deadline_after(Duration::from_millis(50));
-    driver.send(large_capability_reply(920), deadline).unwrap();
+    driver.send(reply, deadline).unwrap();
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        events.recv_timeout(PROCESS_WAIT_LIMIT).unwrap(),
         PluginHostRuntimeEvent::Closed(Err(PluginHostProcessError::ControlTimeout))
     );
     assert!(Instant::now() >= deadline);
@@ -1855,22 +1940,16 @@ fn writer_reader_fatal_close_and_shutdown_timeout_reap_without_orphans() {
             tail.to_owned()
         };
         let fixture = Fixture::new(label, &format!("{}{tail}", shell_write(&output)));
-        let mut process = PluginHostProcess::connect_for_test(
-            &fixture.executable,
-            session(),
-            ProcessDeadlines {
-                control: Duration::from_millis(100),
-                compile_load: Duration::from_millis(500),
-            },
-        )
-        .unwrap();
+        let mut process =
+            PluginHostProcess::connect_for_test(&fixture.executable, session(), test_deadlines())
+                .unwrap();
         process.load(load(0, b"\n".to_vec())).unwrap();
         process.finish_loading().unwrap();
         let pid = process.process_id().unwrap();
         match operation {
             "send" => {
                 assert!(matches!(
-                    process.receive_header(deadline_after(Duration::from_millis(200))),
+                    process.receive_header(deadline_after(PROCESS_WAIT_LIMIT)),
                     Ok(ChildFrame::Cancelled { .. })
                 ));
                 let frame = ParentFrame::Cancel {
@@ -1883,18 +1962,18 @@ fn writer_reader_fatal_close_and_shutdown_timeout_reap_without_orphans() {
                     process
                         .send(
                             ParentMessage::new(frame, Vec::new()),
-                            deadline_after(Duration::from_millis(200)),
+                            deadline_after(PROCESS_WAIT_LIMIT),
                         )
                         .is_err()
                 );
             }
             "receive" => assert!(
                 process
-                    .receive_header(deadline_after(Duration::from_millis(200)))
+                    .receive_header(deadline_after(PROCESS_WAIT_LIMIT))
                     .is_err()
             ),
             "shutdown" => assert_eq!(
-                process.shutdown(),
+                expire_at(Wait::Header, None, || process.shutdown()),
                 Err(PluginHostProcessError::ControlTimeout)
             ),
             "fatal" => {

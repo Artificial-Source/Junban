@@ -50,6 +50,9 @@ mod ai_authority;
 #[path = "tests_api/automatic_backups.rs"]
 mod automatic_backups;
 
+#[path = "tests_api/transfer_admission.rs"]
+mod transfer_admission;
+
 #[path = "tests_api/optional_authority.rs"]
 mod optional_authority;
 

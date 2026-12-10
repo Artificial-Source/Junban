@@ -172,7 +172,3 @@ export function splitDayTasks(tasks: TaskDto[]): {
 
 /** Format a civil wall-clock `HH:MM[:SS]` using confirmed time_format (re-export). */
 export { formatCivilTime } from "../../lib/dates";
-
-export function isTodayCivil(key: string, now: Date = new Date()): boolean {
-  return key === todayKey(now);
-}

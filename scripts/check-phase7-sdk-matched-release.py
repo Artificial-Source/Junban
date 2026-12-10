@@ -49,7 +49,7 @@ SDK_ENTRYPOINT_MARKERS = (
     b"verify_signer_authority",
 )
 WASMTIME_MARKERS = (b"wasmtime_runtime", b"wasmtime_wasi", b"wasmtime::runtime", b"cranelift_codegen")
-DEFAULT_OUTPUT = Path("goals/rust-rewrite/evidence/phase-7-sdk-matched-release.json")
+DEFAULT_OUTPUT = Path("docs/rust-rewrite/evidence/phase-7-sdk-matched-release.json")
 DEFAULT_TARGET_ROOT = Path("target/phase7-sdk-matched")
 
 # Host-placement semantics (Phase 7 accepted evidence policy).

@@ -17,10 +17,10 @@ use junban_app::{
     UpsertAiRunStateRequest,
 };
 use junban_domain::{
-    AI_CONTEXT_MEMORIES_MAX, AI_SECRETS_FILE, AiApprovalId, AiApprovalStatus, AiMemoryId,
-    AiMessageContent, AiMessageId, AiMessageRole, AiMessageStatus, AiProviderPreset,
-    AiResponseRewriteKind, AiRunId, AiRunPhase, AiRunState, AiSecretKind, AiSessionId, AiToolEvent,
-    AiToolEventType, AiTurnId, OperationId, ProviderBaseUrl, SettingsPatch,
+    AI_CONTEXT_MEMORIES_MAX, AI_SECRETS_FILE, AiApprovalId, AiApprovalStatus, AiMessageContent,
+    AiMessageId, AiMessageRole, AiMessageStatus, AiProviderPreset, AiResponseRewriteKind, AiRunId,
+    AiRunPhase, AiRunState, AiSecretKind, AiSessionId, AiToolEvent, AiToolEventType, AiTurnId,
+    OperationId, ProviderBaseUrl, SettingsPatch,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -86,7 +86,8 @@ async fn service_ai_session_publishes_once_and_receipt_replay_does_not() {
             },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .mutation;
     assert!(first.newly_committed);
     assert_eq!(
         first.event.event_type.as_str(),
@@ -109,7 +110,8 @@ async fn service_ai_session_publishes_once_and_receipt_replay_does_not() {
             },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .mutation;
     assert!(!replay.newly_committed);
     assert_eq!(replay.event, first.event);
     assert_eq!(
@@ -154,7 +156,8 @@ async fn create_ai_session_exact_retry_survives_reopen_and_rejects_mismatched_ti
                 },
             )
             .await
-            .unwrap();
+            .unwrap()
+            .mutation;
         assert!(first.newly_committed);
         original_id = first
             .event
@@ -180,7 +183,8 @@ async fn create_ai_session_exact_retry_survives_reopen_and_rejects_mismatched_ti
             },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .mutation;
     assert!(!replay.newly_committed);
     assert_eq!(replay.event, original_event);
     assert_eq!(
@@ -236,7 +240,8 @@ async fn create_ai_memory_exact_retry_survives_reopen_and_rejects_mismatched_con
                 },
             )
             .await
-            .unwrap();
+            .unwrap()
+            .mutation;
         assert!(first.newly_committed);
         original_id = first
             .event
@@ -261,7 +266,8 @@ async fn create_ai_memory_exact_retry_survives_reopen_and_rejects_mismatched_con
             },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .mutation;
     assert!(!replay.newly_committed);
     assert_eq!(replay.event, original_event);
     assert_eq!(
@@ -392,8 +398,7 @@ async fn memory_selection_prefers_session_links_and_caps_at_fifty() {
         )
         .await
         .unwrap();
-    let session_id =
-        AiSessionId::parse(&session.event.primary.as_ref().expect("session primary").id).unwrap();
+    let session_id = session.resource.unwrap().id;
 
     let mut linked_ids = BTreeSet::new();
     for index in 0..3 {
@@ -406,8 +411,7 @@ async fn memory_selection_prefers_session_links_and_caps_at_fifty() {
             )
             .await
             .unwrap();
-        let memory_id =
-            AiMemoryId::parse(&created.event.primary.as_ref().expect("memory primary").id).unwrap();
+        let memory_id = created.resource.unwrap().id;
         linked_ids.insert(memory_id);
         service
             .link_ai_session_memory(
@@ -559,8 +563,7 @@ async fn finish_ai_response_is_one_atomic_replayable_service_mutation() {
         )
         .await
         .unwrap();
-    let session_id =
-        AiSessionId::parse(&created.event.primary.as_ref().expect("session primary").id).unwrap();
+    let session_id = created.resource.unwrap().id;
     let assistant_message_id = AiMessageId::new();
     let turn_id = AiTurnId::new();
     let run_id = AiRunId::new();
@@ -708,8 +711,7 @@ async fn approval_propose_consume_and_run_state_use_wave1_atomics_through_servic
         )
         .await
         .unwrap();
-    let session_id =
-        AiSessionId::parse(&session.event.primary.as_ref().expect("session primary").id).unwrap();
+    let session_id = session.resource.unwrap().id;
     let turn_id = AiTurnId::new();
     let run_id = AiRunId::new();
     let assistant_message_id = AiMessageId::new();
@@ -924,7 +926,7 @@ async fn cancel_ai_response_service_replays_and_rejects_mismatch() {
         )
         .await
         .unwrap();
-    let session_id = AiSessionId::parse(&created.event.primary.unwrap().id).unwrap();
+    let session_id = created.resource.unwrap().id;
     let assistant_message_id = AiMessageId::new();
     let turn_id = AiTurnId::new();
     let run_id = AiRunId::new();
@@ -1059,16 +1061,7 @@ async fn daily_reservation_is_profile_date_unique_replayable_and_preserves_date(
         )
         .await
         .unwrap();
-    let session_id = AiSessionId::parse(
-        created
-            .event
-            .primary
-            .as_ref()
-            .expect("session primary")
-            .id
-            .as_str(),
-    )
-    .unwrap();
+    let session_id = created.resource.unwrap().id;
     let operation_id = op();
     let request = ReserveDailyAiResponseRequest {
         session_id,
@@ -1164,16 +1157,7 @@ async fn regenerate_replaces_exact_suffix_and_tombstones_old_run() {
         )
         .await
         .unwrap();
-    let session_id = AiSessionId::parse(
-        created
-            .event
-            .primary
-            .as_ref()
-            .expect("session primary")
-            .id
-            .as_str(),
-    )
-    .unwrap();
+    let session_id = created.resource.unwrap().id;
     let old_turn = AiTurnId::new();
     let old_user = AiMessageId::new();
     let old_assistant = AiMessageId::new();

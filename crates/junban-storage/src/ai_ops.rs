@@ -9,8 +9,8 @@ use std::collections::HashSet;
 
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
-    AffectedIds, AiMemoryCursor, AiMemoryListPage, AiSessionCursor, AiSessionListPage,
-    CommittedMutation, EventType, PreparedAiResponse, RepositoryError,
+    AffectedIds, AiMemoryCursor, AiMemoryListPage, AiResourceMutation, AiSessionCursor,
+    AiSessionListPage, CommittedMutation, EventType, PreparedAiResponse, RepositoryError,
     ReserveDailyAiResponseRequest, ResourceRef, ResyncScope, RewriteAiResponseRequest,
 };
 use junban_domain::{
@@ -320,18 +320,48 @@ fn replace_streaming_assistant_content(
     Ok(())
 }
 
+/// Collect private resource state before commit without adding it to the event or receipt.
+/// A receipt replay skips `apply`; resolve its original primary on the same worker command.
+fn mutate_ai_resource<T, I: std::str::FromStr<Err = junban_domain::ValidationError>>(
+    connection: &mut Connection,
+    operation_id: OperationId,
+    request: String,
+    now: Timestamp,
+    apply: impl FnOnce(&Connection) -> Result<(MutationEffect, T), RepositoryError>,
+    load: impl FnOnce(&Connection, I) -> Result<T, RepositoryError>,
+) -> Result<AiResourceMutation<T>, RepositoryError> {
+    let mut resource = None;
+    let mutation = mutate(connection, operation_id, request, now, |tx, _| {
+        let (effect, saved) = apply(tx)?;
+        resource = Some(saved);
+        Ok(effect)
+    })?;
+    if !mutation.newly_committed {
+        let primary =
+            mutation.event.primary.as_ref().ok_or_else(|| {
+                RepositoryError::Storage("AI resource receipt has no primary".into())
+            })?;
+        resource = match load(connection, primary.id.parse().map_err(storage_error)?) {
+            Ok(saved) => Some(saved),
+            Err(RepositoryError::NotFound) => None,
+            Err(error) => return Err(error),
+        };
+    }
+    Ok(AiResourceMutation { mutation, resource })
+}
+
 pub(crate) fn create_ai_session(
     connection: &mut Connection,
     operation_id: OperationId,
     session_id: AiSessionId,
     title: String,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiSession>, RepositoryError> {
     let session = AiSession::new(session_id, title, now).map_err(validation)?;
     let request = canonical_json(&Req::CreateAiSession {
         title: &session.title,
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let mut quota = load_quota(tx)?;
         if quota.session_count >= AI_SESSIONS_PER_PROFILE_MAX {
             return Err(quota_err("ai_sessions"));
@@ -356,12 +386,21 @@ pub(crate) fn create_ai_session(
         }
         quota.session_count += 1;
         save_quota(tx, &quota)?;
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_SESSION_CHANGED,
             ResourceRef::ai_session(session.id),
             ("ai_session", session.id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, session))
+    };
+    mutate_ai_resource(
+        connection,
+        operation_id,
+        request,
+        now,
+        apply,
+        get_ai_session,
+    )
 }
 
 pub(crate) fn rename_ai_session(
@@ -370,14 +409,14 @@ pub(crate) fn rename_ai_session(
     session_id: AiSessionId,
     title: String,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiSession>, RepositoryError> {
     let mut probe = AiSession::new(session_id, "x", now).map_err(validation)?;
     probe.rename(title, now).map_err(validation)?;
     let request = canonical_json(&Req::RenameAiSession {
         session_id: session_id.to_string(),
         title: &probe.title,
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let updated = tx
             .execute(
                 "UPDATE ai_sessions SET title = ?1, updated_at = ?2 WHERE id = ?3",
@@ -387,12 +426,21 @@ pub(crate) fn rename_ai_session(
         if updated == 0 {
             return Err(RepositoryError::NotFound);
         }
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_SESSION_CHANGED,
             ResourceRef::ai_session(session_id),
             ("ai_session", session_id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, get_ai_session(tx, session_id)?))
+    };
+    mutate_ai_resource(
+        connection,
+        operation_id,
+        request,
+        now,
+        apply,
+        get_ai_session,
+    )
 }
 
 pub(crate) fn delete_ai_session(
@@ -453,11 +501,11 @@ pub(crate) fn clear_ai_session(
     operation_id: OperationId,
     session_id: AiSessionId,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiSession>, RepositoryError> {
     let request = canonical_json(&Req::ClearAiSession {
         session_id: session_id.to_string(),
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let content_bytes: i64 = tx
             .query_row(
                 "SELECT content_bytes FROM ai_sessions WHERE id = ?1",
@@ -491,12 +539,21 @@ pub(crate) fn clear_ai_session(
             .saturating_sub(content_bytes as u64);
         recompute_pending_approval_quota(tx, &mut quota)?;
         save_quota(tx, &quota)?;
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_SESSION_CHANGED,
             ResourceRef::ai_session(session_id),
             ("ai_session", session_id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, get_ai_session(tx, session_id)?))
+    };
+    mutate_ai_resource(
+        connection,
+        operation_id,
+        request,
+        now,
+        apply,
+        get_ai_session,
+    )
 }
 
 pub(crate) fn get_ai_session(
@@ -860,12 +917,12 @@ pub(crate) fn create_ai_memory(
     memory_id: AiMemoryId,
     content: String,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiMemory>, RepositoryError> {
     let memory = AiMemory::new(memory_id, content, now).map_err(validation)?;
     let request = canonical_json(&Req::CreateAiMemory {
         content: &memory.content,
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let mut quota = load_quota(tx)?;
         if quota.memory_count >= AI_MEMORIES_PER_PROFILE_MAX {
             return Err(quota_err("ai_memories"));
@@ -892,12 +949,14 @@ pub(crate) fn create_ai_memory(
         quota.memory_count += 1;
         quota.memory_content_bytes = next_bytes;
         save_quota(tx, &quota)?;
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_MEMORY_CHANGED,
             ResourceRef::ai_memory(memory.id),
             ("ai_memory", memory.id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, memory))
+    };
+    mutate_ai_resource(connection, operation_id, request, now, apply, get_ai_memory)
 }
 
 pub(crate) fn update_ai_memory(
@@ -906,14 +965,14 @@ pub(crate) fn update_ai_memory(
     memory_id: AiMemoryId,
     content: String,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiMemory>, RepositoryError> {
     let mut probe = AiMemory::new(memory_id, "x", now).map_err(validation)?;
     probe.update_content(content, now).map_err(validation)?;
     let request = canonical_json(&Req::UpdateAiMemory {
         memory_id: memory_id.to_string(),
         content: &probe.content,
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let old_bytes: i64 = tx
             .query_row(
                 "SELECT content_bytes FROM ai_memories WHERE id = ?1",
@@ -942,12 +1001,14 @@ pub(crate) fn update_ai_memory(
         .map_err(storage_error)?;
         quota.memory_content_bytes = next_bytes;
         save_quota(tx, &quota)?;
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_MEMORY_CHANGED,
             ResourceRef::ai_memory(memory_id),
             ("ai_memory", memory_id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, get_ai_memory(tx, memory_id)?))
+    };
+    mutate_ai_resource(connection, operation_id, request, now, apply, get_ai_memory)
 }
 
 pub(crate) fn delete_ai_memory(

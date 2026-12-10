@@ -57,17 +57,17 @@ use fs4::FileExt;
 use jiff::{Timestamp, civil::Date};
 use junban_app::{
     AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
-    AiSessionCursor, AiSessionListPage, AnalysisTaskScope, AppSettings, BulkAction,
-    CaptureDefaults, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat,
-    MoveTarget, PluginCatalogQuery, PluginQueryError, PluginQueryFuture, PluginQueryRepository,
-    PluginRepository, PluginTaskQuery, PreparedAiResponse, ProjectDraft, ProjectListPage,
-    ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, Repository,
-    RepositoryError, RepositoryFuture, ReserveDailyAiResponseRequest, RewriteAiResponseRequest,
-    SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, SettingsPatch, StagedFile,
-    SyncState, TagDraft, TagListPage, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
-    TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TimeBlockPatch,
-    TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor, TimeblockingRangePage,
-    TimeblockingRangeQuery,
+    AiResourceMutation, AiSessionCursor, AiSessionListPage, AnalysisTaskScope, AppSettings,
+    BulkAction, CaptureDefaults, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp,
+    ExportFormat, MoveTarget, PluginCatalogQuery, PluginQueryError, PluginQueryFuture,
+    PluginQueryRepository, PluginRepository, PluginTaskQuery, PreparedAiResponse, ProjectDraft,
+    ProjectListPage, ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
+    Repository, RepositoryError, RepositoryFuture, ReserveDailyAiResponseRequest,
+    RewriteAiResponseRequest, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch,
+    SettingsPatch, StagedFile, SyncState, TagDraft, TagListPage, TagPatch, TaskListAsOf,
+    TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch, TemporalContext,
+    TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor,
+    TimeblockingRangePage, TimeblockingRangeQuery,
 };
 use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId, AiMessage,
@@ -3015,7 +3015,7 @@ impl Repository for SqliteRepository {
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>> {
         mut_cmd!(
             self,
             CreateAiSession {
@@ -3033,7 +3033,7 @@ impl Repository for SqliteRepository {
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>> {
         mut_cmd!(
             self,
             RenameAiSession {
@@ -3066,7 +3066,7 @@ impl Repository for SqliteRepository {
         operation_id: OperationId,
         session_id: AiSessionId,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>> {
         mut_cmd!(
             self,
             ClearAiSession {
@@ -3141,7 +3141,7 @@ impl Repository for SqliteRepository {
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiMemory>> {
         mut_cmd!(
             self,
             CreateAiMemory {
@@ -3159,7 +3159,7 @@ impl Repository for SqliteRepository {
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiMemory>> {
         mut_cmd!(
             self,
             UpdateAiMemory {
@@ -4012,14 +4012,14 @@ enum Command {
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiSession>, RepositoryError>>,
     },
     RenameAiSession {
         operation_id: OperationId,
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiSession>, RepositoryError>>,
     },
     DeleteAiSession {
         operation_id: OperationId,
@@ -4031,7 +4031,7 @@ enum Command {
         operation_id: OperationId,
         session_id: AiSessionId,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiSession>, RepositoryError>>,
     },
     GetAiSession {
         session_id: AiSessionId,
@@ -4068,14 +4068,14 @@ enum Command {
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiMemory>, RepositoryError>>,
     },
     UpdateAiMemory {
         operation_id: OperationId,
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiMemory>, RepositoryError>>,
     },
     DeleteAiMemory {
         operation_id: OperationId,

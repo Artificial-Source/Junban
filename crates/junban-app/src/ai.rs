@@ -100,6 +100,14 @@ pub struct AiMessageListPage {
     pub messages: Vec<AiMessage>,
 }
 
+/// Private resource state returned alongside (never inside) the durable event and receipt.
+#[derive(Debug)]
+pub struct AiResourceMutation<T> {
+    pub mutation: CommittedMutation,
+    /// Absent only when replaying a receipt after the resource was deleted.
+    pub resource: Option<T>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateAiSessionRequest {
     pub title: String,

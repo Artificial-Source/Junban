@@ -8470,14 +8470,14 @@ async fn malformed_and_oversize_ai_credentials_never_publish_secret() {
 async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
     let context = TestContext::new();
 
-    let created = context
-        .request(
-            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({"title":"Alpha"}).to_string()))
-                .unwrap(),
-        )
-        .await;
+    let created = request_with_full_storage_after_commit(
+        &context,
+        operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"title":"Alpha"}).to_string()))
+            .unwrap(),
+    )
+    .await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let created_body = json(created).await;
     let session_id = created_body["session"]["id"].as_str().unwrap().to_owned();
@@ -8521,17 +8521,17 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
     assert_eq!(second_body["session"]["id"], retry_id);
     assert_eq!(second_body["event"], first_body["event"]);
 
-    let renamed = context
-        .request(
-            operation_header(authenticated(
-                Method::PATCH,
-                &format!("/api/v1/ai/sessions/{session_id}"),
-            ))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"title":"Alpha renamed"}).to_string()))
-            .unwrap(),
-        )
-        .await;
+    let renamed = request_with_full_storage_after_commit(
+        &context,
+        operation_header(authenticated(
+            Method::PATCH,
+            &format!("/api/v1/ai/sessions/{session_id}"),
+        ))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"title":"Alpha renamed"}).to_string()))
+        .unwrap(),
+    )
+    .await;
     assert_eq!(renamed.status(), StatusCode::OK);
     assert_eq!(json(renamed).await["session"]["title"], "Alpha renamed");
 
@@ -8618,33 +8618,50 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
             .is_empty()
     );
 
-    let cleared = context
-        .request(
-            operation_header(authenticated(
-                Method::POST,
-                &format!("/api/v1/ai/sessions/{session_id}/clear"),
-            ))
-            .body(Body::empty())
-            .unwrap(),
+    context
+        .state
+        .service
+        .upsert_ai_message(
+            OperationId::parse(&Uuid::new_v4().to_string()).unwrap(),
+            junban_app::UpsertAiMessageRequest {
+                message_id: junban_domain::AiMessageId::new(),
+                session_id: junban_domain::AiSessionId::parse(&session_id).unwrap(),
+                turn_id: junban_domain::AiTurnId::new(),
+                role: junban_domain::AiMessageRole::User,
+                status: junban_domain::AiMessageStatus::Completed,
+                content: junban_domain::AiMessageContent::text("clear me").unwrap(),
+            },
         )
-        .await;
+        .await
+        .unwrap();
+    let cleared = request_with_full_storage_after_commit(
+        &context,
+        operation_header(authenticated(
+            Method::POST,
+            &format!("/api/v1/ai/sessions/{session_id}/clear"),
+        ))
+        .body(Body::empty())
+        .unwrap(),
+    )
+    .await;
     assert_eq!(cleared.status(), StatusCode::OK);
     let cleared_body = json(cleared).await;
     assert_eq!(cleared_body["session"]["message_count"], 0);
+    assert_eq!(cleared_body["session"]["content_bytes"], 0);
+    assert!(cleared_body["session"]["last_message_at"].is_null());
     assert!(cleared_body["event"]["snapshot"].is_null());
 
     let memory_op = Uuid::now_v7().to_string();
-    let memory_created = context
-        .request(
-            operation_header_key(
-                authenticated(Method::POST, "/api/v1/ai/memories"),
-                &memory_op,
-            )
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"content":"remember this"}).to_string()))
-            .unwrap(),
+    let create_memory = || {
+        operation_header_key(
+            authenticated(Method::POST, "/api/v1/ai/memories"),
+            &memory_op,
         )
-        .await;
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"content":"remember this"}).to_string()))
+        .unwrap()
+    };
+    let memory_created = request_with_full_storage_after_commit(&context, create_memory()).await;
     assert_eq!(memory_created.status(), StatusCode::CREATED);
     let memory_body = json(memory_created).await;
     let memory_id = memory_body["memory"]["id"].as_str().unwrap().to_owned();
@@ -8652,38 +8669,29 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
     assert!(memory_body["event"]["snapshot"].is_null());
     assert!(!memory_body["event"].to_string().contains("remember this"));
 
-    let memory_retry = context
-        .request(
-            operation_header_key(
-                authenticated(Method::POST, "/api/v1/ai/memories"),
-                &memory_op,
-            )
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"content":"remember this"}).to_string()))
-            .unwrap(),
-        )
-        .await;
-    assert_eq!(memory_retry.status(), StatusCode::CREATED);
-    let memory_retry_body = json(memory_retry).await;
-    assert_eq!(memory_retry_body["memory"]["id"], memory_id);
-    assert_eq!(memory_retry_body["event"], memory_body["event"]);
-
-    let memory_patched = context
-        .request(
-            operation_header(authenticated(
-                Method::PATCH,
-                &format!("/api/v1/ai/memories/{memory_id}"),
-            ))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"content":"updated memory"}).to_string()))
-            .unwrap(),
-        )
-        .await;
+    let memory_patched = request_with_full_storage_after_commit(
+        &context,
+        operation_header(authenticated(
+            Method::PATCH,
+            &format!("/api/v1/ai/memories/{memory_id}"),
+        ))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"content":"updated memory"}).to_string()))
+        .unwrap(),
+    )
+    .await;
     assert_eq!(memory_patched.status(), StatusCode::OK);
     assert_eq!(
         json(memory_patched).await["memory"]["content"],
         "updated memory"
     );
+
+    let memory_retry = context.request(create_memory()).await;
+    assert_eq!(memory_retry.status(), StatusCode::CREATED);
+    let retried = json(memory_retry).await;
+    assert_eq!(retried["memory"]["id"], memory_id);
+    assert_eq!(retried["memory"]["content"], "updated memory");
+    assert_eq!(retried["event"], memory_body["event"]);
 
     // Seed more memories for paging and cross-kind cursor rejection.
     for index in 0..2 {
@@ -8775,6 +8783,8 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
         json(deleted_memory).await["event"]["event_type"],
         "ai.memory.deleted"
     );
+    let deleted_retry = context.request(create_memory()).await;
+    assert_eq!(deleted_retry.status(), StatusCode::NOT_FOUND);
 
     let deleted_session = context
         .request(
@@ -8802,11 +8812,10 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
 }
 
 #[tokio::test]
-async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
+async fn ai_session_create_and_rename_serialize_with_delete() {
     // P6-API-001: committed create/rename must not race a concurrent delete into a false 404.
     let context = TestContext::new();
 
-    // --- create holds ai_reconfigure through post-commit fetch ---
     context.state.test_hooks.ai_reconfigure.arm();
     let app = context.app.clone();
     let create_request = operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
@@ -8847,7 +8856,7 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
             .get_ai_session(junban_domain::AiSessionId::parse(&session_id).unwrap())
             .await
             .is_ok(),
-        "delete must not interleave between create commit and canonical fetch"
+        "delete must wait until create releases its permit"
     );
 
     context.state.test_hooks.ai_reconfigure.release();
@@ -8868,7 +8877,6 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
             .is_err()
     );
 
-    // --- rename holds the same permit through post-commit fetch ---
     let seeded = context
         .request(
             operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
@@ -8914,7 +8922,7 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
             .get_ai_session(junban_domain::AiSessionId::parse(&rename_id).unwrap())
             .await
             .is_ok(),
-        "delete must not interleave between rename commit and canonical fetch"
+        "delete must wait until rename releases its permit"
     );
 
     context.state.test_hooks.ai_reconfigure.release();
@@ -10537,7 +10545,7 @@ async fn durable_dispatch_finish_wins_queued_cancel_and_emits_one_exact_bounded_
         )
         .await
         .unwrap();
-    let session_id = junban_domain::AiSessionId::parse(&session.event.primary.unwrap().id).unwrap();
+    let session_id = session.resource.unwrap().id;
     let turn_id = junban_domain::AiTurnId::new();
     let assistant_message_id = junban_domain::AiMessageId::new();
     let run_id = junban_domain::AiRunId::new();

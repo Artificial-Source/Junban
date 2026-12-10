@@ -16,15 +16,15 @@ use junban_domain::{
 
 use crate::{
     AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
-    AiSecretBytes, AiSessionCursor, AiSessionListPage, AnalysisTaskScope, BulkAction,
-    CaptureDefaults, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat,
-    MoveTarget, PluginQueryRepository, PluginRepository, PreparedAiResponse, ProjectDraft,
-    ProjectListPage, ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
-    RepositoryError, ReserveDailyAiResponseRequest, RewriteAiResponseRequest, SavedFilterDraft,
-    SavedFilterPatch, SectionDraft, SectionPatch, StagedFile, TagDraft, TagListPage, TagPatch,
-    TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
-    TemporalContext, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage,
-    TimeblockingRangeQuery,
+    AiResourceMutation, AiSecretBytes, AiSessionCursor, AiSessionListPage, AnalysisTaskScope,
+    BulkAction, CaptureDefaults, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp,
+    ExportFormat, MoveTarget, PluginQueryRepository, PluginRepository, PreparedAiResponse,
+    ProjectDraft, ProjectListPage, ProjectPatch, ReorderScope, ReplanPastBlocksAction,
+    ReplanPastBlocksPreview, RepositoryError, ReserveDailyAiResponseRequest,
+    RewriteAiResponseRequest, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch,
+    StagedFile, TagDraft, TagListPage, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
+    TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TimeBlockPatch,
+    TimeBlockRangePatch, TimeSlotPatch, TimeblockingRangePage, TimeblockingRangeQuery,
 };
 
 pub type RepositoryFuture<'a, T> =
@@ -648,7 +648,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>>;
 
     fn rename_ai_session(
         &self,
@@ -656,7 +656,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>>;
 
     fn delete_ai_session(
         &self,
@@ -670,7 +670,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         operation_id: OperationId,
         session_id: AiSessionId,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>>;
 
     fn get_ai_session(&self, session_id: AiSessionId) -> RepositoryFuture<'_, AiSession>;
 
@@ -708,7 +708,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiMemory>>;
 
     fn update_ai_memory(
         &self,
@@ -716,7 +716,7 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation>;
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiMemory>>;
 
     fn delete_ai_memory(
         &self,

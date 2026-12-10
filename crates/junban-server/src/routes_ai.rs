@@ -1601,8 +1601,7 @@ pub async fn create_ai_session(
 ) -> Result<(StatusCode, Json<AiSessionMutationResponse>), ApiError> {
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json_with_limit(payload, &request_id, MAX_AI_CONFIG_BODY_BYTES)?;
-    // Hold the reconfigure serialize permit through commit + canonical fetch so a concurrent
-    // delete cannot make a committed create appear as 404. No runtime drain on create.
+    // Serialize with destructive session changes, without draining the runtime.
     let _serial = state.ai_reconfigure.lock().await;
     let mutation = state
         .service
@@ -1616,7 +1615,7 @@ pub async fn create_ai_session(
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     #[cfg(test)]
     state.test_hooks.ai_reconfigure.pause_after_commit().await;
-    let response = session_mutation_response(&state, mutation, &request_id).await?;
+    let response = session_mutation_response(mutation, &request_id)?;
     Ok((StatusCode::CREATED, Json(response)))
 }
 
@@ -1682,8 +1681,7 @@ pub async fn patch_ai_session(
     let session_id = parse_path_id(&session_id, AiSessionId::parse, &request_id)?;
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json_with_limit(payload, &request_id, MAX_AI_CONFIG_BODY_BYTES)?;
-    // Hold the reconfigure serialize permit through commit + canonical fetch so a concurrent
-    // delete cannot make a committed rename appear as 404. No runtime drain on rename.
+    // Serialize with destructive session changes, without draining the runtime.
     let _serial = state.ai_reconfigure.lock().await;
     let mutation = state
         .service
@@ -1698,9 +1696,7 @@ pub async fn patch_ai_session(
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     #[cfg(test)]
     state.test_hooks.ai_reconfigure.pause_after_commit().await;
-    Ok(Json(
-        session_mutation_response(&state, mutation, &request_id).await?,
-    ))
+    Ok(Json(session_mutation_response(mutation, &request_id)?))
 }
 
 #[utoipa::path(
@@ -1830,7 +1826,7 @@ pub async fn clear_ai_session(
             .clear_ai_session(operation_id, ClearAiSessionRequest { session_id })
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        session_mutation_response(&commit_state, mutation, &commit_request_id).await
+        session_mutation_response(mutation, &commit_request_id)
     })
     .await
     .map(Json)
@@ -1921,7 +1917,7 @@ pub async fn create_ai_memory(
             .create_ai_memory(operation_id, CreateAiMemoryRequest { content })
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        memory_mutation_response(&commit_state, mutation, &commit_request_id).await
+        memory_mutation_response(mutation, &commit_request_id)
     })
     .await
     .map(|response| (StatusCode::CREATED, Json(response)))
@@ -2002,7 +1998,7 @@ pub async fn patch_ai_memory(
             .update_ai_memory(operation_id, UpdateAiMemoryRequest { memory_id, content })
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        memory_mutation_response(&commit_state, mutation, &commit_request_id).await
+        memory_mutation_response(mutation, &commit_request_id)
     })
     .await
     .map(Json)
@@ -2051,58 +2047,30 @@ pub async fn delete_ai_memory(
     .map(Json)
 }
 
-async fn session_mutation_response(
-    state: &ServerState,
-    mutation: junban_app::CommittedMutation,
+fn session_mutation_response(
+    result: junban_app::AiResourceMutation<AiSession>,
     request_id: &RequestId,
 ) -> Result<AiSessionMutationResponse, ApiError> {
-    let session_id = mutation
-        .event
-        .primary
-        .as_ref()
-        .ok_or_else(|| missing_primary(request_id))
-        .and_then(|primary| parse_path_id(&primary.id, AiSessionId::parse, request_id))?;
-    let session = state
-        .service
-        .get_ai_session(session_id)
-        .await
-        .map_err(|error| ApiError::from_app(error, request_id))?;
     Ok(AiSessionMutationResponse {
-        session: session.into(),
-        event: mutation.event.into(),
+        session: result
+            .resource
+            .ok_or_else(|| ApiError::from_app(AppError::NotFound, request_id))?
+            .into(),
+        event: result.mutation.event.into(),
     })
 }
 
-async fn memory_mutation_response(
-    state: &ServerState,
-    mutation: junban_app::CommittedMutation,
+fn memory_mutation_response(
+    result: junban_app::AiResourceMutation<AiMemory>,
     request_id: &RequestId,
 ) -> Result<AiMemoryMutationResponse, ApiError> {
-    let memory_id = mutation
-        .event
-        .primary
-        .as_ref()
-        .ok_or_else(|| missing_primary(request_id))
-        .and_then(|primary| parse_path_id(&primary.id, AiMemoryId::parse, request_id))?;
-    let memory = state
-        .service
-        .get_ai_memory(memory_id)
-        .await
-        .map_err(|error| ApiError::from_app(error, request_id))?;
     Ok(AiMemoryMutationResponse {
-        memory: memory.into(),
-        event: mutation.event.into(),
+        memory: result
+            .resource
+            .ok_or_else(|| ApiError::from_app(AppError::NotFound, request_id))?
+            .into(),
+        event: result.mutation.event.into(),
     })
-}
-
-fn missing_primary(request_id: &RequestId) -> ApiError {
-    ApiError::new(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "ai_resource_unavailable",
-        "committed AI resource identity is unavailable",
-        true,
-        request_id,
-    )
 }
 
 async fn load_config_response(

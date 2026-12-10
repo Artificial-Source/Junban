@@ -20,7 +20,7 @@ use crate::{
     PLUGIN_RESYNC_PAGE_BYTES_MAX, PLUGIN_RESYNC_PAGE_ITEMS_MAX, PluginDeliveryMode,
     PluginInvocationDelivery, PluginInvocationDeliveryCheck, PluginResyncPage,
     PluginResyncPageRequest, PluginResyncSession, PluginSnapshotItem, PluginSnapshotKind,
-    RepositoryError, plugin_resync_payload_hash,
+    RepositoryError, is_valid_plugin_kv_key, plugin_resync_payload_hash,
 };
 
 const TRANSCRIPT_INITIAL_DOMAIN: &[u8] = b"junban.plugin.resync-transcript.v1\0";
@@ -362,7 +362,7 @@ impl PluginResyncTranscript {
                 return Err(RepositoryError::Conflict);
             };
             if previous.is_some_and(|old| old >= set.key.as_str())
-                || !valid_kv_key(&set.key)
+                || !is_valid_plugin_kv_key(&set.key)
                 || set.value.as_slice().len() > PLUGIN_KV_VALUE_BYTES_MAX
             {
                 return Err(RepositoryError::Conflict);
@@ -833,7 +833,7 @@ fn validate_replacement(entries: &[(String, Vec<u8>)]) -> Result<(), RepositoryE
             .checked_add(value.len())
             .ok_or(RepositoryError::OperationTooLarge)?;
         if previous.is_some_and(|old| old >= key.as_str())
-            || !valid_kv_key(key)
+            || !is_valid_plugin_kv_key(key)
             || value.len() > PLUGIN_KV_VALUE_BYTES_MAX
             || bytes > PLUGIN_KV_BYTES_MAX
         {
@@ -842,15 +842,6 @@ fn validate_replacement(entries: &[(String, Vec<u8>)]) -> Result<(), RepositoryE
         previous = Some(key);
     }
     Ok(())
-}
-
-fn valid_kv_key(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && !value.chars().any(|character| {
-            character.is_control()
-                || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
 }
 
 fn put_text(material: &mut Vec<u8>, value: &str) -> Result<(), RepositoryError> {

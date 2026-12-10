@@ -4,7 +4,7 @@ Status: frozen before the authoritative opt-in run. Ordinary CI does **not**
 download model weights. Discovery-only or mocked inference cannot accept local
 voice.
 
-## Command
+## Historical command (Phase 6 revision)
 
 ```bash
 pnpm build
@@ -15,6 +15,8 @@ JUNBAN_LOCAL_VOICE_ACCEPTANCE=1 pnpm test:e2e:local-voice-acceptance
 # node scripts/run-phase6-local-voice-acceptance.mjs
 # optional rebuild: node scripts/run-phase6-local-voice-acceptance.mjs --build
 ```
+
+On a current checkout with Chromium installed, run `node scripts/run-local-voice-acceptance.mjs --build` for the supported Whisper and Kokoro models. This opt-in command builds the QA assets and release server; it does not reproduce the retired Piper run. To list the acceptance cases without downloading any models, run `pnpm exec playwright test -c tests/e2e/local-voice-acceptance.config.ts --list`.
 
 ## What must be proven
 

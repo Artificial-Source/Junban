@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Opt-in Phase 6 Wave 5 local-voice acceptance driver.
+ * Opt-in local-voice acceptance driver.
  *
  * Builds are expected beforehand (or pass --build). Never part of ordinary CI.
  *
  * Usage:
- *   node scripts/run-phase6-local-voice-acceptance.mjs
- *   node scripts/run-phase6-local-voice-acceptance.mjs --build
+ *   node scripts/run-local-voice-acceptance.mjs
+ *   node scripts/run-local-voice-acceptance.mjs --build
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";

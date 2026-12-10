@@ -121,6 +121,13 @@ impl ApiError {
                 false,
                 request_id,
             ),
+            AppError::Busy => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "storage_busy",
+                "storage is busy; nothing was saved, try again",
+                true,
+                request_id,
+            ),
             AppError::Storage => Self::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "storage_unavailable",
@@ -303,4 +310,43 @@ where
     F: FnOnce(&str) -> Result<T, ValidationError>,
 {
     parse(raw).map_err(|error| validation_error(error, request_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mapped(error: AppError) -> (StatusCode, &'static str, bool) {
+        let api = ApiError::from_app(error, &RequestId("request".to_owned()));
+        (
+            api.status,
+            api.envelope.error.code,
+            api.envelope.error.retryable,
+        )
+    }
+
+    #[test]
+    fn a_refused_admission_is_busy_and_a_failed_command_is_unavailable() {
+        // Busy: refused before it was accepted, so nothing ran. Unavailable: it may have run.
+        assert_eq!(
+            mapped(AppError::Busy),
+            (StatusCode::SERVICE_UNAVAILABLE, "storage_busy", true)
+        );
+        assert_eq!(
+            mapped(AppError::Storage),
+            (StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", true)
+        );
+    }
+
+    #[test]
+    fn repository_busy_stays_distinct_from_storage_failure() {
+        assert_eq!(
+            mapped(junban_app::RepositoryError::Busy.into()).1,
+            "storage_busy"
+        );
+        assert_eq!(
+            mapped(junban_app::RepositoryError::Storage("worker did not reply".into()).into()).1,
+            "storage_unavailable"
+        );
+    }
 }

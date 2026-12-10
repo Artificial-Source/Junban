@@ -92,7 +92,15 @@ The normalized success responses, error responses, final state, revision sequenc
 
 ## Harness and evidence
 
-`scripts/check-phase5-conformance.py` must:
+The historical command was `python3 scripts/check-phase5-conformance.py --authoritative` on the Phase 5 revision. To reproduce with today's driver, set `phase5` to that clean checkout with its matching release binaries and built web assets:
+
+```bash
+results=$(mktemp -d)
+python3 scripts/check-conformance.py --phase5 --authoritative --repo "$phase5" --web-dir "$phase5/dist" \
+  --output "$results/historical-schema5.json"
+```
+
+The frozen harness requirements at the original revision were:
 
 - reject a dirty tree for the authoritative mode and record exact binary hashes/sizes and commit;
 - build nothing and launch optimized binaries only;

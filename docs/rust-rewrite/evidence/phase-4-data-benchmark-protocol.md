@@ -48,29 +48,30 @@ For each sample:
 
 ## Commands
 
-Authoritative three-sample run:
+The original revision exposed `pnpm bench:phase4` and `pnpm bench:phase4:quick`. To run the same workload today, write the new report outside the checkout:
 
 ```bash
+results=$(mktemp -d)
 python3 scripts/bench-hosted-server.py \
   --mode phase4 \
   --server target/release/junban-server \
   --seeder target/release/junban-scale-seed \
   --web-dir dist \
-  --output goals/rust-rewrite/evidence/phase-4-data-bench.json
+  --output "$results/data.json"
 ```
 
 Or:
 
 ```bash
-pnpm bench:phase4 -- \
-  --output goals/rust-rewrite/evidence/phase-4-data-bench.json
+pnpm run bench:backup-restore --output "$results/data.json"
 ```
 
 Quick smoke only (not evidence):
 
 ```bash
 python3 scripts/bench-hosted-server.py --mode phase4 --quick
-pnpm bench:phase4:quick
+# Or:
+pnpm bench:backup-restore:quick
 ```
 
 Quick mode uses one 500-task profile. It enforces the same integrity and memory ceilings but is not authoritative evidence.

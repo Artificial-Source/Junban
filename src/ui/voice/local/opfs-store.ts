@@ -299,8 +299,3 @@ export async function clearPackageStore(packageId: string): Promise<void> {
     // absent
   }
 }
-
-/** Test helper: expose path encoding. */
-export function opfsFinalNameForTests(filePath: string): string {
-  return finalName(filePath);
-}

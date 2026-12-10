@@ -50,7 +50,7 @@ def comments():
     H.type("Reviewed the printed proof")
     H.key("Enter")
     contains("Reviewed the printed proof")
-    H.activate("tab", "Activity")
+    H.activate("button", "Activity")
     contains("comment")
     H.call({"action": "reload"})
     contains("Reviewed the printed proof")

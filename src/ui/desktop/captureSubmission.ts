@@ -20,7 +20,7 @@ export function captureSubmission(input: string): CaptureSubmission {
   return {
     async save() {
       try {
-        const receipt = await captureTask(input, operation);
+        const receipt = await captureTask({ input }, operation);
         if (
           receipt?.event?.operation_id !== operation ||
           receipt.event.snapshot?.resource_type !== "task" ||

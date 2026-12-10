@@ -36,8 +36,6 @@
   --text-color-priority-2: #ebcb8b;
   --text-color-priority-3: #deb6d7;
   --text-color-priority-4: #bfcbdf;
-  --color-glass: rgba(46, 52, 64, 0.7);
-  --color-glass-border: rgba(216, 222, 233, 0.06);
 }
 
 /* Nord keeps a chroma ceiling: at these lightness levels sRGB clipping of vivid accents drops

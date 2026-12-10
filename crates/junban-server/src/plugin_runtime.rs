@@ -160,6 +160,51 @@ pub enum InvocationOutcome {
     Failed(InvocationFailure),
 }
 
+/// A guest result alone is not evidence that an operator action was saved.
+enum InvocationTerminal {
+    Local(InvocationOutcome),
+    Durable {
+        receipt: Box<CommittedPluginInvocation>,
+        local: Option<InvocationOutcome>,
+    },
+}
+
+impl InvocationTerminal {
+    fn committed(receipt: CommittedPluginInvocation, local: InvocationOutcome) -> Self {
+        Self::Durable {
+            receipt: Box::new(receipt),
+            local: Some(local),
+        }
+    }
+
+    fn outcome(self) -> InvocationOutcome {
+        match self {
+            Self::Local(outcome)
+            | Self::Durable {
+                local: Some(outcome),
+                ..
+            } => outcome,
+            Self::Durable {
+                receipt,
+                local: None,
+            } => InvocationOutcome::Replayed(receipt),
+        }
+    }
+
+    fn receipt(self) -> Result<CommittedPluginInvocation, PluginRuntimeError> {
+        match self {
+            Self::Durable { receipt, .. } => Ok(*receipt),
+            Self::Local(_) => Err(PluginRuntimeError::SessionLost),
+        }
+    }
+}
+
+impl From<InvocationOutcome> for InvocationTerminal {
+    fn from(outcome: InvocationOutcome) -> Self {
+        Self::Local(outcome)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PluginInvocationDispatch {
     pub operation_id: OperationId,
@@ -183,14 +228,22 @@ pub struct PluginInvocationDispatch {
 /// the actor also scans the shared atomic before every wait.
 pub struct PluginInvocationHandle {
     invocation_id: OperationId,
-    terminal: Option<oneshot::Receiver<InvocationOutcome>>,
+    terminal: Option<oneshot::Receiver<InvocationTerminal>>,
     cancel_requested: Arc<AtomicBool>,
     commands: mpsc::WeakSender<ActorCommand>,
     completed: bool,
 }
 
 impl PluginInvocationHandle {
-    pub async fn outcome(mut self) -> Result<InvocationOutcome, PluginRuntimeError> {
+    pub async fn outcome(self) -> Result<InvocationOutcome, PluginRuntimeError> {
+        Ok(self.terminal().await?.outcome())
+    }
+
+    pub(crate) async fn committed(self) -> Result<CommittedPluginInvocation, PluginRuntimeError> {
+        self.terminal().await?.receipt()
+    }
+
+    async fn terminal(mut self) -> Result<InvocationTerminal, PluginRuntimeError> {
         let terminal = self.terminal.take().ok_or(PluginRuntimeError::Closed)?;
         let outcome = terminal.await.map_err(|_| PluginRuntimeError::Closed)?;
         self.completed = true;
@@ -610,6 +663,14 @@ impl PluginRuntimeSupervisor {
     }
 
     pub async fn reconcile(&self) -> Result<PluginRuntimeSnapshot, PluginRuntimeError> {
+        self.reconcile_with_profile()
+            .await
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    pub(crate) async fn reconcile_with_profile(
+        &self,
+    ) -> Result<(PluginRuntimeSnapshot, InstalledPluginProfile), PluginRuntimeError> {
         for attempt in 0..2 {
             if self.fenced.load(Ordering::Acquire) {
                 return Err(PluginRuntimeError::Fenced);
@@ -624,7 +685,7 @@ impl PluginRuntimeSupervisor {
                     match self.actor_sender()? {
                         Some(commands) => commands,
                         None if plan.selected.is_empty() => {
-                            return Ok(PluginRuntimeSnapshot::dormant());
+                            return Ok((PluginRuntimeSnapshot::dormant(), plan.profile));
                         }
                         None => self.start_actor()?,
                     }
@@ -656,15 +717,22 @@ impl PluginRuntimeSupervisor {
 
     pub(crate) async fn next_reconcile_retry_at(
         &self,
+        reconciled: Option<&InstalledPluginProfile>,
     ) -> Result<Option<Timestamp>, PluginRuntimeError> {
         if self.fenced.load(Ordering::Acquire) {
             return Err(PluginRuntimeError::Fenced);
         }
-        let profile = self
-            .service
-            .profile()
-            .await
-            .map_err(|_| PluginRuntimeError::AuthorityRejected)?;
+        let loaded;
+        let profile = if let Some(profile) = reconciled {
+            profile
+        } else {
+            loaded = self
+                .service
+                .profile()
+                .await
+                .map_err(|_| PluginRuntimeError::AuthorityRejected)?;
+            &loaded
+        };
         Ok(profile.plugins.iter().filter_map(scheduled_retry_at).min())
     }
 
@@ -1181,16 +1249,19 @@ enum StopReason {
     Shutdown,
 }
 
+type ReconcileReply =
+    oneshot::Sender<Result<(PluginRuntimeSnapshot, InstalledPluginProfile), PluginRuntimeError>>;
+
 enum ActorCommand {
     Reconcile {
-        reply: oneshot::Sender<Result<PluginRuntimeSnapshot, PluginRuntimeError>>,
+        reply: ReconcileReply,
     },
     Invoke {
         dispatch: Box<PluginInvocationDispatch>,
         ancestry: Vec<PluginId>,
         service_depth: u8,
         cancel_requested: Arc<AtomicBool>,
-        terminal: Option<oneshot::Sender<InvocationOutcome>>,
+        terminal: Option<oneshot::Sender<InvocationTerminal>>,
         nested_parent: Option<NestedParent>,
         accepted: Option<oneshot::Sender<Result<(), PluginRuntimeError>>>,
     },
@@ -1201,7 +1272,7 @@ enum ActorCommand {
         call: PluginTransientCall,
         expected_host_session_id: Option<OperationId>,
         cancel_requested: Arc<AtomicBool>,
-        terminal: oneshot::Sender<InvocationOutcome>,
+        terminal: oneshot::Sender<InvocationTerminal>,
         accepted: oneshot::Sender<Result<(), PluginRuntimeError>>,
     },
     Cancel {
@@ -1273,7 +1344,7 @@ struct InvocationRecord {
     deadline: Option<tokio::time::Instant>,
     awaiting_child_terminal: bool,
     cancel_requested: Arc<AtomicBool>,
-    terminal: Option<oneshot::Sender<InvocationOutcome>>,
+    terminal: Option<oneshot::Sender<InvocationTerminal>>,
     raw_terminal: Option<RawInvocationTerminal>,
     nested_parent: Option<NestedParent>,
     durable: bool,
@@ -1326,13 +1397,13 @@ struct CancelledReservation {
     activation_epoch: u64,
     delivery: PluginInvocationDelivery,
     phase: CancelledReservationPhase,
-    terminal: Option<oneshot::Sender<InvocationOutcome>>,
+    terminal: Option<oneshot::Sender<InvocationTerminal>>,
 }
 
 struct PendingReconfigure {
     plan: RuntimePlan,
     skip_deactivation: bool,
-    reply: oneshot::Sender<Result<PluginRuntimeSnapshot, PluginRuntimeError>>,
+    reply: ReconcileReply,
 }
 
 struct PendingStop {
@@ -1342,7 +1413,7 @@ struct PendingStop {
 
 enum FenceCompletion {
     None,
-    Reconfigure(oneshot::Sender<Result<PluginRuntimeSnapshot, PluginRuntimeError>>),
+    Reconfigure(ReconcileReply),
     Stop(PendingStop),
 }
 
@@ -1592,10 +1663,7 @@ impl RuntimeActor {
         }
     }
 
-    async fn handle_reconcile(
-        &mut self,
-        reply: oneshot::Sender<Result<PluginRuntimeSnapshot, PluginRuntimeError>>,
-    ) {
+    async fn handle_reconcile(&mut self, reply: ReconcileReply) {
         if self.fenced.load(Ordering::Acquire) || self.lifecycle == PluginRuntimeLifecycle::Fenced {
             let _ = reply.send(Err(PluginRuntimeError::Fenced));
             return;
@@ -1634,7 +1702,7 @@ impl RuntimeActor {
             match self.complete_ready_activations(&plan).await {
                 Ok(ReadyActivationOutcome::Ready(current)) => {
                     self.refresh_admission(&current);
-                    let _ = reply.send(Ok(self.snapshot()));
+                    let _ = reply.send(Ok((self.snapshot(), current)));
                 }
                 Ok(ReadyActivationOutcome::ReplaceAuthority(plan)) => {
                     self.begin_drain(DrainPurpose::Reconfigure(PendingReconfigure {
@@ -1666,15 +1734,11 @@ impl RuntimeActor {
         self.launch(plan, reply).await;
     }
 
-    async fn launch(
-        &mut self,
-        plan: RuntimePlan,
-        reply: oneshot::Sender<Result<PluginRuntimeSnapshot, PluginRuntimeError>>,
-    ) {
+    async fn launch(&mut self, plan: RuntimePlan, reply: ReconcileReply) {
         if plan.selected.is_empty() {
             self.lifecycle = PluginRuntimeLifecycle::Dormant;
             self.exit_when_idle = true;
-            let _ = reply.send(Ok(self.snapshot()));
+            let _ = reply.send(Ok((self.snapshot(), plan.profile)));
             return;
         }
         self.lifecycle = PluginRuntimeLifecycle::Loading;
@@ -1729,7 +1793,7 @@ impl RuntimeActor {
         match self.complete_ready_activations(&plan).await {
             Ok(ReadyActivationOutcome::Ready(current)) => {
                 self.refresh_admission(&current);
-                let _ = reply.send(Ok(self.snapshot()));
+                let _ = reply.send(Ok((self.snapshot(), current)));
             }
             Ok(ReadyActivationOutcome::ReplaceAuthority(plan)) => {
                 self.begin_drain(DrainPurpose::Reconfigure(PendingReconfigure {
@@ -2474,7 +2538,7 @@ impl RuntimeActor {
                     .ok_or(PluginRuntimeError::SessionLost)?;
                 tokio::select! {
                     outcome = &mut terminal => {
-                        return match outcome.map_err(|_| PluginRuntimeError::SessionLost)? {
+                        return match outcome.map_err(|_| PluginRuntimeError::SessionLost)?.outcome() {
                             InvocationOutcome::Completed(_) | InvocationOutcome::Replayed(_) => {
                                 Ok(InlineDurableOutcome::Completed)
                             }
@@ -2540,7 +2604,7 @@ impl RuntimeActor {
                     .ok_or(PluginRuntimeError::SessionLost)?;
                 tokio::select! {
                     outcome = &mut terminal => {
-                        return match outcome.map_err(|_| PluginRuntimeError::SessionLost)? {
+                        return match outcome.map_err(|_| PluginRuntimeError::SessionLost)?.outcome() {
                             InvocationOutcome::Completed(outcome) => Ok(*outcome),
                             InvocationOutcome::Cancelled => Err(PluginRuntimeError::Closed),
                             InvocationOutcome::Replayed(_) => {
@@ -2645,7 +2709,7 @@ impl RuntimeActor {
         service_depth: u8,
         actor_owned: bool,
         cancel_requested: Arc<AtomicBool>,
-        terminal: Option<oneshot::Sender<InvocationOutcome>>,
+        terminal: Option<oneshot::Sender<InvocationTerminal>>,
         nested_parent: Option<NestedParent>,
         accepted: Option<oneshot::Sender<Result<(), PluginRuntimeError>>>,
     ) {
@@ -3065,7 +3129,7 @@ impl RuntimeActor {
         generation: u64,
         epoch: u64,
         delivery: PluginInvocationDelivery,
-        terminal: Option<oneshot::Sender<InvocationOutcome>>,
+        terminal: Option<oneshot::Sender<InvocationTerminal>>,
     ) {
         let should_spawn = match self.cancelled_reservations.entry(operation_id) {
             Entry::Vacant(entry) => {
@@ -3184,14 +3248,18 @@ impl RuntimeActor {
                         if committed.outcome == PluginInvocationPublicOutcome::Cancelled =>
                     {
                         if let Some(terminal) = cancelled.terminal.take() {
-                            let _ = terminal.send(InvocationOutcome::Cancelled);
+                            let _ = terminal.send(InvocationTerminal::committed(
+                                committed,
+                                InvocationOutcome::Cancelled,
+                            ));
                         }
                     }
                     Ok(_) | Err(_) => {
                         if let Some(terminal) = cancelled.terminal.take() {
-                            let _ = terminal.send(InvocationOutcome::Failed(
-                                InvocationFailure::AuthorityRejected,
-                            ));
+                            let _ = terminal.send(
+                                InvocationOutcome::Failed(InvocationFailure::AuthorityRejected)
+                                    .into(),
+                            );
                         }
                         self.enter_fenced();
                         self.begin_drain(DrainPurpose::Fenced).await;
@@ -3254,16 +3322,19 @@ impl RuntimeActor {
                     if let Some(mut cancelled) = self.cancelled_reservations.remove(&invocation_id)
                         && let Some(terminal) = cancelled.terminal.take()
                     {
-                        let _ = terminal.send(InvocationOutcome::Replayed(committed));
+                        let _ = terminal.send(InvocationTerminal::Durable {
+                            receipt: committed,
+                            local: None,
+                        });
                     }
                 }
                 Err(_) => {
                     if let Some(mut cancelled) = self.cancelled_reservations.remove(&invocation_id)
                         && let Some(terminal) = cancelled.terminal.take()
                     {
-                        let _ = terminal.send(InvocationOutcome::Failed(
-                            InvocationFailure::AuthorityRejected,
-                        ));
+                        let _ = terminal.send(
+                            InvocationOutcome::Failed(InvocationFailure::AuthorityRejected).into(),
+                        );
                     }
                 }
             }
@@ -3291,6 +3362,14 @@ impl RuntimeActor {
                     record.delivery.expect("durable record retains delivery"),
                     record.terminal.take(),
                 );
+            } else if let Ok(ReservedPluginInvocation::TerminalReplay(receipt)) = result {
+                self.publish_terminal(
+                    &mut record,
+                    InvocationTerminal::Durable {
+                        receipt,
+                        local: Some(InvocationOutcome::Cancelled),
+                    },
+                );
             } else {
                 self.publish_terminal(&mut record, InvocationOutcome::Cancelled);
             }
@@ -3299,7 +3378,13 @@ impl RuntimeActor {
         match result {
             Ok(ReservedPluginInvocation::TerminalReplay(committed)) => {
                 if let Some(mut record) = self.invocations.remove(&invocation_id) {
-                    self.publish_terminal(&mut record, InvocationOutcome::Replayed(committed));
+                    self.publish_terminal(
+                        &mut record,
+                        InvocationTerminal::Durable {
+                            receipt: committed,
+                            local: None,
+                        },
+                    );
                 }
             }
             Ok(ReservedPluginInvocation::Reserved(_))
@@ -3352,7 +3437,10 @@ impl RuntimeActor {
             }
             self.publish_terminal(
                 &mut record,
-                InvocationOutcome::Failed(InvocationFailure::InvalidOutput),
+                InvocationTerminal::committed(
+                    committed,
+                    InvocationOutcome::Failed(InvocationFailure::InvalidOutput),
+                ),
             );
             let plugin_id = record.plugin_id.clone();
             let package_generation = record.package_generation;
@@ -3370,10 +3458,16 @@ impl RuntimeActor {
         }
         match std::mem::replace(&mut record.phase, InvocationPhase::Running) {
             InvocationPhase::Completing(outcome) => {
-                self.publish_terminal(&mut record, outcome);
+                self.publish_terminal(
+                    &mut record,
+                    InvocationTerminal::committed(committed, outcome),
+                );
             }
             InvocationPhase::CompletingFailure { outcome, cause } => {
-                self.publish_terminal(&mut record, outcome);
+                self.publish_terminal(
+                    &mut record,
+                    InvocationTerminal::committed(committed, outcome),
+                );
                 let plugin_id = record.plugin_id.clone();
                 let package_generation = record.package_generation;
                 let activation_epoch = record.activation_epoch;
@@ -4166,7 +4260,7 @@ impl RuntimeActor {
         request: InvocationRequest,
         call: PluginTransientCall,
         cancel_requested: Arc<AtomicBool>,
-        terminal: Option<oneshot::Sender<InvocationOutcome>>,
+        terminal: Option<oneshot::Sender<InvocationTerminal>>,
     ) -> Result<(), PluginRuntimeError> {
         let lifecycle_hook_admitted =
             matches!(&call, PluginTransientCall::Deactivate) && self.is_ordinary_drain();
@@ -4995,9 +5089,14 @@ impl RuntimeActor {
         }
     }
 
-    fn publish_terminal(&mut self, record: &mut InvocationRecord, outcome: InvocationOutcome) {
+    fn publish_terminal(
+        &mut self,
+        record: &mut InvocationRecord,
+        outcome: impl Into<InvocationTerminal>,
+    ) {
+        let outcome = outcome.into();
         if let Some(parent) = record.nested_parent.take() {
-            let reply = match outcome {
+            let reply = match outcome.outcome() {
                 InvocationOutcome::Cancelled => {
                     denied_service_reply(ErrorCode::Cancelled, "service call cancelled")
                 }
@@ -5024,7 +5123,7 @@ impl RuntimeActor {
         } else if let Some(terminal) = record.terminal.take() {
             let _ = terminal.send(outcome);
         } else if let Some(terminal) = record.raw_terminal.take() {
-            let failure = match outcome {
+            let failure = match outcome.outcome() {
                 InvocationOutcome::Failed(failure) => failure,
                 InvocationOutcome::Cancelled => InvocationFailure::SessionLost,
                 InvocationOutcome::Completed(_) | InvocationOutcome::Replayed(_) => {
@@ -5298,7 +5397,8 @@ impl RuntimeActor {
         self.background.abort_all();
         for (_, pending) in self.cancelled_reservations.drain() {
             if let Some(terminal) = pending.terminal {
-                let _ = terminal.send(InvocationOutcome::Failed(InvocationFailure::SessionLost));
+                let _ =
+                    terminal.send(InvocationOutcome::Failed(InvocationFailure::SessionLost).into());
             }
         }
     }

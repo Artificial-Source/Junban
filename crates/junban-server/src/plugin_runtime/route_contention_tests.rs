@@ -101,7 +101,7 @@ impl Operator {
         assert_eq!(receipt["event"]["event_type"], event_type);
         assert_eq!(receipt["event"]["revision"], before + 1);
         // Keep the next queue gate isolated from event-driven activation after this retry.
-        self.state.shutdown_plugin_runtime().await;
+        self.state.shutdown_plugin_runtime().await.unwrap();
     }
 }
 
@@ -161,7 +161,7 @@ async fn operator_invocations_return_the_domain_receipt_with_storage_full() {
             receipt
         );
         assert_eq!(api.revision().await, before + 1);
-        api.state.shutdown_plugin_runtime().await;
+        api.state.shutdown_plugin_runtime().await.unwrap();
     }
 }
 
@@ -212,7 +212,7 @@ async fn refused_changes_after_a_durable_host_fence_can_be_retried() {
             receipt
         );
         assert_eq!(api.revision().await, revision);
-        api.state.shutdown_plugin_runtime().await;
+        let _ = api.state.shutdown_plugin_runtime().await; // This guest deliberately exits during deactivation.
     }
 }
 
@@ -254,7 +254,7 @@ async fn saved_enable_is_not_reported_as_a_refusal_when_runtime_resume_is_busy()
     let plugin = api.state.service.get_installed_plugin(id).await.unwrap();
     assert!(plugin.desired_enabled);
     assert_eq!(plugin.runtime_state, PluginRuntimeState::Active);
-    api.state.shutdown_plugin_runtime().await;
+    api.state.shutdown_plugin_runtime().await.unwrap();
 }
 
 #[tokio::test]
@@ -360,7 +360,7 @@ async fn sibling_plugin_changes_keep_the_committed_operation_when_resume_is_busy
         )
         .await;
     }
-    api.state.shutdown_plugin_runtime().await;
+    api.state.shutdown_plugin_runtime().await.unwrap();
 }
 
 #[tokio::test]
@@ -409,5 +409,5 @@ async fn local_package_install_keeps_the_commit_when_resume_is_busy() {
         EventType::PLUGIN_INSTALLED,
     )
     .await;
-    api.state.shutdown_plugin_runtime().await;
+    api.state.shutdown_plugin_runtime().await.unwrap();
 }

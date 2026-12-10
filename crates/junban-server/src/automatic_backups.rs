@@ -25,7 +25,7 @@ use crate::{ServerState, diagnostics::DiagnosticSeverity};
 /// How long the scheduler waits in each situation.
 #[derive(Clone, Copy)]
 pub(crate) struct Timing {
-    /// Let startup and the first screen load before a backup occupies the database worker.
+    /// Let startup and the first screen load before the backup starts reading the disk.
     startup: Duration,
     /// Longest sleep toward the next day. The timer does not count time the computer
     /// sleeps, and the clock or time zone can change, so the date is checked again.

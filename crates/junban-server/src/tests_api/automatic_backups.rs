@@ -542,7 +542,7 @@ async fn cancelling_deletion_holds_the_lease_and_profile_until_cleanup_finishes(
     waiter.abort();
     assert!(waiter.await.unwrap_err().is_cancelled());
     assert!(context.state.try_acquire_staged_artifact().is_none());
-    let active = context.state.staged_artifact_active.clone();
+    let transfers = Arc::clone(&context.state.transfers);
     let root = context.into_directory();
     let cleanup = TestDirectoryCleanup(Some(root.clone()));
     let profile = root.join("profile");
@@ -552,7 +552,7 @@ async fn cancelling_deletion_holds_the_lease_and_profile_until_cleanup_finishes(
     ));
     release.send(()).unwrap();
     wait_until("the deletion lease to be released", || {
-        !active.load(std::sync::atomic::Ordering::Acquire)
+        !transfers.staged_artifact_active.load(Ordering::Acquire)
     })
     .await;
     wait_until("the deleting job to release the profile", || {

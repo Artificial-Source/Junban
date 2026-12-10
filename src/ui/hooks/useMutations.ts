@@ -6,6 +6,8 @@ import { ApiError, NetworkError, generateOperationId, verifyMutationReceipt } fr
 export const UNCONFIRMED_SAVE =
   "Couldn’t confirm the save. It may have gone through. Check the list before trying again.";
 
+export const BUSY_NOT_SAVED = "Junban is busy, so nothing was saved. Try again in a moment.";
+
 // Keep only a short, conservative portion of the owner's 30-day receipt window.
 const RETAIN_MS = 5 * 60_000;
 const MAX_TRACKED_SAVES = 32;
@@ -67,16 +69,26 @@ type Options = {
   onOutcomeUnknown?: (operationId: string) => void;
 };
 
+/**
+ * Storage turned the write away because its queue stayed full. Nothing ran, so unlike other 5xx
+ * answers this one is safe to retry with a fresh request.
+ */
+export function isBusy(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 503 && error.code === "storage_unavailable";
+}
+
 export function isOutcomeUnknown(error: unknown): boolean {
   return (
     (error instanceof NetworkError && !error.aborted) ||
     (error instanceof ApiError &&
+      !isBusy(error) &&
       (error.status === 408 || (error.status >= 500 && error.code !== "restart_required")))
   );
 }
 
 export function formatMutationError(error: unknown): string {
   if (error instanceof SaveLimitError) return error.message;
+  if (isBusy(error)) return BUSY_NOT_SAVED;
   if (error instanceof ApiError) {
     if (error.status === 401) return "This link no longer works. Ask for a new connection link.";
     if (error.status === 403) return "This connection link doesn’t allow that change.";
@@ -199,8 +211,11 @@ export function useMutations(getAuthority: () => Authority) {
             error.code === "event_reset_required" ||
             error.code === "restart_required");
         const sameOwner = stillCurrent();
+        // A replay refused as busy says nothing about the first attempt, so it stays unconfirmed.
         const ambiguous =
-          isOutcomeUnknown(error) || (error instanceof NetworkError && error.aborted);
+          isOutcomeUnknown(error) ||
+          (error instanceof NetworkError && error.aborted) ||
+          (retry && isBusy(error));
         if (!sameOwner || lostAuthority || !ambiguous) entry.replay = undefined;
         // A refusal of a replay does not prove the original dispatch was refused.
         if (!ambiguous && !retry) {

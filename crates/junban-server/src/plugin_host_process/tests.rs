@@ -73,6 +73,12 @@ pub(super) fn wait_deadline(wait: Wait, deadline: Instant) -> Instant {
         Some((stage, captured)) if stage == wait => {
             if let Some(captured) = captured {
                 let mut ready = [0];
+                let (len, peer) = captured.recv_from(&mut ready).unwrap();
+                assert_eq!((len, ready), (1, *b"r"));
+                captured.connect(peer).unwrap();
+                // The writer has completed. Snapshot everything it actually
+                // sent, including an unexpected extra frame, before expiry.
+                captured.send(b"c").unwrap();
                 assert_eq!(captured.recv(&mut ready).unwrap(), 1);
                 assert_eq!(ready, *b"x");
             }
@@ -86,7 +92,7 @@ pub(super) fn wait_deadline(wait: Wait, deadline: Instant) -> Instant {
 }
 
 #[cfg(unix)]
-fn silent_after_capture(label: &str, startup: &[u8], bytes: usize) -> (Fixture, UdpSocket) {
+fn silent_after_capture(label: &str, startup: &[u8]) -> (Fixture, UdpSocket) {
     let captured = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
     captured.set_read_timeout(Some(PROCESS_WAIT_LIMIT)).unwrap();
     let port = captured.local_addr().unwrap().port();
@@ -94,14 +100,18 @@ fn silent_after_capture(label: &str, startup: &[u8], bytes: usize) -> (Fixture, 
         label,
         &format!(
             r#"exec /usr/bin/python3 -c '
-import socket, sys
+import os, signal, socket, sys
 sys.stdout.buffer.write(bytes({startup:?}))
 sys.stdout.buffer.flush()
-with open("capture.bin", "wb") as capture:
-    capture.write(sys.stdin.buffer.read({bytes}))
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as ready:
-    ready.sendto(b"x", ("127.0.0.1", {port}))
-sys.stdin.buffer.read()
+    ready.connect(("127.0.0.1", {port}))
+    ready.send(b"r")
+    assert ready.recv(1) == b"c"
+    os.set_blocking(0, False)
+    with open("capture.bin", "wb") as capture:
+        capture.write(sys.stdin.buffer.read() or b"")
+    ready.send(b"x")
+signal.pause()
 '
 "#
         ),
@@ -592,7 +602,7 @@ fn exact_hello_uses_controlled_cwd_and_drop_kills_waits_and_joins() {
 #[test]
 fn hello_timeout_sends_only_parent_hello_then_kills_and_reaps() {
     let _guard = process_test_guard();
-    let (fixture, captured) = silent_after_capture("hello-timeout", &[], parent_hello_wire().len());
+    let (fixture, captured) = silent_after_capture("hello-timeout", &[]);
     let result = expire_at(Wait::Header, Some(captured), || {
         PluginHostProcess::connect_for_test(&fixture.executable, session(), test_deadlines())
     });
@@ -759,10 +769,7 @@ fn load_failure_and_wrong_loaded_identity_are_session_fatal() {
 fn compile_timeout_starts_before_load_bytes_and_kills_without_a_correctness_sleep() {
     let _guard = process_test_guard();
     let component = b"compile-timeout-component";
-    let bytes =
-        parent_hello_wire().len() + parent_message_wire(&load_message(0, component.to_vec())).len();
-    let (fixture, captured) =
-        silent_after_capture("compile-timeout", &wire(&hello(SESSION)), bytes);
+    let (fixture, captured) = silent_after_capture("compile-timeout", &wire(&hello(SESSION)));
     let mut process =
         PluginHostProcess::connect_for_test(&fixture.executable, session(), test_deadlines())
             .unwrap();
@@ -822,7 +829,7 @@ fn runtime_header_is_authorized_before_partial_or_stale_body_allocation() {
         .unwrap();
     assert_eq!(header, request);
     assert_eq!(
-        process.receive_body(&header, Instant::now()),
+        process.receive_body(&header, deadline_after(Duration::from_millis(100))),
         Err(PluginHostProcessError::ControlTimeout)
     );
 }
@@ -1198,19 +1205,24 @@ fn runtime_driver_event_drop_wins_paused_graceful_without_an_orphan() {
 
     driver.shutdown().unwrap();
     wait_for_paused_shutdown(&mut gate);
-    // Observe the real Drop transition before allowing the graceful ack.
-    // Own the join here so Drop cannot block this thread from releasing it.
-    let owner = events.driver_handle.take().unwrap();
-    drop(events);
+    // Forward Drop's wake after observing it: the forced state has won, but
+    // Drop still owns the real driver join and cannot return before reap.
+    let (observe, dropping) = mpsc::sync_channel(1);
+    let wake = std::mem::replace(&mut events.wake, observe);
+    let dropper = std::thread::spawn(move || {
+        drop(events);
+        assert_process_absent(pid);
+    });
+    dropping.recv_timeout(PROCESS_WAIT_LIMIT).unwrap();
+    signal_driver(&wake);
     gate.write_all(b"x").unwrap();
-    owner.join().unwrap();
+    dropper.join().unwrap();
 
     assert_eq!(
         shared.terminal_state(),
         RuntimeDriverTerminalState::ForcedClosed
     );
     assert_eq!(shared.queued_body_bytes.load(Ordering::Acquire), 0);
-    assert_process_absent(pid);
     driver.fatal_close().unwrap();
 }
 

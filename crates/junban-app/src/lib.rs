@@ -17,15 +17,15 @@ mod requests;
 mod service;
 
 pub use ai::{
-    AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
-    AiMessageListPage, AiSecretBytes, AiSessionCursor, AiSessionListPage, BindAiCredentialRequest,
-    CancelAiResponseRequest, ClearAiCredentialRequest, ClearAiSessionRequest,
-    CreateAiMemoryRequest, CreateAiSessionRequest, DeleteAiMemoryRequest, DeleteAiSessionRequest,
-    FinishAiResponseRequest, LinkAiSessionMemoryRequest, ListAiMemoriesRequest,
-    ListAiMessagesRequest, ListAiSessionsRequest, PreparedAiResponse, ProposeAiApprovalRequest,
-    RenameAiSessionRequest, ReserveDailyAiResponseRequest, RewriteAiResponseRequest,
-    SelectAiMemoriesRequest, SetAiApprovalStatusRequest, UpdateAiMemoryRequest,
-    UpsertAiMessageRequest, UpsertAiRunStateRequest,
+    AiConfigSnapshot, AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor,
+    AiMemoryListPage, AiMessageListPage, AiSecretBytes, AiSessionCursor, AiSessionListPage,
+    BindAiCredentialRequest, CancelAiResponseRequest, ClearAiCredentialRequest,
+    ClearAiSessionRequest, CreateAiMemoryRequest, CreateAiSessionRequest, DeleteAiMemoryRequest,
+    DeleteAiSessionRequest, FinishAiResponseRequest, LinkAiSessionMemoryRequest,
+    ListAiMemoriesRequest, ListAiMessagesRequest, ListAiSessionsRequest, PreparedAiResponse,
+    ProposeAiApprovalRequest, RenameAiSessionRequest, ReserveDailyAiResponseRequest,
+    RewriteAiResponseRequest, SelectAiMemoriesRequest, SetAiApprovalStatusRequest,
+    UpdateAiMemoryRequest, UpsertAiMessageRequest, UpsertAiRunStateRequest,
 };
 pub use artifact::StagedFile;
 pub use error::{AppError, RepositoryError};

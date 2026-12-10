@@ -22,7 +22,7 @@ use junban_ai::{
     SecretString, builtin_providers, descriptor,
 };
 use junban_app::{
-    AiCredentialBindingTarget, AiSecretBytes, AppError, BindAiCredentialRequest,
+    AiConfigSnapshot, AiCredentialBindingTarget, AiSecretBytes, AppError, BindAiCredentialRequest,
     ClearAiCredentialRequest, ClearAiSessionRequest, CreateAiMemoryRequest, CreateAiSessionRequest,
     DeleteAiMemoryRequest, DeleteAiSessionRequest, ListAiMemoriesRequest, ListAiMessagesRequest,
     ListAiSessionsRequest, RenameAiSessionRequest, UpdateAiMemoryRequest,
@@ -766,18 +766,7 @@ pub async fn put_ai_config(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let patch = payload.into_patch(&current.ai, &current.voice, &request_id)?;
-    let commit_state = state.clone();
-    let commit_request_id = request_id.clone();
-    reconfigure_owned(&state, &request_id, serial, async move {
-        commit_state
-            .service
-            .patch_settings(operation_id, patch)
-            .await
-            .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        load_config_response(&commit_state, &commit_request_id).await
-    })
-    .await
-    .map(Json)
+    save_ai_config(&state, &request_id, serial, operation_id, patch).await
 }
 
 #[utoipa::path(
@@ -827,15 +816,25 @@ pub async fn delete_ai_config(
     patch
         .validate()
         .map_err(|error| validation_error(error, &request_id))?;
+    save_ai_config(&state, &request_id, serial, operation_id, patch).await
+}
+
+async fn save_ai_config(
+    state: &ServerState,
+    request_id: &RequestId,
+    serial: OwnedMutexGuard<()>,
+    operation_id: junban_domain::OperationId,
+    patch: SettingsPatch,
+) -> Result<Json<AiConfigResponse>, ApiError> {
     let commit_state = state.clone();
     let commit_request_id = request_id.clone();
-    reconfigure_owned(&state, &request_id, serial, async move {
-        commit_state
+    reconfigure_owned(state, request_id, serial, async move {
+        let config = commit_state
             .service
-            .patch_settings(operation_id, patch)
+            .patch_ai_config(operation_id, patch)
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        load_config_response(&commit_state, &commit_request_id).await
+        config_response(config, &commit_request_id)
     })
     .await
     .map(Json)
@@ -2120,9 +2119,24 @@ async fn load_config_response(
         .list_ai_secret_metadata()
         .await
         .map_err(|error| ApiError::from_app(error, request_id))?;
+    config_response(
+        AiConfigSnapshot {
+            ai: settings.ai,
+            voice: settings.voice,
+            metadata,
+        },
+        request_id,
+    )
+}
+
+fn config_response(
+    config: AiConfigSnapshot,
+    request_id: &RequestId,
+) -> Result<AiConfigResponse, ApiError> {
     let find = |id: Option<AiCredentialId>| -> Result<Option<AiCredentialMetadataDto>, ApiError> {
         id.map(|id| {
-            metadata
+            config
+                .metadata
                 .iter()
                 .find(|entry| entry.id == id)
                 .cloned()
@@ -2132,12 +2146,12 @@ async fn load_config_response(
         .transpose()
     };
     Ok(AiConfigResponse {
-        ai: (&settings.ai).into(),
-        voice: (&settings.voice).into(),
+        ai: (&config.ai).into(),
+        voice: (&config.voice).into(),
         credentials: AiCredentialBindingsDto {
-            ai_provider: find(settings.ai.credential_id)?,
-            voice_stt: find(settings.voice.stt_credential_id)?,
-            voice_tts: find(settings.voice.tts_credential_id)?,
+            ai_provider: find(config.ai.credential_id)?,
+            voice_stt: find(config.voice.stt_credential_id)?,
+            voice_tts: find(config.voice.tts_credential_id)?,
         },
     })
 }

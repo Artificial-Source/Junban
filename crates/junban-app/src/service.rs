@@ -1400,6 +1400,18 @@ where
             .map_err(AppError::from)
     }
 
+    pub async fn patch_ai_config(
+        &self,
+        operation_id: OperationId,
+        patch: SettingsPatch,
+    ) -> Result<crate::AiConfigSnapshot, AppError> {
+        patch.validate()?;
+        self.repository
+            .patch_ai_config(operation_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
+    }
+
     /// Parse transfer content into a fingerprint-bound import preview.
     pub async fn preview_import(
         &self,
@@ -3550,6 +3562,24 @@ mod tests {
             _: Timestamp,
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("patch_settings")
+        }
+        fn patch_ai_config(
+            &self,
+            _: OperationId,
+            patch: SettingsPatch,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, crate::AiConfigSnapshot> {
+            self.calls.lock().unwrap().push("patch_ai_config");
+            Box::pin(async move {
+                let settings = AppSettings::default_settings()
+                    .apply_patch(&patch)
+                    .map_err(RepositoryError::Validation)?;
+                Ok(crate::AiConfigSnapshot {
+                    ai: settings.ai,
+                    voice: settings.voice,
+                    metadata: Vec::new(),
+                })
+            })
         }
         fn preview_import(
             &self,

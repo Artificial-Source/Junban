@@ -10,8 +10,8 @@ use junban_domain::{
     AI_CONTEXT_MEMORIES_MAX, AI_MEMORY_PAGE_MAX, AI_MESSAGE_PAGE_MAX, AI_SECRET_BYTES_MAX,
     AI_SESSION_PAGE_MAX, AiApprovalId, AiApprovalStatus, AiMemory, AiMemoryId, AiMessage,
     AiMessageContent, AiMessageId, AiMessageRole, AiMessageStatus, AiResponseRewriteKind, AiRunId,
-    AiRunState, AiSecretKind, AiSecretMetadata, AiSession, AiSessionId, AiTurnId, OperationId,
-    TaskId, ValidationError,
+    AiRunState, AiSecretKind, AiSecretMetadata, AiSession, AiSessionId, AiSettings, AiTurnId,
+    OperationId, TaskId, ValidationError, VoiceSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -322,6 +322,14 @@ pub struct ClearAiCredentialRequest {
 pub struct AiCredentialBindResult {
     pub mutation: CommittedMutation,
     pub credential: Option<AiSecretMetadata>,
+}
+
+/// Configuration and presence-only credential information observed by the settings writer.
+#[derive(Debug)]
+pub struct AiConfigSnapshot {
+    pub ai: AiSettings,
+    pub voice: VoiceSettings,
+    pub metadata: Vec<AiSecretMetadata>,
 }
 
 fn validate_ai_page_limit(

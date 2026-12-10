@@ -93,19 +93,24 @@ pub(crate) fn get_settings(connection: &Connection) -> Result<AppSettings, Repos
     Ok(settings)
 }
 
+pub(crate) struct SettingsUpdate {
+    pub settings: AppSettings,
+    pub backup_policy_changed: bool,
+}
+
 pub(crate) fn patch_settings(
     connection: &mut Connection,
     operation_id: OperationId,
     patch: SettingsPatch,
     now: Timestamp,
-) -> Result<(CommittedMutation, bool), RepositoryError> {
+) -> Result<(CommittedMutation, Option<SettingsUpdate>), RepositoryError> {
     let request = canonical_json(&Req::PatchSettings { patch: &patch })?;
-    let mut policy_changed = false;
+    let mut update = None;
     let mutation = mutate(connection, operation_id, request, now, |tx, _| {
         let current = get_settings(tx)?;
         let next = current.apply_patch(&patch).map_err(validation)?;
-        policy_changed = current.automatic_backups != next.automatic_backups;
-        if policy_changed {
+        let backup_policy_changed = current.automatic_backups != next.automatic_backups;
+        if backup_policy_changed {
             tx.execute(
                 "DELETE FROM app_settings WHERE key = ?1",
                 [SKIPPED_BACKUP_DATE],
@@ -125,6 +130,10 @@ pub(crate) fn patch_settings(
                 "settings_json row is missing".to_owned(),
             ));
         }
+        update = Some(SettingsUpdate {
+            settings: next,
+            backup_policy_changed,
+        });
         Ok(MutationEffect {
             event_type: EventType::new(EventType::SETTINGS_UPDATED),
             primary: Some(ResourceRef::settings()),
@@ -138,7 +147,7 @@ pub(crate) fn patch_settings(
             uncomplete_outcome: None,
         })
     })?;
-    Ok((mutation, policy_changed))
+    Ok((mutation, update))
 }
 
 fn bound_credential(

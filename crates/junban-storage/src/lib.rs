@@ -2938,14 +2938,25 @@ impl Repository for SqliteRepository {
         patch: SettingsPatch,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
-        mut_cmd!(
-            self,
-            PatchSettings {
-                operation_id,
-                patch,
-                now
-            }
-        )
+        self.request(move |reply| Command::PatchSettings {
+            operation_id,
+            patch,
+            now,
+            reply: SettingsReply::Mutation(reply),
+        })
+    }
+    fn patch_ai_config(
+        &self,
+        operation_id: OperationId,
+        patch: SettingsPatch,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, junban_app::AiConfigSnapshot> {
+        self.request(move |reply| Command::PatchSettings {
+            operation_id,
+            patch,
+            now,
+            reply: SettingsReply::AiConfig(reply),
+        })
     }
     fn preview_import(
         &self,
@@ -3459,9 +3470,20 @@ impl Repository for SqliteRepository {
     }
 }
 
+fn list_ai_secret_metadata(profile_dir: &Path) -> Result<Vec<AiSecretMetadata>, RepositoryError> {
+    AiSecretStore::load(profile_dir)
+        .map(|store| store.list_metadata())
+        .map_err(|error| RepositoryError::Storage(format!("ai-secrets load failed: {error}")))
+}
+
 type PluginJob = Box<dyn FnOnce(&mut Connection, Option<&PluginPackageStore>) + Send>;
 type PluginQueryJob =
     Box<dyn FnOnce(&Connection, &Path, Option<&mut plugin_query_ops::PluginQueryKeyring>) + Send>;
+
+enum SettingsReply {
+    Mutation(oneshot::Sender<Result<CommittedMutation, RepositoryError>>),
+    AiConfig(oneshot::Sender<Result<junban_app::AiConfigSnapshot, RepositoryError>>),
+}
 
 #[allow(clippy::large_enum_variant)]
 enum Command {
@@ -3939,7 +3961,7 @@ enum Command {
         operation_id: OperationId,
         patch: SettingsPatch,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: SettingsReply,
     },
     PreviewImport {
         format: TransferFormat,
@@ -5211,14 +5233,31 @@ fn run_worker(
                 now,
                 reply,
             } => {
-                let result = settings_ops::patch_settings(connection, operation_id, patch, now)
-                    .map(|(mutation, changed)| {
-                        if changed {
-                            backup_changes.send_replace(());
-                        }
-                        mutation
-                    });
-                let _ = reply.send(result);
+                let result = settings_ops::patch_settings(connection, operation_id, patch, now);
+                if let Ok((_, Some(update))) = &result
+                    && update.backup_policy_changed
+                {
+                    backup_changes.send_replace(());
+                }
+                match reply {
+                    SettingsReply::Mutation(reply) => {
+                        let _ = reply.send(result.map(|(mutation, _)| mutation));
+                    }
+                    SettingsReply::AiConfig(reply) => {
+                        let _ = reply.send(result.and_then(|(_, update)| {
+                            let settings = match update {
+                                Some(update) => update.settings,
+                                // A receipt replay does not run the patch or revert a later change.
+                                None => settings_ops::get_settings(connection)?,
+                            };
+                            Ok(junban_app::AiConfigSnapshot {
+                                ai: settings.ai,
+                                voice: settings.voice,
+                                metadata: list_ai_secret_metadata(&profile_dir)?,
+                            })
+                        }));
+                    }
+                }
             }
             Command::PreviewImport {
                 format,
@@ -5610,12 +5649,7 @@ fn run_worker(
                 ));
             }
             Command::ListAiSecretMetadata { reply } => {
-                let result = AiSecretStore::load(&profile_dir)
-                    .map(|store| store.list_metadata())
-                    .map_err(|error| {
-                        RepositoryError::Storage(format!("ai-secrets load failed: {error}"))
-                    });
-                let _ = reply.send(result);
+                let _ = reply.send(list_ai_secret_metadata(&profile_dir));
             }
             Command::ResolveAiSecret {
                 credential_id,

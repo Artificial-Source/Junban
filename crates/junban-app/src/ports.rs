@@ -605,6 +605,14 @@ pub trait Repository: PluginRepository + PluginQueryRepository + Send + Sync + '
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation>;
 
+    /// Apply the settings patch and project the current AI configuration in the same command.
+    fn patch_ai_config(
+        &self,
+        operation_id: OperationId,
+        patch: SettingsPatch,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, crate::AiConfigSnapshot>;
+
     /// Parse transfer content into a fingerprint-bound import preview.
     fn preview_import(
         &self,

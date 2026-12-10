@@ -19,8 +19,8 @@ use std::{
 
 use junban_plugin_sdk::{
     AuthorityFence, ChildFrame, GUEST_STACK_BYTES, HOST_JUNBAN_VERSION, HOST_PROTOCOL_NAME,
-    HOST_PROTOCOL_VERSION, HOST_RUNTIME_ENTRIES_MAX, HostFailureCode, ParentFrame, ParentMessage,
-    ProtocolIoError, TYPESCRIPT_LINEAR_MEMORY_BYTES, read_parent_body, read_parent_frame,
+    HOST_PROTOCOL_VERSION, HOST_RUNTIME_ENTRIES_MAX, HostFailureCode, ParentBody, ParentFrame,
+    ProtocolIoError, TYPESCRIPT_LINEAR_MEMORY_BYTES, read_admitted_parent_body, read_parent_frame,
     write_child_message,
 };
 use rayon::ThreadPoolBuilder;
@@ -355,8 +355,8 @@ fn run_protocol_loop(
                 return Ok(());
             }
         }
-        let body = read_parent_body(reader, &frame)?;
-        if handle_message(ParentMessage::new(frame, body), state, outbound)? {
+        let body = read_admitted_parent_body(reader, &frame)?;
+        if handle_message(frame, body, state, outbound)? {
             return Ok(());
         }
     }
@@ -436,11 +436,11 @@ fn check_header_before_body(
 }
 
 fn handle_message(
-    message: ParentMessage,
+    frame: ParentFrame,
+    body: ParentBody,
     state: &mut ProtocolState,
     outbound: &mpsc::SyncSender<OutboundMessage>,
 ) -> Result<bool, HostError> {
-    let ParentMessage { frame, body } = message;
     match frame {
         ParentFrame::Hello {
             protocol_name,
@@ -475,6 +475,9 @@ fn handle_message(
             limits,
             ..
         } => {
+            let ParentBody::Raw(component) = body else {
+                unreachable!("a load frame carries its raw component");
+            };
             if state.coordinator.entries.contains_key(&fence.plugin_id) {
                 send_failed(outbound, fence, HostFailureCode::Unavailable)?;
                 return Ok(true);
@@ -490,7 +493,7 @@ fn handle_message(
                 limits: limits.clone(),
             };
             let request = LoadRequest {
-                component: body,
+                component,
                 import_export_fingerprint,
                 runtime_profile,
                 grants,
@@ -530,6 +533,9 @@ fn handle_message(
             permission_hash,
             ..
         } => {
+            let ParentBody::Invocation(request) = body else {
+                unreachable!("an invoke frame carries its decoded request");
+            };
             if !state.loaded_matches(&fence) {
                 send_failed(outbound, fence, HostFailureCode::StaleAuthority)?;
                 return Ok(false);
@@ -554,9 +560,8 @@ fn handle_message(
                         .expect("runtime sender disappeared")
                         .send(RuntimeCommand::Invoke(InvokeRequest {
                             fence: fence.clone(),
-                            kind,
                             mode,
-                            body,
+                            request,
                         }))
                         .is_err()
                     {
@@ -572,13 +577,16 @@ fn handle_message(
                 }
             }
         }
-        ParentFrame::CapabilityReply { ref callback, .. } => {
+        ParentFrame::CapabilityReply { callback, kind, .. } => {
+            let ParentBody::CapabilityReply(reply) = body else {
+                unreachable!("a capability reply carries its decoded reply");
+            };
             let failure_fence = callback.authority();
             let Some(entry) = state.coordinator.entries.get(&callback.plugin_id) else {
                 send_failed(outbound, failure_fence, HostFailureCode::StaleAuthority)?;
                 return Ok(false);
             };
-            let code = match entry.status.route_callback(ParentMessage::new(frame, body)) {
+            let code = match entry.status.route_callback(&callback, kind, reply) {
                 Ok(()) => return Ok(false),
                 Err(CallbackRouteError::Stale) => HostFailureCode::StaleAuthority,
                 Err(CallbackRouteError::Wrong) => HostFailureCode::InvalidFrame,
@@ -652,7 +660,10 @@ fn send_failed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use junban_plugin_sdk::{RuntimeLimits, RuntimeProfile};
+    use junban_plugin_sdk::{
+        InvocationKind, RuntimeLimits, RuntimeProfile, Sha256Digest, canonical_permission_hash,
+        encode_parent_frame, read_child_message,
+    };
 
     #[test]
     fn engine_memory_tuning_matches_the_largest_one_memory_profile() {
@@ -691,5 +702,81 @@ mod tests {
         let engine = build_engine().unwrap();
         assert_eq!(rayon::current_num_threads(), PARALLEL_COMPILATION_WORKERS);
         drop(engine);
+    }
+
+    const SESSION: &str = "00000000-0000-4000-8000-000000000001";
+
+    fn run_frames(frames: &[(ParentFrame, &[u8])]) -> (Result<(), HostError>, Vec<ChildFrame>) {
+        let mut input = Vec::new();
+        for (frame, body) in frames {
+            input.extend(encode_parent_frame(frame).unwrap());
+            input.extend_from_slice(body);
+        }
+        let mut output = Vec::new();
+        let result = run_child(&mut std::io::Cursor::new(input), &mut output);
+        let mut output = std::io::Cursor::new(output);
+        let mut sent = Vec::new();
+        while let Some(message) = read_child_message(&mut output).unwrap() {
+            sent.push(message.frame);
+        }
+        (result, sent)
+    }
+
+    fn hello() -> ParentFrame {
+        ParentFrame::Hello {
+            protocol_name: HOST_PROTOCOL_NAME.into(),
+            protocol_version: HOST_PROTOCOL_VERSION,
+            junban_version: HOST_JUNBAN_VERSION.into(),
+            host_session_id: SESSION.into(),
+        }
+    }
+
+    fn invoke(fence: &AuthorityFence, body: &[u8]) -> ParentFrame {
+        ParentFrame::Invoke {
+            fence: fence.clone(),
+            kind: InvocationKind::Activate,
+            mode: InvocationKind::Activate.mode(),
+            permission_hash: canonical_permission_hash(&[]).unwrap(),
+            request_sha256: Sha256Digest::of(body).into_string(),
+            request_size: u32::try_from(body.len()).unwrap(),
+        }
+    }
+
+    fn fence(plugin_id: &str, host_session_id: &str) -> AuthorityFence {
+        AuthorityFence {
+            plugin_id: plugin_id.into(),
+            package_generation: 1,
+            activation_epoch: 1,
+            host_session_id: host_session_id.into(),
+            invocation_id: "00000000-0000-4000-8000-000000000002".into(),
+        }
+    }
+
+    #[test]
+    fn invocations_for_unloaded_plugins_or_other_sessions_fail_at_the_header_without_reading_the_body()
+     {
+        // The body is not even a JSON document: it is never read, so header
+        // authority still decides the outcome exactly as before.
+        let garbage: &[u8] = b"{ not canonical";
+        for fence in [
+            fence("unloaded-plugin", SESSION),
+            fence("unloaded-plugin", "00000000-0000-4000-8000-0000000000ff"),
+        ] {
+            let (result, sent) = run_frames(&[(hello(), b""), (invoke(&fence, garbage), garbage)]);
+            assert_eq!(result, Ok(()));
+            assert!(
+                matches!(
+                    sent.as_slice(),
+                    [
+                        ChildFrame::Hello { .. },
+                        ChildFrame::Failed {
+                            code: HostFailureCode::StaleAuthority,
+                            ..
+                        }
+                    ]
+                ),
+                "{sent:?}"
+            );
+        }
     }
 }

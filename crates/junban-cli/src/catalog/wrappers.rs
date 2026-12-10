@@ -13,11 +13,6 @@ pub const WRAPPER_WRITE_TOKEN: &str = "write_token";
 pub const WRAPPER_CONFIRM: &str = "confirm";
 pub const WRAPPER_OVERWRITE: &str = "overwrite";
 
-/// Expected confirmation token for a wrapper, when applicable.
-pub fn confirm_field_name() -> &'static str {
-    WRAPPER_CONFIRM
-}
-
 /// Extend a resolved OpenAPI input schema with wrapper-only fields.
 pub fn apply_wrapper_to_schema(
     schema: &mut Value,

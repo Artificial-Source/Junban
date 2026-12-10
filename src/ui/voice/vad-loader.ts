@@ -1,10 +1,8 @@
 /**
  * Lazy VAD loader bridge.
  *
- * Uses the same same-origin worklet/model/ORT asset URLs as
- * `local/engines/load-vad.ts`, but does not import `same-origin-assets.ts`
- * (which also references Whisper/Kokoro ORT paths and would pull those
- * into the AI chat graph). Engine packages stay dynamic-only.
+ * Loads only VAD's same-origin assets, separate from Whisper and Kokoro.
+ * The speech detector package is imported only when the call starts.
  *
  * ORT 1.22+ needs both the content-hashed `.mjs` glue and `.wasm` binary;
  * a directory prefix alone falls back to unhashed same-origin filenames.

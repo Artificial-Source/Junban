@@ -3,7 +3,6 @@
 //! Mutations use the existing one-transaction/one-event/one-receipt path and are
 //! deliberately non-undoable (`undo: None`).
 
-#![allow(dead_code)]
 #![allow(clippy::too_many_arguments)]
 
 use std::collections::HashSet;
@@ -500,7 +499,6 @@ pub(crate) fn clear_ai_session(
     })
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn get_ai_session(
     connection: &Connection,
     session_id: AiSessionId,
@@ -781,7 +779,6 @@ pub(crate) fn get_ai_message(
     build_message(row)
 }
 
-#[allow(dead_code)]
 pub(crate) fn list_ai_messages(
     connection: &Connection,
     session_id: AiSessionId,
@@ -903,7 +900,6 @@ pub(crate) fn create_ai_memory(
     })
 }
 
-#[allow(dead_code)]
 pub(crate) fn update_ai_memory(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -954,7 +950,6 @@ pub(crate) fn update_ai_memory(
     })
 }
 
-#[allow(dead_code)]
 pub(crate) fn delete_ai_memory(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -991,7 +986,6 @@ pub(crate) fn delete_ai_memory(
     })
 }
 
-#[allow(dead_code)]
 pub(crate) fn link_ai_session_memory(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -1038,6 +1032,7 @@ pub(crate) fn link_ai_session_memory(
 ///
 /// Callers create the run in `Running` first. A successful proposal already moves it to
 /// `AwaitingApproval`; callers must not perform a second run-state bind mutation.
+#[cfg(test)]
 pub(crate) fn propose_ai_approval(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -1359,7 +1354,7 @@ fn decision_checkpoint_content(
     Ok(content)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn set_ai_approval_status(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -2428,7 +2423,6 @@ pub(crate) fn finish_ai_response(
     })
 }
 
-#[allow(dead_code)]
 pub(crate) fn get_ai_run_state(
     connection: &Connection,
     run_id: AiRunId,
@@ -4032,6 +4026,7 @@ fn validate_run_approval_binding(
 }
 
 /// True when an operation_undo row exists for this source (AI ops must never create one).
+#[cfg(test)]
 pub(crate) fn has_undo_record(
     connection: &Connection,
     operation_id: OperationId,
@@ -4167,7 +4162,6 @@ fn load_validated_ai_approval(
 }
 
 /// Load and fully validate a tool approval by id.
-#[allow(dead_code)]
 pub(crate) fn get_ai_approval(
     connection: &Connection,
     approval_id: AiApprovalId,

@@ -283,7 +283,6 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
     retry: retryDetail,
   } = useTaskRecord(selectedTaskId);
   const [focusStartTaskId, setFocusStartTaskId] = useState<string | null>(null);
-  const [, setFocusMutationPending] = useState(false);
   const focusMutationPendingRef = useRef(false);
   const multiSelect = useMultiSelect();
   const selectedTaskIdRef = useRef<string | null>(null);
@@ -1491,7 +1490,6 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
           onClose={handleCloseFocusMode}
           onPendingChange={(pending) => {
             focusMutationPendingRef.current = pending;
-            setFocusMutationPending(pending);
           }}
         />
         {settingsOpen && (

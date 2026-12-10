@@ -153,11 +153,3 @@ export function formatTimestampTime(
     hour12: format === "h12",
   });
 }
-
-/** Format the Today header string, e.g. "Jul 23 · Today · Thursday". */
-export function formatTodayHeader(now: Date = new Date()): string {
-  const month = now.toLocaleDateString(undefined, { month: "short" });
-  const day = now.getDate();
-  const weekday = now.toLocaleDateString(undefined, { weekday: "long" });
-  return `${month} ${day} · Today · ${weekday}`;
-}

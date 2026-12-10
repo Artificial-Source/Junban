@@ -4,11 +4,6 @@
  */
 import { useCallback, useState } from "react";
 
-export interface MultiSelectState {
-  selectedIds: Set<string>;
-  lastSelectedId: string | null;
-}
-
 export function useMultiSelect() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);

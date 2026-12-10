@@ -1,8 +1,12 @@
-/**
- * Accessible radio-group segmented control used by Calendar and Stats.
- * Preserves the legacy settings SegmentedControl presentation.
- */
 import { useId } from "react";
+
+export interface SegmentedControlProps<T extends string> {
+  label: string;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}
 
 export function SegmentedControl<T extends string>({
   label,
@@ -10,21 +14,22 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   disabled = false,
-}: {
-  label: string;
-  options: { value: T; label: string }[];
-  value: T;
-  onChange: (value: T) => void;
-  disabled?: boolean;
+  "aria-labelledby": labelledBy,
+  "aria-describedby": describedBy,
+}: SegmentedControlProps<T> & {
+  "aria-labelledby"?: string;
+  "aria-describedby"?: string;
 }) {
   const name = useId();
 
   return (
     <fieldset
       className="inline-flex rounded-lg border border-border bg-surface-secondary p-0.5"
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       disabled={disabled}
     >
-      <legend className="sr-only">{label}</legend>
+      {!labelledBy && <legend className="sr-only">{label}</legend>}
       {options.map((opt) => {
         const optionId = `${name}-${opt.value}`;
         return (

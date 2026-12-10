@@ -8,9 +8,9 @@
 use std::io::{Read, Write};
 
 use crate::{
-    ChildFrame, HOST_FRAME_BYTES_MAX, ParentFrame, SdkError, child_body_len, decode_child_frame,
-    decode_parent_frame, encode_child_frame, encode_parent_frame, parent_body_len,
-    validate_child_body, validate_parent_body,
+    ChildFrame, HOST_FRAME_BYTES_MAX, ParentBody, ParentFrame, SdkError, admit_parent_body,
+    child_body_len, decode_child_frame, decode_parent_frame, encode_child_frame,
+    encode_parent_frame, parent_body_len, validate_child_body, validate_parent_body,
 };
 
 /// One direction-specific parent-to-child protocol message.
@@ -83,6 +83,18 @@ pub fn read_parent_body(
     frame: &ParentFrame,
 ) -> Result<Vec<u8>, ProtocolIoError> {
     read_body(reader, frame, parent_body_len, validate_parent_body)
+}
+
+/// Read the exact body authorized by a previously read parent header, applying
+/// the same admission checks as [`read_parent_body`] but returning the typed
+/// invocation or callback value decoded along the way, so the caller never
+/// decodes the bytes again.
+pub fn read_admitted_parent_body(
+    reader: &mut impl Read,
+    frame: &ParentFrame,
+) -> Result<ParentBody, ProtocolIoError> {
+    let body = read_exact_body(reader, frame, parent_body_len)?;
+    admit_parent_body(frame, body).map_err(|_| ProtocolIoError::Input)
 }
 
 /// Read one complete parent-to-child message. `None` means clean pre-header
@@ -174,10 +186,19 @@ fn read_body<T>(
     body_len: fn(&T) -> Result<usize, SdkError>,
     validate: fn(&T, &[u8]) -> Result<(), SdkError>,
 ) -> Result<Vec<u8>, ProtocolIoError> {
+    let body = read_exact_body(reader, frame, body_len)?;
+    validate(frame, &body).map_err(|_| ProtocolIoError::Input)?;
+    Ok(body)
+}
+
+fn read_exact_body<T>(
+    reader: &mut impl Read,
+    frame: &T,
+    body_len: fn(&T) -> Result<usize, SdkError>,
+) -> Result<Vec<u8>, ProtocolIoError> {
     let body_len = body_len(frame).map_err(|_| ProtocolIoError::Input)?;
     let mut body = vec![0; body_len];
     read_exact_input(reader, &mut body)?;
-    validate(frame, &body).map_err(|_| ProtocolIoError::Input)?;
     Ok(body)
 }
 

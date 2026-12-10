@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use crate::helpers::{validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
-    TASK_COLUMNS, field_activity, insert_new_task, load_project, load_tag, normalize_tag_name,
-    revision_to_i64, storage_error, task_from_row,
+    ProjectNameLookup, TASK_COLUMNS, field_activity, insert_new_task, load_project, load_tag,
+    normalize_tag_name, project_id_named, revision_to_i64, storage_error, task_from_row,
 };
 use crate::tx::{MutationEffect, canonical_json, mutate};
 use crate::{ensure_private_dir, set_private_file_permissions};
@@ -749,8 +749,8 @@ fn ensure_project_named(
     name: &str,
     now: Timestamp,
 ) -> Result<(ProjectId, bool), RepositoryError> {
-    if let Some(id) = crate::rows::project_ids_named(tx, name)?.first() {
-        return Ok((*id, false));
+    if let Some(id) = project_id_named(tx, name, ProjectNameLookup::First)? {
+        return Ok((id, false));
     }
     let entity_name = EntityName::new(name.to_owned()).map_err(validation)?;
     let color = HexColor::new(IMPORT_DEFAULT_COLOR.to_owned()).map_err(validation)?;

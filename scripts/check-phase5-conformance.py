@@ -1358,6 +1358,12 @@ class CliRunner(SurfaceRunner):
         return CallResult(ok=False, value=payload, raw_text=text)
 
 
+def mcp_write_option(binary: Path) -> list[str]:
+    """MCP writes are opt-in. Paired runs also start builds that predate the option."""
+    usage = subprocess.run([str(binary), "--help"], capture_output=True, text=True, check=True)
+    return ["--allow-writes"] if "--allow-writes" in usage.stdout else []
+
+
 class McpRunner(SurfaceRunner):
     name = "mcp"
 
@@ -1385,6 +1391,7 @@ class McpRunner(SurfaceRunner):
                 "--credential-file",
                 str(credential_file),
                 *(["--export-dir", str(export_dir)] if EVIDENCE_PHASE == "current" else []),
+                *mcp_write_option(binaries.mcp),
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -2633,7 +2640,7 @@ def run_self_check() -> int:
 
 
 def default_evidence_path(repo: Path, mode: str) -> Path:
-    return repo / "goals" / "rust-rewrite" / "evidence" / AUTHORITIES[mode][2]
+    return repo / "docs" / "rust-rewrite" / "evidence" / AUTHORITIES[mode][2]
 
 
 def apply_authority(mode: str) -> None:

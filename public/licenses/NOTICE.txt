@@ -1,5 +1,15 @@
-Junban: third-party voice software and data
-=========================================
+Junban: third-party voice software, data and fonts
+================================================
+
+Outfit (Copyright 2021 The Outfit Project Authors, SIL Open Font License 1.1)
+-----------------------------------------------------------------------------
+The interface font is served from the same origin as a Latin and Latin Extended
+subset of the Outfit variable font, weights 300 to 700. The complete licence is in
+OFL-Outfit.txt. The source file and its digest are in sources.json; the subsetting
+recipe is scripts/build-outfit-font.py. The font is not sold on its own.
+
+Voice software and data
+-----------------------
 
 The hosted application and native packages include an American English
 pronunciation dictionary derived from CMUdict (Carnegie Mellon University,

@@ -309,3 +309,20 @@ test.describe("phone", () => {
     await expect(add).toBeFocused();
   });
 });
+
+test("the design font ships with the app and loads from its own origin", async ({ page }) => {
+  await connect(page);
+  await expect(taskComposer(page)).toBeVisible();
+  const faces = await page.evaluate(async () =>
+    (await document.fonts.load('600 16px "Outfit"', "Aa")).map((face) => ({
+      family: face.family.replaceAll('"', ""),
+      status: face.status,
+    })),
+  );
+  expect(faces).toEqual([{ family: "Outfit", status: "loaded" }]);
+
+  const preload = await page.locator('link[rel="preload"][as="font"]').getAttribute("href");
+  const font = await page.request.get(new URL(preload!, server.baseUrl).href);
+  expect(font.headers()["content-type"]).toBe("font/woff2");
+  expect(font.headers()["cache-control"]).toContain("immutable");
+});

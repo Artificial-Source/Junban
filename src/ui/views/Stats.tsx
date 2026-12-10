@@ -15,6 +15,7 @@ import {
   statsPeriodRange,
   weekStartMonday,
 } from "./statsPeriods";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 function formatDecimalHours(minutes: number) {
   return `${(minutes / 60).toFixed(1)}h`;
@@ -56,7 +57,9 @@ export function Stats() {
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <BarChart3 size={24} className="text-accent-foreground" />
-        <h1 className="text-xl font-bold text-on-surface md:text-2xl">Productivity</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl font-bold text-on-surface md:text-2xl">
+          Productivity
+        </h1>
       </div>
 
       {error && (

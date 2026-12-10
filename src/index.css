@@ -3,10 +3,23 @@
 @import "./ui/themes/dark.css";
 @import "./ui/themes/nord.css";
 
+/* Outfit is the design font and the default appearance; the file ships with the app (font-src 'self').
+   Weights 300-700 cover everything the interface uses. Keep the range in step with scripts/build-outfit-font.py. */
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("./fonts/outfit-latin-variable.woff2") format("woff2");
+  unicode-range:
+    U+0000-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1EFF, U+2000-206F, U+20A0-20C0, U+2113,
+    U+2122, U+2191, U+2193, U+2212, U+2215, U+2C60-2C7F, U+A720-A7FF, U+FEFF, U+FFFD;
+}
+
 @theme {
-  /* The approved interface renders with the legacy runtime's system fallbacks. */
-  --font-sans: ui-sans-serif, system-ui, sans-serif;
-  --font-heading: ui-sans-serif, system-ui, sans-serif;
+  /* The stack for the default appearance, so first paint never shows another font before the saved choice loads. */
+  --font-sans: "Outfit", "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Outfit", "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, monospace;
 }
 
@@ -37,15 +50,16 @@
     font-family: var(--font-heading);
   }
 
-  /* Server-confirmed appearance density / type scale (Phase 4 settings). */
+  /* Server-confirmed appearance density / type scale (Phase 4 settings).
+     Percentages scale the reader's browser font size instead of replacing it. */
   html[data-font-size="small"] {
-    font-size: 14px;
+    font-size: 87.5%;
   }
   html[data-font-size="medium"] {
-    font-size: 16px;
+    font-size: 100%;
   }
   html[data-font-size="large"] {
-    font-size: 18px;
+    font-size: 112.5%;
   }
   html[data-density="compact"] {
     --junban-row-pad-y: 0.25rem;
@@ -61,11 +75,7 @@
     padding-block: var(--junban-row-pad-y, 0.5rem);
   }
 
-  /* Local-only stacks: no font fetch or runtime dependency is introduced. */
-  html[data-font-family="outfit"] {
-    --font-sans: "Outfit", "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-    --font-heading: "Outfit", "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-  }
+  /* Alternative stacks use installed fonts only; Outfit is the @theme default above. */
   html[data-font-family="inter"] {
     --font-sans: "Inter", "Segoe UI", "Helvetica Neue", ui-sans-serif, system-ui, sans-serif;
     --font-heading: "Inter", "Segoe UI", "Helvetica Neue", ui-sans-serif, system-ui, sans-serif;
@@ -135,7 +145,7 @@
     color: inherit;
   }
 
-  button:is(.text-surface, .text-on-accent, .text-on-accent-action) {
+  button:is(.text-surface, .text-on-accent, .text-on-accent-action, .text-on-error) {
     color: ButtonText;
     background-color: ButtonFace;
     border: 1px solid currentColor;

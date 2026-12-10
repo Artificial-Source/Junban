@@ -27,6 +27,11 @@ describe("currentTaskRow", () => {
     expect(currentTaskRow(main, get("a"))).toBe(get("a"));
   });
 
+  it("does not mistake the list container for the only row's control", () => {
+    mount(`<div><button id="a" data-task-focus-control></button></div>`);
+    expect(currentTaskRow(main, main)).toBeNull();
+  });
+
   it("does not guess a row for a control outside every row", () => {
     const get = mount(`
       <button id="toolbar"></button>
@@ -34,6 +39,7 @@ describe("currentTaskRow", () => {
       <li><button id="b" data-task-focus-control></button></li></ul>`);
     expect(currentTaskRow(main, get("toolbar"))).toBeNull();
     expect(currentTaskRow(main, document.body)).toBeNull();
+    expect(currentTaskRow(main, main)).toBeNull();
     expect(currentTaskRow(main, null)).toBeNull();
   });
 });

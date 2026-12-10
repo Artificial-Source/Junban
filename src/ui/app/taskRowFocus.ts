@@ -6,7 +6,7 @@ export const TASK_FOCUS_CONTROL = "[data-task-focus-control]";
  * focus is not inside exactly one task row.
  */
 export function currentTaskRow(root: HTMLElement, active: Element | null): Element | null {
-  if (!active || !root.contains(active)) return null;
+  if (!active || active === root || !root.contains(active)) return null;
   const own = active.closest(TASK_FOCUS_CONTROL);
   if (own) return own;
   for (let el = active.parentElement; el && el !== root; el = el.parentElement) {

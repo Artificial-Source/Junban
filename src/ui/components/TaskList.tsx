@@ -133,6 +133,19 @@ export function TaskList({
     dragOverIdRef.current = id;
   }, []);
 
+  const [announcement, setAnnouncement] = useState("");
+  const taskTitle = useCallback(
+    (id: string) => tasks.find((task) => task.id === id)?.title ?? "Task",
+    [tasks],
+  );
+  const reorder = useCallback(
+    async (ids: string[], id: string) => {
+      if (!onReorder || !(await onReorder(ids))) return;
+      setAnnouncement(`Moved ${taskTitle(id)} to position ${ids.indexOf(id) + 1} of ${ids.length}`);
+    },
+    [onReorder, taskTitle],
+  );
+
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault();
@@ -149,12 +162,12 @@ export function TaskList({
 
       ids.splice(fromIdx, 1);
       ids.splice(toIdx, 0, draggingIdCopy);
-      void onReorder(ids);
+      void reorder(ids, draggingIdCopy);
     },
-    [draggingId, tasks, onReorder],
+    [draggingId, tasks, onReorder, reorder],
   );
 
-  /** Keyboard path for the same sibling permutation as pointer reorder. */
+  /** Keyboard and menu path for the same sibling permutation as pointer reorder. */
   const handleKeyboardMove = useCallback(
     (id: string, direction: "up" | "down") => {
       if (!onReorder) return;
@@ -162,12 +175,15 @@ export function TaskList({
       const fromIdx = ids.indexOf(id);
       if (fromIdx === -1) return;
       const toIdx = direction === "up" ? fromIdx - 1 : fromIdx + 1;
-      if (toIdx < 0 || toIdx >= ids.length) return;
+      if (toIdx < 0 || toIdx >= ids.length) {
+        setAnnouncement(`${taskTitle(id)} is already ${direction === "up" ? "first" : "last"}`);
+        return;
+      }
       ids.splice(fromIdx, 1);
       ids.splice(toIdx, 0, id);
-      void onReorder(ids);
+      void reorder(ids, id);
     },
-    [tasks, onReorder],
+    [tasks, onReorder, reorder, taskTitle],
   );
 
   const orderedIds = useMemo(() => tasks.map((t) => t.id), [tasks]);
@@ -190,38 +206,43 @@ export function TaskList({
     : undefined;
 
   return (
-    <ul aria-label="Tasks" className="space-y-0" onDragOver={(e) => e.preventDefault()}>
-      {tasks.map((task) => (
-        <li
-          key={task.id}
-          onDragOver={(e) => handleDragOver(e, task.id)}
-          onDrop={handleDrop}
-          onDragEnd={() => {
-            setDraggingId(null);
-            dragOverIdRef.current = null;
-          }}
-          className={draggingId === task.id ? "opacity-30" : ""}
-        >
-          <TaskItem
-            task={task}
-            onToggle={onToggle}
-            onSelect={onSelect}
-            isSelected={selectedTaskId === task.id}
-            isMultiSelected={selectedTaskIds?.has(task.id) ?? false}
-            onMultiSelect={handleItemMultiSelect}
-            todayKey={todayKey}
-            projectName={projectName?.(task.id)}
-            projectColor={projectColor?.(task.id)}
-            tagMap={tagMap}
-            depth={depthById.get(task.id) ?? 0}
-            onIndent={onIndent}
-            onOutdent={onOutdent}
-            onMove={onReorder ? handleKeyboardMove : undefined}
-            showDragHandle={!!onReorder || !!(onIndent || onOutdent)}
-            onDragStart={onReorder ? handleDragStart : undefined}
-          />
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul aria-label="Tasks" className="space-y-0" onDragOver={(e) => e.preventDefault()}>
+        {tasks.map((task) => (
+          <li
+            key={task.id}
+            onDragOver={(e) => handleDragOver(e, task.id)}
+            onDrop={handleDrop}
+            onDragEnd={() => {
+              setDraggingId(null);
+              dragOverIdRef.current = null;
+            }}
+            className={draggingId === task.id ? "opacity-30" : ""}
+          >
+            <TaskItem
+              task={task}
+              onToggle={onToggle}
+              onSelect={onSelect}
+              isSelected={selectedTaskId === task.id}
+              isMultiSelected={selectedTaskIds?.has(task.id) ?? false}
+              onMultiSelect={handleItemMultiSelect}
+              todayKey={todayKey}
+              projectName={projectName?.(task.id)}
+              projectColor={projectColor?.(task.id)}
+              tagMap={tagMap}
+              depth={depthById.get(task.id) ?? 0}
+              onIndent={onIndent}
+              onOutdent={onOutdent}
+              onMove={onReorder ? handleKeyboardMove : undefined}
+              showDragHandle={!!onReorder || !!(onIndent || onOutdent)}
+              onDragStart={onReorder ? handleDragStart : undefined}
+            />
+          </li>
+        ))}
+      </ul>
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+    </>
   );
 }

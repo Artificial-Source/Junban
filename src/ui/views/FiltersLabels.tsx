@@ -20,6 +20,7 @@ import { TemplatesSection } from "../components/TemplatesSection";
 import { taskListParamsFromParsedFilter } from "../lib/filterQueryParams";
 import { isVisualFixture } from "../lib/visualFixture";
 import type { AppRoute } from "../hooks/useRouting";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface FiltersLabelsProps {
   onSelectTask: (id: string) => void;
@@ -137,7 +138,10 @@ function FilterManager({
           <ArrowLeft size={16} />
           Filters &amp; Labels
         </button>
-        <h1 className="mb-4 flex items-center gap-2 text-xl font-bold text-on-surface md:text-2xl">
+        <h1
+          id={VIEW_HEADING_ID}
+          className="mb-4 flex items-center gap-2 text-xl font-bold text-on-surface md:text-2xl"
+        >
           <Hash size={22} aria-hidden="true" />
           {tag?.name ?? "Label not found"}
         </h1>
@@ -159,7 +163,9 @@ function FilterManager({
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <SlidersHorizontal size={24} className="text-accent-foreground" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Filters & Labels</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Filters & Labels
+        </h1>
       </div>
 
       {/* Query bar */}
@@ -378,7 +384,7 @@ function TagRow({
       <button
         onClick={onDelete}
         aria-label={`Delete tag ${tag.name}`}
-        className="text-on-surface-muted hover:text-error transition-colors"
+        className="-m-[5px] flex size-6 shrink-0 items-center justify-center rounded text-on-surface-muted hover:text-error transition-colors"
       >
         <Trash2 size={14} />
       </button>

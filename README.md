@@ -1,44 +1,107 @@
 # Junban
 
-Junban is a task planner that keeps your tasks on the computer running it. Capture a task in a sentence and plan your day without an account.
+**A local-first task manager. Your tasks live in one SQLite file on your own computer. No account, no cloud.**
 
-![Today shows five Community garden tasks due December 2, including “Confirm pickup with the tool library.”](docs/images/today.png)
+[![CI](https://github.com/Artificial-Source/Junban/actions/workflows/ci.yml/badge.svg)](https://github.com/Artificial-Source/Junban/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Install and open Junban](docs/setup.md) · [Plan your first day](docs/user-guide.md) · [Back up or restore](docs/backup-restore.md)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/today-dark.png">
+  <img src="docs/images/today-light.png" alt="Junban's Today view: an overdue task, six tasks due today with priority colors, and the Community garden, Home and Website refresh projects in the sidebar.">
+</picture>
 
-## Try it locally
+## Why Junban
 
-Already have a desktop test package from the maintainer? Follow [Open a desktop package](docs/setup.md#open-a-desktop-package). There is no public installer or production update feed. To use a browser instead, follow [Run the hosted server](docs/setup.md#run-the-hosted-server) from the reviewed source revision. It covers the build, private browser connection, shutdown and reopening the same workspace. To use the same tasks on another device, see [private access over Tailnet](docs/setup.md#use-over-tailnet).
+- **Your data is a file you own.** Tasks and settings are stored in a single SQLite database on the computer running Junban. Backups are one `.junban-backup` file that you can check before restoring.
+- **A small Rust core.** The server, storage, CLI, assistant connector and plugin host are Rust. Node is used only to build the interface.
+- **Your devices, one copy.** Use the desktop app, or open Junban in a browser on your phone and other computers through your private [Tailscale](https://tailscale.com) network (Tailnet). They all talk to the one computer that holds your tasks.
+- **Works with your terminal and AI assistants.** A `junban` command line and an [MCP](https://modelcontextprotocol.io) server for assistants such as Claude Desktop or Codex. Assistants get a read-only key and can change nothing until you turn writes on. Revoke the key whenever you like.
+- **Sandboxed plugins.** Plugins run in a separate WebAssembly sandbox and get only the permissions you approve.
+- **AI and voice are optional and off by default.** Use a local model (Ollama, LM Studio) or a cloud provider you choose, or none at all.
 
-### Try one task and one backup
+## Features
 
-1. In **Today**, type `Return library books tomorrow p2`. Check the due date and **P2** in the preview, then add the task.
-2. Find it in **Upcoming**: a task due tomorrow isn't due today. Complete it, then choose **Undo** to put it back. Projects, boards, time blocks and weekly reviews are there when you need them.
-3. Open **Settings → Data → Create backup**. Choose **Check a backup…** and select the downloaded file. Checking it does not replace any data. Restoring is a separate action that replaces your tasks and settings and requires a restart.
+- **Type tasks naturally.** `Return library books tomorrow p2` sets the date and priority, and you see a preview before saving.
+- **Plan your day.** Today, Inbox, Upcoming, a Calendar (day, week, month), plus Plan My Day, End of Day and Weekly Review.
+- **Organize.** Projects with sections and a Board, subtasks, tags, notes, repeating tasks and reminders.
+- **Block out time.** Timeblocking with Auto-schedule (no AI needed) and a Focus timer.
+- **Stay safe.** Undo after completing a task, a daily automatic backup, backups you can check without restoring, and import/export as JSON, CSV or Markdown (Todoist JSON import too).
+- **Make it yours.** Light, dark and Nord themes with your choice of accent color, keyboard shortcuts, and a Quick Capture window on desktop.
 
-## Connect an AI assistant
+<table>
+  <tr>
+    <th>Project board</th>
+    <th>Timeblocking</th>
+    <th>Calendar</th>
+  </tr>
+  <tr>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
+        <img src="docs/images/board-light.png" alt="The Community garden project as a board with No Section, Planning, In progress and Waiting columns.">
+      </picture>
+    </td>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/timeblocking-dark.png">
+        <img src="docs/images/timeblocking-light.png" alt="Timeblocking for one day: tasks to schedule on the left, and blocks for a volunteer call, writing, lunch and errands on the right.">
+      </picture>
+    </td>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/calendar-dark.png">
+        <img src="docs/images/calendar-light.png" alt="The Calendar week view with tasks on each day, labelled by project.">
+      </picture>
+    </td>
+  </tr>
+</table>
 
-Start with a read-only request: **“Show me what's due today, including anything overdue. Don't change any tasks.”** Configure your assistant with the [MCP server and a scoped read credential](docs/mcp.md#explicit-server--scoped-credential), not the browser's connection link. The `junban://today` resource includes pending tasks due today **or earlier**. The [CLI](docs/cli.md) talks to the same core.
+## Get started
 
-## Build a plugin
+> **Status: early and pre-release.** There is no public installer or automatic update yet. Desktop test packages for Linux, macOS and Windows come from the maintainer and are not code-signed. Track progress in the [documentation](docs/README.md).
 
-Give a coding assistant the [plugin authoring guide and copy-paste prompt](docs/plugin-authoring-for-ai.md). Try: **“Make a read-only panel showing how many tasks I completed this week. Test it on a disposable profile and show me which permissions it needs.”** Build the matching plugin host alongside the server as described in [hosted setup](docs/setup.md#run-the-hosted-server). You inspect the signed package, verify its signer independently, and decide whether to install, grant, and enable it. Signing does not mean a plugin is safe. See [plugin installation and permissions](docs/plugins.md).
+**Desktop app.** If the maintainer gave you a test package, follow [Open a desktop package](docs/setup.md#open-a-desktop-package).
 
-## What stays on my computer?
+**In a browser, from source.** Install the [build tools](CONTRIBUTING.md#development-requirements) (Rust, Node and pnpm), then:
 
-| When you use…         | What happens                                                                                                                                                                       |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tasks and settings    | The local Rust server writes one SQLite profile. Remote access is optional and connects to that server; it doesn't create offline replicas. [Architecture](docs/architecture.md)   |
-| An external assistant | Its [MCP credential](docs/mcp.md) limits what it can read or change. Data the assistant reads may go to its provider.                                                              |
-| Built-in AI or voice  | Cloud features send data to the provider you configure. Browser speech may use a vendor service; local voice needs an initial model download. [AI and voice](docs/ai-and-voice.md) |
-| A plugin              | A separate sandbox runs its component on demand. It gets only the [permissions you grant](docs/plugins.md). You don't need the plugin host to add your first task.                 |
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+cargo build --locked --release -p junban-server --bin junban-server
+./target/release/junban-server --data-dir ./data --web-dir ./dist
+```
 
-## Resource use
+Open `http://127.0.0.1:4219/#access_token=TOKEN`, replacing `TOKEN` with the contents of `data/access-token`. On Linux you can also [install it as a managed service](docs/setup.md#install-a-managed-browser-workspace-on-linux) with `junban-web start` and `stop` commands.
 
-On December 3, 2026, the optimized hosted server ([Rust sources at `1e83ff3`](https://github.com/Artificial-Source/Junban/tree/1e83ff334adc02dafb7336cf9def2faafa89ae72/crates)) used **9.86 MiB warm** (median) and **10.50 MiB peak** (maximum) across five runs of the 100-task workload on Linux with an Intel Core i9-10850K. The measurement covers the server’s cgroup, not the browser or desktop app. The 24 MiB warm and 32 MiB peak figures are **budgets**, not measurements. See the [five samples and build fingerprint for that run](https://github.com/Artificial-Source/Junban/blob/af0cc8346249a850c60afc5c0e9f50882b6352c1/goals/rust-rewrite/evidence/product-measurements/hosted-candidate.json) and [measurement protocol](docs/performance.md).
+**On your phone or another computer.** Restart the server with `--host your-machine.your-tailnet.ts.net`, then run `tailscale serve --bg http://127.0.0.1:4219`. Never use Tailscale Funnel, which is public. See [Use over Tailnet](docs/setup.md#use-over-tailnet).
 
-## Join the project
+**From the terminal.**
 
-Junban’s own code is [MIT licensed](LICENSE). Third-party code and assets retain their own licenses; consult the [packaging and release guide](CONTRIBUTING.md#packaging-and-release) before distributing a build.
+```sh
+cargo build --locked --release -p junban-cli
+./target/release/junban --data-dir ./data task add "Return library books"
+./target/release/junban --data-dir ./data task list
+```
 
-Start with [contributing](CONTRIBUTING.md), the [documentation index](docs/README.md), or the [agent instructions](AGENTS.md). For a security concern, use the [private reporting process](SECURITY.md), not a public issue. The [engineering plan and evidence](goals/rust-rewrite/execplan.md) track what's been demonstrated on each platform.
+**With an AI assistant.** Build `junban-mcp` and create a read-only key, then point your assistant (Claude Desktop, Codex or another MCP client) at `junban-mcp` with that key file. The assistant cannot change anything until you also [turn writes on](docs/mcp.md#let-the-assistant-make-changes). See [Connect an assistant](docs/mcp.md).
+
+```sh
+cargo build --locked --release -p junban-cli -p junban-mcp
+./target/release/junban --data-dir ./data auth create --name assistant --scope read --write-token /absolute/private/assistant.token
+```
+
+## Privacy and security
+
+- Your tasks stay in one SQLite file on the computer running Junban. There's no account and no sync service.
+- The server listens only on this computer by default, and every data request needs a token. Access from other devices is opt-in, through your own Tailnet.
+- An assistant can only read until you [turn writes on](docs/mcp.md#let-the-assistant-make-changes), and plugins get only the permissions you approve. AI and voice send data only to a provider you choose. Report vulnerabilities [privately](SECURITY.md).
+
+## Memory use
+
+On 3 December 2026, the optimized Junban server used **9.86 MiB** of memory (median of five runs, measured as warm cgroup memory, with a 100-task workload on Linux and an Intel Core i9-10850K). That figure excludes the browser and the desktop window. In an earlier empty-workspace test (July 2026), the previous Node.js version of Junban used 179.25 MiB. See the [measurements](https://github.com/Artificial-Source/Junban/blob/a2017cceddda684e32d5d4adc81337e5d8fc3e94/goals/rust-rewrite/evidence/product-measurements/summary.md), the [earlier baseline](https://github.com/Artificial-Source/Junban/blob/a2017cceddda684e32d5d4adc81337e5d8fc3e94/goals/rust-rewrite/evidence/baseline-memory.md) and the [method](docs/performance.md).
+
+## Learn more
+
+- **Use it:** [Setup](docs/setup.md) · [Plan your first day](docs/user-guide.md) · [Back up and restore](docs/backup-restore.md) · [CLI](docs/cli.md) · [Assistants (MCP)](docs/mcp.md) · [Plugins](docs/plugins.md) · [AI and voice](docs/ai-and-voice.md)
+- **Build it:** [Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Security model](docs/security.md) · [All docs](docs/README.md)
+- **License:** Junban's own code is [MIT](LICENSE). Third-party code and assets keep their own licenses.

@@ -4897,16 +4897,16 @@ async fn bounded_worker_queue_retains_only_metadata_for_concurrent_maximum_packa
     #[cfg(target_os = "linux")]
     assert!(resident_kib().saturating_sub(resident_before) < 64 * 1_024);
 
-    let rejected = stage_sparse_package(package_len);
-    let rejected_path = rejected.path().to_path_buf();
-    let mut rejected_future = repo.publish_plugin_package(rejected);
+    // A full queue makes the next caller wait; abandoning it deletes its stage.
+    let waiting = stage_sparse_package(package_len);
+    let waiting_path = waiting.path().to_path_buf();
+    let mut waiting_future = repo.publish_plugin_package(waiting);
     assert!(matches!(
-        rejected_future.as_mut().poll(&mut context),
-        Poll::Ready(Err(RepositoryError::Storage(message)))
-            if message == "database worker queue is full"
+        waiting_future.as_mut().poll(&mut context),
+        Poll::Pending
     ));
-    drop(rejected_future);
-    assert!(!rejected_path.exists());
+    drop(waiting_future);
+    assert!(!waiting_path.exists());
 
     queued.drain(..crate::WORKER_QUEUE_CAPACITY / 2);
     release_sender.send(()).unwrap();

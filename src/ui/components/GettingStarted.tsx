@@ -2,7 +2,7 @@ import { SettingsStatusBanner } from "../views/settings/settingsComponents";
 import { useSettingsSave } from "../views/settings/useSettingsSave";
 import { WorkspaceSetup } from "./WorkspaceSetup";
 
-const EXAMPLES = ["Return library books tomorrow p2", "Water herbs every:weekly"];
+const EXAMPLES = ["Return library books tomorrow p2", "Water herbs every week"];
 
 interface GettingStartedProps {
   onChooseExample: (text: string) => void;

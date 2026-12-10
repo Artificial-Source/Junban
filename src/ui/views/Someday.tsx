@@ -9,6 +9,7 @@ import { TaskPagination } from "../components/TaskList";
 import { useTaskMenu } from "../hooks/useTaskMenu";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface SomedayProps {
   onSelectTask: (id: string) => void;
@@ -33,7 +34,9 @@ export function Someday({ onSelectTask }: SomedayProps) {
       <div>
         <div className="flex items-center gap-3 mb-4 md:mb-6">
           <Lightbulb size={24} className="text-warning" />
-          <h1 className="text-xl md:text-2xl font-bold text-on-surface">Someday / Maybe</h1>
+          <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+            Someday / Maybe
+          </h1>
         </div>
         <p className="text-sm text-on-surface-muted" role="status">
           Loading…
@@ -60,7 +63,9 @@ export function Someday({ onSelectTask }: SomedayProps) {
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <Lightbulb size={24} className="text-warning" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Someday / Maybe</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Someday / Maybe
+        </h1>
       </div>
 
       {somedayTasks.length === 0 ? (

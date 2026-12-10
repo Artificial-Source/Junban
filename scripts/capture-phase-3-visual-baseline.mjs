@@ -30,7 +30,7 @@ const LEGACY_ROOT =
   process.env.JUNBAN_LEGACY_ROOT ?? path.resolve(REPO_ROOT, "..", "Junban-legacy");
 const OUT_DIR =
   process.env.PHASE3_VISUAL_OUT ??
-  path.join(REPO_ROOT, "goals/rust-rewrite/evidence/phase-3-visual-baseline");
+  path.join(REPO_ROOT, "docs/rust-rewrite/evidence/phase-3-visual-baseline");
 const EXPECTED_LEGACY_COMMIT = "5e2b2b5adc865f401843c5030285293c5fabccc5";
 
 const REQUIRED_PNGS = [

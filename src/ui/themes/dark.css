@@ -21,25 +21,33 @@
   --color-warning: #ffd60a;
   --color-on-warning: #0a0a0a;
   --color-error: #ff453a;
+  --color-error-hover: #ff584e;
+  --color-on-error: #0a0a0a;
+  --color-info: #0a84ff;
   --text-color-success: #68e185;
   --text-color-warning: #ffe26b;
   --text-color-error: #ff8c86;
+  --text-color-info: #64b5ff;
   --color-priority-1: #ff453a;
   --color-priority-2: #ff9f0a;
   --color-priority-3: #bf5af2;
   --color-priority-4: #585858;
-  --color-glass: rgba(10, 10, 10, 0.7);
-  --color-glass-border: rgba(255, 255, 255, 0.06);
+  --text-color-priority-1: #ff453a;
+  --text-color-priority-2: #ff9f0a;
+  --text-color-priority-3: #c35ef6;
+  --text-color-priority-4: #878787;
 }
 
+/* Lightness is fixed per token so text contrast stays predictable; chroma follows the chosen accent,
+   so a vivid swatch stays vivid. The browser clips colours that fall outside sRGB. */
 @supports (color: oklch(from red l c h)) {
   .dark {
-    --color-accent-hover: oklch(from var(--color-accent) 0.84 0.12 h);
-    --color-accent-action: oklch(from var(--color-accent) 0.78 0.12 h);
-    --color-accent-action-hover: oklch(from var(--color-accent) 0.84 0.12 h);
-    --color-accent-foreground: oklch(from var(--color-accent) 0.8 0.12 h);
-    --color-accent-foreground-hover: oklch(from var(--color-accent) 0.88 0.1 h);
-    --color-focus: oklch(from var(--color-accent) 0.8 0.12 h);
+    --color-accent-hover: oklch(from var(--color-accent) 0.84 c h);
+    --color-accent-action: oklch(from var(--color-accent) 0.78 c h);
+    --color-accent-action-hover: oklch(from var(--color-accent) 0.84 c h);
+    --color-accent-foreground: oklch(from var(--color-accent) 0.8 c h);
+    --color-accent-foreground-hover: oklch(from var(--color-accent) 0.88 c h);
+    --color-focus: oklch(from var(--color-accent) 0.8 c h);
     --color-on-accent: #0a0a0a;
     --color-on-accent-action: #0a0a0a;
   }

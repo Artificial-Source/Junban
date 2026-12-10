@@ -1,15 +1,18 @@
 import { AlertTriangle, Calendar, ChevronDown, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { TaskDto } from "../api/client";
 import { formatDate } from "../lib/dates";
 import { useTaskMenu } from "../hooks/useTaskMenu";
+import { useTaskMutations } from "../hooks/useTaskMutations";
 import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
+import { TaskMoreButton } from "./TaskMoreButton";
 
 interface OverdueSectionProps {
   tasks: TaskDto[];
   onToggleTask: (id: string, status?: TaskDto["status"]) => Promise<boolean>;
   onSelectTask: (id: string) => void;
-  onReschedule: () => void;
+  /** The list's calendar day; "Move all to today" schedules every task onto it. */
+  today: string;
   selectedTaskId: string | null;
 }
 
@@ -17,12 +20,14 @@ export function OverdueSection({
   tasks,
   onToggleTask,
   onSelectTask,
-  onReschedule,
+  today,
   selectedTaskId,
 }: OverdueSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const [pendingTaskIds, setPendingTaskIds] = useState<Set<string>>(new Set());
+  const movingAll = useRef(false);
   const menuProps = useTaskMenu();
+  const { bulkTasks } = useTaskMutations();
 
   const toggleTask = (task: TaskDto, control: HTMLElement) => {
     const taskId = task.id;
@@ -41,6 +46,23 @@ export function OverdueSection({
           return next;
         });
       });
+  };
+
+  // One request, so the whole move is one toast and one Undo.
+  const moveAllToToday = async () => {
+    if (movingAll.current) return;
+    movingAll.current = true;
+    try {
+      await bulkTasks(
+        {
+          task_ids: tasks.map((task) => task.id),
+          action: { type: "schedule", schedule: { due_date: today } },
+        },
+        "Move overdue tasks to today",
+      );
+    } finally {
+      movingAll.current = false;
+    }
   };
 
   if (tasks.length === 0) return null;
@@ -66,10 +88,10 @@ export function OverdueSection({
         <span className="text-xs font-medium text-error">{tasks.length}</span>
         <button
           type="button"
-          onClick={() => void onReschedule()}
+          onClick={() => void moveAllToToday()}
           className="ml-auto min-h-6 rounded px-1 text-xs font-medium text-accent-foreground transition-colors hover:text-accent-foreground-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
-          Reschedule
+          Move all to today
         </button>
       </div>
       {expanded && (
@@ -78,7 +100,7 @@ export function OverdueSection({
             <div
               key={task.id}
               {...menuProps(task)}
-              className={`relative flex items-start gap-3 rounded-lg border-b border-border/30 px-3 py-3 transition-colors last:border-b-0 ${
+              className={`group relative flex items-start gap-3 rounded-lg border-b border-border/30 px-3 py-3 transition-colors last:border-b-0 ${
                 selectedTaskId === task.id
                   ? "bg-accent-action/5 ring-1 ring-accent-action/50"
                   : "hover:bg-surface-secondary"
@@ -142,6 +164,7 @@ export function OverdueSection({
                   {formatDate(task.due_date!)}
                 </span>
               </button>
+              <TaskMoreButton task={task} revealOnRowHover />
             </div>
           ))}
         </div>

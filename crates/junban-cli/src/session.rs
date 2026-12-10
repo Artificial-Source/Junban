@@ -16,7 +16,8 @@ use crate::discovery::{
 };
 use crate::error::CliError;
 use crate::executor::{
-    ERROR_BODY_LIMIT, SMALL_JSON_BODY_LIMIT, map_error_envelope_for_bearer, read_bounded_body,
+    ERROR_BODY_LIMIT, SMALL_JSON_BODY_LIMIT, host_header_for, map_error_envelope_for_bearer,
+    map_transport_error, read_bounded_body,
 };
 
 /// Live principal capabilities from the server authority (never from local credential metadata).
@@ -40,16 +41,6 @@ impl PrincipalCapabilities {
     #[must_use]
     pub fn has_read(&self) -> bool {
         self.has_scope(AutomationScope::Read)
-    }
-
-    #[must_use]
-    pub fn has_write(&self) -> bool {
-        self.has_scope(AutomationScope::Write)
-    }
-
-    #[must_use]
-    pub fn has_data(&self) -> bool {
-        self.has_scope(AutomationScope::Data)
     }
 }
 
@@ -307,7 +298,7 @@ impl Session {
             .header("Host", host_header_for(&self.base_url)?)
             .send()
             .await
-            .map_err(|error| map_transport_error(error, false))?;
+            .map_err(map_transport_error)?;
         reject_redirect(&response)?;
         let status = response.status();
         let bytes = read_small_response(response).await?;
@@ -456,7 +447,7 @@ impl Session {
         }
         let response = self.client.execute(request).await.map_err(|error| {
             if error.is_connect() {
-                ExactPostFailure::Local(map_transport_error(error, true))
+                ExactPostFailure::Local(map_transport_error(error))
             } else {
                 ExactPostFailure::Ambiguous
             }
@@ -537,10 +528,7 @@ impl Session {
                 .header("Content-Type", "application/json")
                 .json(body);
         }
-        let response = builder
-            .send()
-            .await
-            .map_err(|error| map_transport_error(error, true))?;
+        let response = builder.send().await.map_err(map_transport_error)?;
         reject_redirect(&response)?;
         let status = response.status();
         let bytes = read_small_response(response).await?;
@@ -699,7 +687,7 @@ pub async fn probe_health(client: &Client, base_url: &str) -> Result<HealthPaylo
         .timeout(HEALTH_PROBE_TIMEOUT)
         .send()
         .await
-        .map_err(|error| map_transport_error(error, false))?;
+        .map_err(map_transport_error)?;
     reject_redirect(&response)?;
     if !response.status().is_success() {
         return Err(CliError::runtime(
@@ -737,29 +725,4 @@ fn join_url(base: &str, path: &str) -> String {
         base.trim_end_matches('/'),
         path.trim_start_matches('/')
     )
-}
-
-fn host_header_for(base_url: &str) -> Result<String, CliError> {
-    let url = url::Url::parse(base_url)
-        .map_err(|error| CliError::runtime("invalid_base_url", error.to_string()))?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| CliError::runtime("invalid_base_url", "base URL missing host"))?;
-    Ok(match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_owned(),
-    })
-}
-
-fn map_transport_error(error: reqwest::Error, authorization_attached: bool) -> CliError {
-    // Transport failures after attaching Authorization still did not follow redirects.
-    // Never format the Authorization header or bearer into the error message.
-    let _ = authorization_attached;
-    if error.is_timeout() {
-        CliError::runtime("http_timeout", "HTTP request timed out")
-    } else if error.is_connect() {
-        CliError::runtime("http_connect_failed", "HTTP connect failed")
-    } else {
-        CliError::runtime("http_transport_failed", "HTTP transport failed")
-    }
 }

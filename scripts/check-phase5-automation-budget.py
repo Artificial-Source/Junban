@@ -2,7 +2,7 @@
 """Phase 5 automation budget harness (CLI + MCP).
 
 Implements frozen protocol `junban-phase5-automation-v1`
-(`goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`).
+(`docs/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`).
 
 Measures optimized release `junban-server`, `junban`, and `junban-mcp` only.
 The Python driver, fixture setup, credential minting, and result validation stay
@@ -103,7 +103,7 @@ TOKEN_FILE = "access-token"
 RUNTIME_FILE = "runtime.json"
 DATABASE_FILE = "junban.sqlite3"
 LOCK_FILE = "profile.lock"
-DEFAULT_EVIDENCE = Path("goals/rust-rewrite/evidence/phase-5-automation-bench.json")
+DEFAULT_EVIDENCE = Path("docs/rust-rewrite/evidence/phase-5-automation-bench.json")
 
 NODE_MARKERS = frozenset({"node", "nodejs", "npm", "npx", "pnpm", "vite", "playwright"})
 OPERATOR_TOOL_NAMES = frozenset(

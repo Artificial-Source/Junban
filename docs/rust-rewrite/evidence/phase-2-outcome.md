@@ -23,7 +23,7 @@ Node remains frontend build/test tooling only. The optimized hosted runtime is o
 - API tests cover Host/auth/Origin/body/error protections, generated-ID replay, view truth tables, bulk validation, cursor binding, catalog/detail/undo/parser routes and SSE lifecycle/catch-up.
 - Frontend tests cover transport retry/outcome ambiguity, revision-monotonic convergence, routing, dirty drafts, catalog name resolution, filters, multi-select, templates, hierarchy, board keyboard moves, shortcuts and accessible dialogs.
 - Material findings are tracked in `phase-2-review-ledger.md`; every fixed finding has focused regression coverage.
-- Browser dogfood found six issues across outage recovery, quick-entry priority, template variables, activity freshness, platform shortcuts and hidden later-phase controls. All six were fixed and retested in `../../../dogfood-output/phase-2/report.md`.
+- Browser dogfood found six issues across outage recovery, quick-entry priority, template variables, activity freshness, platform shortcuts and hidden later-phase controls. All six were fixed and retested in `phase-2-browser-dogfood/report.md`.
 
 ## Visual and accessibility evidence
 

@@ -74,7 +74,9 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::sync::atomic::AtomicU8;
 use thiserror::Error;
-use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast};
+#[cfg(test)]
+use tokio::sync::Notify;
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use tokio_util::sync::CancellationToken;
 use utoipa::{
     Modify, OpenApi,
@@ -256,7 +258,6 @@ fn is_lower_hex_256(value: &str) -> bool {
 
 #[derive(Clone)]
 pub struct BroadcastEventSink {
-    backup_settings_changed: Arc<Notify>,
     sender: broadcast::Sender<CommittedEvent>,
     reminder_wakes: Arc<ReminderWakeHub>,
 }
@@ -268,7 +269,6 @@ impl BroadcastEventSink {
         Self {
             sender,
             reminder_wakes,
-            backup_settings_changed: Arc::default(),
         }
     }
 
@@ -279,9 +279,6 @@ impl BroadcastEventSink {
 
 impl EventSink for BroadcastEventSink {
     fn publish(&self, event: CommittedEvent) {
-        if event.event_type.as_str() == junban_app::EventType::SETTINGS_UPDATED {
-            self.backup_settings_changed.notify_one();
-        }
         // No active SSE client is a normal state; durability lives in SQLite.
         let _ = self.sender.send(event);
         // Every committed user mutation may affect reminder eligibility.

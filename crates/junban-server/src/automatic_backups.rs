@@ -138,11 +138,20 @@ impl Participant {
 }
 
 pub(crate) fn start(state: ServerState, stop: CancellationToken, timing: Timing) -> Participant {
-    let joined = tokio::spawn(run(state, stop.clone(), timing));
+    let changes = state
+        .automatic_backups
+        .repository
+        .automatic_backup_changes();
+    let joined = tokio::spawn(run(state, stop.clone(), timing, changes));
     Participant { stop, joined }
 }
 
-async fn run(state: ServerState, stop: CancellationToken, timing: Timing) {
+async fn run(
+    state: ServerState,
+    stop: CancellationToken,
+    timing: Timing,
+    mut changes: tokio::sync::watch::Receiver<()>,
+) {
     let mut schedule = Schedule::default();
     let mut wait = Some(timing.startup);
     loop {
@@ -156,7 +165,7 @@ async fn run(state: ServerState, stop: CancellationToken, timing: Timing) {
         tokio::select! {
             biased;
             () = stop.cancelled() => return,
-            () = state.events.backup_settings_changed.notified() => {
+            Ok(()) = changes.changed() => {
                 schedule.kept_for = None;
             }
             () = timer => {}
@@ -251,7 +260,7 @@ async fn back_up(state: &ServerState, today: Date) -> Step {
     match state
         .automatic_backups
         .repository
-        .automatic_backup_policy()
+        .automatic_backup_policy(today)
         .await
     {
         Ok((false, _)) => return Step::Disabled,

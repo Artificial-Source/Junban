@@ -107,9 +107,7 @@ pub async fn delete_automatic_backups(
         tokio::task::spawn_blocking(move || {
             let _staging = staging;
             let _profile_lock = owner.service;
-            let result = delete_kept_backups(&owner.profile_dir);
-            owner.events.backup_settings_changed.notify_one();
-            result
+            delete_kept_backups(&owner.profile_dir)
         })
         .await
         .map_err(std::io::Error::other)?

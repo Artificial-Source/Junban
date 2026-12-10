@@ -23,6 +23,7 @@ pub(crate) const SKIPPED_BACKUP_DATE: &str = "automatic_backup_skipped_date";
 
 pub(crate) fn automatic_backup_policy(
     connection: &Connection,
+    today: jiff::civil::Date,
 ) -> Result<(bool, Option<jiff::civil::Date>), RepositoryError> {
     let enabled = get_settings(connection)?.automatic_backups;
     let json: Option<String> = connection
@@ -38,22 +39,32 @@ pub(crate) fn automatic_backup_policy(
         .map(serde_json::from_str)
         .transpose()
         .map_err(storage_error)?;
+    if day.is_some_and(|date| date < today) {
+        connection
+            .execute(
+                "DELETE FROM app_settings WHERE key = ?1",
+                [SKIPPED_BACKUP_DATE],
+            )
+            .map_err(storage_error)?;
+        return Ok((enabled, None));
+    }
     Ok((enabled, day))
 }
 
 pub(crate) fn skip_automatic_backup_on(
     connection: &Connection,
     date: jiff::civil::Date,
-) -> Result<(), RepositoryError> {
+) -> Result<bool, RepositoryError> {
     if !get_settings(connection)?.automatic_backups {
-        return Ok(());
+        return Ok(false);
     }
     // Persist the owner's intent before unlinking: a crash during a deletion must
     // not cause the next owner to recreate files the user just removed.
-    connection.execute("INSERT INTO app_settings(key, value_json, updated_at) VALUES (?1, ?2, ?3)
-        ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+    let changed = connection.execute("INSERT INTO app_settings(key, value_json, updated_at) VALUES (?1, ?2, ?3)
+        ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
+        WHERE value_json <> excluded.value_json",
         params![SKIPPED_BACKUP_DATE, serde_json::to_string(&date).map_err(storage_error)?, Timestamp::now().to_string()]).map_err(storage_error)?;
-    Ok(())
+    Ok(changed != 0)
 }
 
 #[derive(Serialize)]
@@ -89,12 +100,14 @@ pub(crate) fn patch_settings(
     operation_id: OperationId,
     patch: SettingsPatch,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<(CommittedMutation, bool), RepositoryError> {
     let request = canonical_json(&Req::PatchSettings { patch: &patch })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let mut policy_changed = false;
+    let mutation = mutate(connection, operation_id, request, now, |tx, _| {
         let current = load_settings_tx(tx)?;
         let next = current.apply_patch(&patch).map_err(validation)?;
-        if current.automatic_backups != next.automatic_backups {
+        policy_changed = current.automatic_backups != next.automatic_backups;
+        if policy_changed {
             tx.execute(
                 "DELETE FROM app_settings WHERE key = ?1",
                 [SKIPPED_BACKUP_DATE],
@@ -126,7 +139,8 @@ pub(crate) fn patch_settings(
             mark_undone: None,
             uncomplete_outcome: None,
         })
-    })
+    })?;
+    Ok((mutation, policy_changed))
 }
 
 /// Receipt-first secret binding:

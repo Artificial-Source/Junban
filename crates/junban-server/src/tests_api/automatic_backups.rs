@@ -498,43 +498,76 @@ async fn await_step(steps: &mut tokio::sync::watch::Receiver<Option<Step>>, step
 }
 
 #[tokio::test]
-async fn unrelated_settings_commits_do_not_restart_the_blocked_backup_clock() {
+async fn a_theme_commit_does_not_bypass_startup_or_retry_a_failed_backup() {
     let context = TestContext::new();
-    let _staging = context.state.try_acquire_staged_artifact().unwrap();
+    let today = date(2026, 8, 1);
+    pin_backup_day(&context, today);
+    let blocker = context
+        .state
+        .profile_dir
+        .join(AUTOMATIC_BACKUPS_DIR)
+        .join(format!("automatic-{today}.junban-backup"));
+    junban_storage::ensure_private_dir(blocker.parent().unwrap()).unwrap();
+    fs::create_dir(&blocker).unwrap();
+    assert_eq!(
+        context
+            .request(set_enabled(false, &Uuid::new_v4().to_string()))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let mut changes = context
+        .state
+        .automatic_backups
+        .repository
+        .automatic_backup_changes();
     let mut steps = context.state.automatic_backups.steps.subscribe();
-    // Use the ordinary long retry interval: the actual settings commits drive
-    // these checks, not a test timer. Keep the same transfer lease throughout.
     let scheduler = crate::automatic_backups::start(
         context.state.clone(),
         CancellationToken::new(),
         Timing::PRODUCTION,
     );
-    let start = date(2026, 8, 1)
-        .at(12, 0, 0, 0)
-        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        .unwrap();
-    for (hour, value, expected) in [
-        (0, true, Step::Busy),
-        (23, false, Step::Busy),
-        (24, true, Step::Failed),
-    ] {
-        *context.state.automatic_backups.clock.lock().unwrap() =
-            Some(start.checked_add(hour.hours()).unwrap());
-        let request = operation_header(authenticated(Method::PATCH, "/api/v1/settings"))
+    let theme = |name: &str| {
+        operation_header(authenticated(Method::PATCH, "/api/v1/settings"))
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                json!({ "frog_morning_only": value }).to_string(),
-            ))
-            .unwrap();
-        assert_eq!(context.request(request).await.status(), StatusCode::OK);
-        tokio::time::timeout(BACKUP_WAIT_LIMIT, steps.changed())
-            .await
+            .body(Body::from(json!({ "fields": {"theme": name} }).to_string()))
             .unwrap()
-            .unwrap();
-        assert_eq!(*steps.borrow_and_update(), Some(expected));
-    }
-    assert!(context.state.automatic_backups.last_failure().is_some());
+    };
+    assert_eq!(
+        context.request(theme("dark")).await.status(),
+        StatusCode::OK
+    );
+    // The repository publishes before returning a successful mutation, so a second
+    // receiver of the scheduler's real signal can assert *absence* without sleeping.
+    assert!(!changes.has_changed().unwrap());
+    assert!(steps.borrow().is_none());
+    assert_eq!(
+        context
+            .request(set_enabled(true, &Uuid::new_v4().to_string()))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    await_step(&mut steps, Step::Failed).await;
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    fs::remove_dir(blocker).unwrap();
+    assert_eq!(
+        context.request(theme("light")).await.status(),
+        StatusCode::OK
+    );
+    // An idempotent PUT of the current value must not bypass the retry delay either.
+    assert_eq!(
+        context
+            .request(set_enabled(true, &Uuid::new_v4().to_string()))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert!(!changes.has_changed().unwrap());
     scheduler.stop().await;
+    assert_eq!(*steps.borrow(), Some(Step::Failed));
+    assert!(kept_days(&context).is_empty());
 }
 
 #[tokio::test]
@@ -629,10 +662,61 @@ async fn the_same_scheduler_rechecks_on_enable_but_honours_a_deletion_until_tomo
     // A manual backup must remain possible with the local suppression recorded.
     let backup = context.state.service.create_backup().await.unwrap();
     drop(context.state.service.prepare_restore(backup).await.unwrap());
+    // An enabled delete recorded a real skip. Toggling off and on must clear it,
+    // even on the same day in the same running owner.
+    assert_eq!(
+        context
+            .request(set_enabled(false, &Uuid::new_v4().to_string()))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    await_step(&mut steps, Step::Disabled).await;
+    assert_eq!(
+        context
+            .request(set_enabled(true, &Uuid::new_v4().to_string()))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    await_step(&mut steps, Step::Created).await;
+    assert_eq!(kept_days(&context), [today]);
+    assert_eq!(context.request(delete()).await.status(), StatusCode::OK);
+    await_step(&mut steps, Step::Skipped).await;
     pin_backup_day(&context, tomorrow);
     await_step(&mut steps, Step::Created).await;
     assert_eq!(kept_days(&context), [tomorrow]);
     scheduler.stop().await;
+    let database =
+        rusqlite::Connection::open(context.state.profile_dir.join("junban.sqlite3")).unwrap();
+    let rows: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM app_settings WHERE key <> 'settings_json'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        rows, 0,
+        "no scheduler-only row should remain after its day passes"
+    );
+}
+
+#[tokio::test]
+async fn a_deleted_backup_is_not_recreated_after_a_same_day_restart() {
+    let context = TestContext::new();
+    let today = date(2026, 8, 1);
+    pin_backup_day(&context, today);
+    assert_eq!(
+        Schedule::default()
+            .step(&context.state, today, Timestamp::now())
+            .await,
+        Step::Created
+    );
+    let delete = authenticated(Method::DELETE, STATUS)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(context.request(delete).await.status(), StatusCode::OK);
     let reopened = context.reopen();
     assert_eq!(
         Schedule::default()
@@ -640,6 +724,7 @@ async fn the_same_scheduler_rechecks_on_enable_but_honours_a_deletion_until_tomo
             .await,
         Step::Skipped
     );
+    assert!(kept_days(&reopened).is_empty());
 }
 
 #[tokio::test]

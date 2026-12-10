@@ -54,6 +54,7 @@ Phase 1's final five-sample optimized run measured 8.79 MiB median / 9.23 MiB ma
 10. The retired repository remains private and archived.
 11. Implementation follows Google's code-health standard: make focused progress with simple, functional, maintainable code; do not pursue theoretical perfection or speculative abstraction.
 12. Phases 2–10 proceed sequentially without pausing at phase boundaries. Phase 10 performs a final evidence-driven codebase, developer-experience and documentation audit before any separately approved release tag.
+13. Turning daily backups back on makes a missing copy for today. Deleting the kept copies while daily backups stay enabled skips today, including after a restart. See the [backup guide](../../docs/backup-restore.md#automatic-daily-backups).
 
 ## Scope
 
@@ -68,7 +69,7 @@ Phase 1's final five-sample optimized run measured 8.79 MiB median / 9.23 MiB ma
 - Browser-only voice and VAD code in the React frontend where the browser is the execution environment
 - Wasmtime Component Model/WASI P2 plugin packages with Rust and TypeScript authoring paths
 - Tauri v2 shell, tray lifecycle, Quick Capture, autostart, notifications, updater, and hosted-access controls
-- New complete backup/restore plus task import/export including Markdown
+- Complete backup/restore plus task import/export including Markdown. [Automatic daily copies](../../docs/backup-restore.md#automatic-daily-backups) stay inside the profile; listing checks compatibility, while restore verifies the entire payload.
 - Cross-platform packaging, accessibility, security, memory, performance, and release evidence
 
 ### Out of scope

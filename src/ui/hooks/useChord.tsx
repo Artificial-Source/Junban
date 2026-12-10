@@ -10,11 +10,6 @@ export interface ShortcutCommand {
   action: () => void | boolean;
 }
 
-export interface PersistedShortcut {
-  action: string;
-  chord: string;
-}
-
 export interface ChordState {
   pending: string | null;
 }

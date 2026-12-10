@@ -286,7 +286,11 @@ export function DesktopHosted() {
           disconnecting this desktop session.
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-on-surface-muted" aria-label="Access token hidden">
+          <span
+            role="img"
+            className="font-mono text-on-surface-muted"
+            aria-label="Access token hidden"
+          >
             ••••••••
           </span>
           <button

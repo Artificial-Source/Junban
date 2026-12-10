@@ -13,7 +13,7 @@ use junban_mcp::serve_stdio;
     name = "junban-mcp",
     version,
     about = "Junban MCP stdio server",
-    after_help = "Assistant connection (use the running server's address and a separately issued read-only file):\n  junban-mcp --server http://127.0.0.1:4219 --credential-file /absolute/private/assistant.token"
+    after_help = "Assistant connection (use the running server's address and a separately issued read-only file):\n  junban-mcp --server http://127.0.0.1:4219 --credential-file /absolute/private/assistant.token\n\nThe assistant cannot change the workspace unless you add --allow-writes."
 )]
 struct Args {
     /// Local operator profile, not a scoped assistant connection (defaults to the server profile).
@@ -29,6 +29,10 @@ struct Args {
     /// Without this option the MCP download tools are disabled.
     #[arg(long)]
     export_dir: Option<PathBuf>,
+    /// Offer the tools that create, edit and delete. Without this option the assistant
+    /// cannot change the workspace, whatever the credential allows.
+    #[arg(long)]
+    allow_writes: bool,
 }
 
 // Single-threaded runtime: MCP stdio handling is session-serialized, and the
@@ -57,7 +61,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match serve_stdio(options, directory).await {
+    match serve_stdio(options, directory, args.allow_writes).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("junban-mcp error: {error}");

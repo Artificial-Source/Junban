@@ -706,7 +706,6 @@ async fn restoring_an_empty_snapshot_retires_later_tasks_and_their_receipts() {
             .unwrap();
         let before_restore = repo.get_sync_state().await.unwrap();
         let candidate = repo.prepare_restore(backup).await.unwrap();
-        let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
         repo.restore_backup(candidate).await.unwrap();
         before_restore
     };
@@ -768,6 +767,107 @@ async fn restart_preserves_tasks_receipts_events_and_deleted_replays() {
             .unwrap(),
         deleted
     );
+}
+
+#[tokio::test]
+async fn a_burst_larger_than_the_worker_queue_waits_instead_of_failing() {
+    use std::task::{Context, Poll, Waker};
+
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let mut context = Context::from_waker(Waker::noop());
+    // Hold the single SQLite worker so the whole burst lines up behind it.
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let mut blocker = repository.block_worker(entered, released);
+    assert!(blocker.as_mut().poll(&mut context).is_pending());
+    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let mut burst = (0..WORKER_QUEUE_CAPACITY * 2)
+        .map(|i| {
+            repository.create_task(
+                operation(),
+                TaskId::new(),
+                draft(&format!("Burst {i}")),
+                now(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for call in &mut burst {
+        assert!(matches!(call.as_mut().poll(&mut context), Poll::Pending));
+    }
+    release.send(()).unwrap();
+    blocker.await.unwrap();
+    for call in burst {
+        call.await.unwrap();
+    }
+    let page = repository
+        .list_tasks(
+            TaskQuery::new().with_limit(100).unwrap(),
+            list_as_of_str("2026-07-28"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.tasks.len(), WORKER_QUEUE_CAPACITY * 2);
+}
+
+#[tokio::test]
+async fn a_full_queue_bounds_the_wait_and_plugin_callbacks_never_wait() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let mut blocker = repository.block_worker(entered, released);
+    assert!(blocker.as_mut().poll(&mut context).is_pending());
+    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Fill every queue slot behind the blocked worker.
+    let mut queued = (0..WORKER_QUEUE_CAPACITY)
+        .map(|i| {
+            repository.create_task(
+                operation(),
+                TaskId::new(),
+                draft(&format!("Held {i}")),
+                now(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for call in &mut queued {
+        assert!(call.as_mut().poll(&mut context).is_pending());
+    }
+
+    let started = std::time::Instant::now();
+    let refused = repository
+        .create_task(operation(), TaskId::new(), draft("Refused"), now())
+        .await;
+    assert!(started.elapsed() >= QUEUE_WAIT);
+    assert!(matches!(
+        refused,
+        Err(RepositoryError::Storage(message)) if message == "database worker queue is full"
+    ));
+
+    // Plugin callbacks have their own deadlines, so they must not wait at all.
+    let started = std::time::Instant::now();
+    let refused = crate::without_queue_wait(repository.create_task(
+        operation(),
+        TaskId::new(),
+        draft("Refused fast"),
+        now(),
+    ))
+    .await;
+    assert!(started.elapsed() < QUEUE_WAIT / 4);
+    assert!(matches!(
+        refused,
+        Err(RepositoryError::Storage(message)) if message == "database worker queue is full"
+    ));
+
+    release.send(()).unwrap();
+    blocker.await.unwrap();
+    for call in queued {
+        call.await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -1262,25 +1362,73 @@ async fn p2_api_003_task_view_presets_match_the_complete_truth_table() {
     assert!(titles.contains(&"Recent completed".to_owned()));
 }
 
+/// A completed task whose stored completion instant is `completed_at`.
+async fn completed(repo: &SqliteRepository, title: &str, completed_at: &str) -> TaskId {
+    let id = create_draft(repo, draft(title)).await;
+    repo.complete_task(operation(), id, now(), temporal())
+        .await
+        .unwrap();
+    repo.execute_batch(format!(
+        "UPDATE tasks SET completed_at='{completed_at}' WHERE id='{id}'"
+    ))
+    .await
+    .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn today_counts_tasks_completed_on_the_owners_local_day() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let as_of_date = "2026-07-29".parse().unwrap();
+
+    // UTC-06 local 2026-07-29 is [2026-07-29T06:00:00Z, 2026-07-30T06:00:00Z).
+    completed(&repository, "UTC morning", "2026-07-29T00:30:00Z").await;
+    completed(
+        &repository,
+        "Last second of yesterday",
+        "2026-07-29T05:59:59.9Z",
+    )
+    .await;
+    completed(&repository, "Local midnight", "2026-07-29T06:00:00Z").await;
+    completed(&repository, "Local evening", "2026-07-30T05:59:59.9Z").await;
+    completed(&repository, "Next local midnight", "2026-07-30T06:00:00Z").await;
+    let mut still_due = draft("Still due");
+    still_due.due_date = Some(as_of_date);
+    create_draft(&repository, still_due).await;
+
+    let mut today = TaskQuery::new().with_limit(100).unwrap();
+    today.view = Some(TaskViewPreset::Today);
+    let west =
+        TaskListAsOf::for_local_date(as_of_date, &TimeZone::fixed(jiff::tz::offset(-6))).unwrap();
+    let page = repository.list_tasks(today.clone(), west).await.unwrap();
+    // Completed tasks stay out of the pending list; only the count reports them.
+    assert_eq!(page.tasks.len(), 1);
+    assert_eq!(page.completed_today, Some(2));
+
+    // The same instants belong to a different day for an owner on UTC.
+    let page = repository
+        .list_tasks(today, list_as_of(as_of_date))
+        .await
+        .unwrap();
+    assert_eq!(page.completed_today, Some(3));
+
+    let mut inbox = TaskQuery::new().with_limit(100).unwrap();
+    inbox.view = Some(TaskViewPreset::Inbox);
+    let page = repository
+        .list_tasks(inbox, list_as_of(as_of_date))
+        .await
+        .unwrap();
+    assert_eq!(page.completed_today, None);
+}
+
 #[tokio::test]
 async fn inbox_recent_completed_uses_exact_local_day_utc_bounds() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let repository = owner.repository();
     let as_of_date = "2026-07-29".parse().unwrap();
-
-    async fn completed(repo: &SqliteRepository, title: &str, completed_at: &str) -> TaskId {
-        let id = create_draft(repo, draft(title)).await;
-        repo.complete_task(operation(), id, now(), temporal())
-            .await
-            .unwrap();
-        repo.execute_batch(format!(
-            "UPDATE tasks SET completed_at='{completed_at}' WHERE id='{id}'"
-        ))
-        .await
-        .unwrap();
-        id
-    }
 
     async fn inbox_completed_titles(repo: &SqliteRepository, as_of: TaskListAsOf) -> Vec<String> {
         let mut query = TaskQuery::new().with_limit(100).unwrap();
@@ -2352,7 +2500,47 @@ fn anonymous_principal_can_read_control_but_not_private_artifact_or_profile_chil
     let inherited = profile.join("inherited");
     fs::write(&inherited, b"inert").unwrap();
     assert_eq!(
-        anonymous_read_error(&control, &File::open(inherited).unwrap()).raw_os_error(),
+        anonymous_read_error(&control, &File::open(&inherited).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+
+    // An operator may have granted another principal access to an existing backup
+    // folder. Prove the grant works, then ensure keeping a backup repairs the
+    // directory's inheritable ACL, not just the published file's own ACL.
+    let backups = profile.join(AUTOMATIC_BACKUPS_DIR);
+    create_private_directory(&backups).unwrap();
+    assert!(
+        std::process::Command::new("icacls.exe")
+            .arg(&backups)
+            .args(["/grant", "*S-1-5-7:(OI)(CI)M"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let broad = backups.join("broad-control");
+    fs::write(&broad, b"inert").unwrap();
+    assert_eq!(
+        anonymous_read_error(
+            &File::open(broad).unwrap(),
+            &File::open(&inherited).unwrap()
+        )
+        .raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+    let staged_dir = profile.join(backup_ops::BACKUPS_DIR);
+    ensure_private_dir(&staged_dir).unwrap();
+    let path = staged_dir.join("staged");
+    drop(create_owner_private_file(&path).unwrap());
+    keep_automatic_backup(
+        &profile,
+        junban_app::StagedFile::new(path, 0),
+        jiff::civil::date(2026, 8, 1),
+    )
+    .unwrap();
+    let child = backups.join("inherited-after-keep");
+    fs::write(&child, b"private").unwrap();
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(child).unwrap()).raw_os_error(),
         Some(ERROR_ACCESS_DENIED.cast_signed())
     );
 }
@@ -7478,63 +7666,52 @@ fn bounded_catalog_sql_is_indexed_and_limited() {
         .unwrap();
     crate::migration::migrate(&mut connection, &directory.0).unwrap();
 
-    let plan = |sql: &str| -> String {
+    let plan = |sql: &str| -> Vec<String> {
         let mut statement = connection
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
             .unwrap();
-        let rows = statement
+        statement
             .query_map([], |row| row.get::<_, String>(3))
             .unwrap()
             .map(|row| row.unwrap())
-            .collect::<Vec<_>>();
-        rows.join(" | ")
+            .collect()
     };
 
-    let projects_plan = plan("SELECT id FROM projects ORDER BY sort_order, id LIMIT 10");
-    assert!(
-        projects_plan.contains("idx_projects_sort") || projects_plan.contains("USING INDEX"),
-        "projects bounded list should use sort index: {projects_plan}"
-    );
-    assert!(
-        !projects_plan.to_ascii_lowercase().contains("scan projects")
-            || projects_plan.contains("INDEX"),
-        "projects bounded list should not plain-scan: {projects_plan}"
-    );
+    // A bounded list must walk an index in its sort order so LIMIT stops early: no full
+    // table scan and no sort of the whole table.
+    for sql in [
+        "SELECT id FROM projects ORDER BY sort_order, id LIMIT 10",
+        "SELECT id FROM tags ORDER BY name_normalized LIMIT 10",
+    ] {
+        let rows = plan(sql);
+        assert!(
+            rows.iter().all(|row| {
+                row.starts_with("SEARCH ")
+                    || (row.starts_with("SCAN ")
+                        && row.contains(" USING ")
+                        && row.contains("INDEX "))
+            }),
+            "{sql} must read through an index: {rows:?}"
+        );
+        assert!(
+            !rows.iter().any(|row| row.contains("TEMP B-TREE")),
+            "{sql} must not sort the whole table: {rows:?}"
+        );
+    }
 
-    let tags_plan = plan("SELECT id FROM tags ORDER BY name_normalized LIMIT 10");
-    // name_normalized has a UNIQUE index; ORDER BY that column should prefer it.
-    assert!(
-        tags_plan.contains("name_normalized")
-            || tags_plan.contains("USING INDEX")
-            || tags_plan.contains("INDEX"),
-        "tags bounded list should use name index: {tags_plan}"
-    );
-
-    let project_id_plan =
-        plan("SELECT id FROM projects WHERE id = '00112233-4455-6677-8899-aabbccddeeff'");
-    assert!(
-        project_id_plan.contains("PRIMARY") || project_id_plan.contains("SEARCH"),
-        "project id lookup must be indexed: {project_id_plan}"
-    );
-
-    let multi_plan = plan(
+    // A lookup by key must search an index for its rows, never scan.
+    for sql in [
+        "SELECT id FROM projects WHERE id = '00112233-4455-6677-8899-aabbccddeeff'",
         "SELECT id FROM projects WHERE id IN ('00112233-4455-6677-8899-aabbccddeeff','aabbccdd-eeff-0011-2233-445566778899') ORDER BY sort_order, id",
-    );
-    assert!(
-        multi_plan.contains("PRIMARY")
-            || multi_plan.contains("SEARCH")
-            || multi_plan.contains("idx_projects_sort")
-            || multi_plan.contains("USING INDEX"),
-        "multi project id lookup must be indexed: {multi_plan}"
-    );
-
-    let tag_name_plan = plan("SELECT id FROM tags WHERE name_normalized = 'focus'");
-    assert!(
-        tag_name_plan.contains("name_normalized")
-            || tag_name_plan.contains("SEARCH")
-            || tag_name_plan.contains("INDEX"),
-        "tag name resolve must be indexed: {tag_name_plan}"
-    );
+        "SELECT id FROM tags WHERE name_normalized = 'focus'",
+    ] {
+        let rows = plan(sql);
+        assert!(
+            rows.iter()
+                .all(|row| row.starts_with("SEARCH ") || row == "USE TEMP B-TREE FOR ORDER BY"),
+            "{sql} must search an index: {rows:?}"
+        );
+    }
 }
 
 #[tokio::test]

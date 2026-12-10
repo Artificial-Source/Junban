@@ -1,0 +1,74 @@
+{
+ "light": {
+  "before": {
+   "task title": {
+    "mean_chroma": 11.41,
+    "max_chroma": 148,
+    "laplacian_variance": 13003.7
+   },
+   "second task title": {
+    "mean_chroma": 8.73,
+    "max_chroma": 145,
+    "laplacian_variance": 10759.8
+   },
+   "Today heading": {
+    "mean_chroma": 8.68,
+    "max_chroma": 148,
+    "laplacian_variance": 9535.7
+   }
+  },
+  "after": {
+   "task title": {
+    "mean_chroma": 0.25,
+    "max_chroma": 3,
+    "laplacian_variance": 13431.8
+   },
+   "second task title": {
+    "mean_chroma": 0.2,
+    "max_chroma": 2,
+    "laplacian_variance": 11066.3
+   },
+   "Today heading": {
+    "mean_chroma": 0.37,
+    "max_chroma": 2,
+    "laplacian_variance": 10014.1
+   }
+  }
+ },
+ "dark": {
+  "before": {
+   "task title": {
+    "mean_chroma": 11.21,
+    "max_chroma": 145,
+    "laplacian_variance": 12609.9
+   },
+   "second task title": {
+    "mean_chroma": 8.58,
+    "max_chroma": 144,
+    "laplacian_variance": 10430.2
+   },
+   "Today heading": {
+    "mean_chroma": 8.38,
+    "max_chroma": 145,
+    "laplacian_variance": 9232.1
+   }
+  },
+  "after": {
+   "task title": {
+    "mean_chroma": 0.0,
+    "max_chroma": 0,
+    "laplacian_variance": 12972.1
+   },
+   "second task title": {
+    "mean_chroma": 0.0,
+    "max_chroma": 0,
+    "laplacian_variance": 10678.2
+   },
+   "Today heading": {
+    "mean_chroma": 0.0,
+    "max_chroma": 0,
+    "laplacian_variance": 9642.1
+   }
+  }
+ }
+}

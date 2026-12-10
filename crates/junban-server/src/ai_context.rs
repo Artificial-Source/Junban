@@ -108,7 +108,7 @@ pub async fn workspace_context(
     use serde_json::json;
 
     const LIMIT: usize = 6;
-    let as_of = crate::routes::server_list_as_of()?;
+    let as_of = junban_app::TaskListAsOf::from_zoned(&jiff::ZonedDateTime::now())?;
     let date = as_of.as_of_date;
     let page = service
         .list_tasks(

@@ -37,6 +37,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
@@ -46,16 +47,19 @@ const BACKUP_STEP_PAGES: i32 = 64;
 const BACKUP_STEP_PAUSE: Duration = Duration::from_millis(0);
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
-// Stop pinning the live WAL on a slow disk or under sustained writes. These are
-// cooperative bounds: a single SQLite step or filesystem syscall can overshoot.
+// A slow read on a quiet profile does not starve a checkpoint. Bound its age
+// only after it pins more than about one normal checkpoint's worth of writes.
 const MAX_SNAPSHOT_AGE: Duration = Duration::from_secs(120);
+const AGED_SNAPSHOT_WAL_GROWTH: u64 = 1024 * 1024;
 const MAX_PINNED_WAL_GROWTH: u64 = 64 * 1024 * 1024;
+const SNAPSHOT_BUDGET_ERROR: &str = "live snapshot exceeded its time or WAL budget";
 
-#[derive(Clone)]
 struct SnapshotBudget {
     wal: PathBuf,
     deadline: Instant,
+    aged_wal_len: u64,
     max_wal_len: u64,
+    interrupted: OnceLock<RepositoryError>,
 }
 
 impl SnapshotBudget {
@@ -63,11 +67,13 @@ impl SnapshotBudget {
         let mut wal = database.as_os_str().to_owned();
         wal.push("-wal");
         let wal = PathBuf::from(wal);
-        let max_wal_len = Self::wal_len(&wal)?.saturating_add(MAX_PINNED_WAL_GROWTH);
+        let initial_len = Self::wal_len(&wal)?;
         Ok(Self {
             wal,
             deadline: Instant::now() + MAX_SNAPSHOT_AGE,
-            max_wal_len,
+            aged_wal_len: initial_len.saturating_add(AGED_SNAPSHOT_WAL_GROWTH),
+            max_wal_len: initial_len.saturating_add(MAX_PINNED_WAL_GROWTH),
+            interrupted: OnceLock::new(),
         })
     }
 
@@ -80,10 +86,11 @@ impl SnapshotBudget {
     }
 
     fn check(&self) -> Result<(), RepositoryError> {
-        if Instant::now() >= self.deadline || Self::wal_len(&self.wal)? > self.max_wal_len {
-            return Err(RepositoryError::Storage(
-                "live snapshot exceeded its time or WAL budget".into(),
-            ));
+        let wal_len = Self::wal_len(&self.wal)?;
+        if wal_len > self.max_wal_len
+            || (wal_len > self.aged_wal_len && Instant::now() >= self.deadline)
+        {
+            return Err(RepositoryError::Storage(SNAPSHOT_BUDGET_ERROR.into()));
         }
         Ok(())
     }
@@ -125,7 +132,8 @@ fn backup_with_budget(
     let mut reader = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(storage_error)?;
     reader.busy_timeout(Duration::ZERO).map_err(storage_error)?;
-    let sql_budget = budget.clone();
+    let budget = Arc::new(budget);
+    let sql_budget = Arc::clone(&budget);
     // Short keyset queries must see the deadline too, without stat-ing the WAL
     // on every row. The page copy below checks separately (it runs no SQL VM).
     let mut next_check = Instant::now();
@@ -138,10 +146,25 @@ fn backup_with_budget(
                     return false;
                 }
                 next_check = now + Duration::from_millis(50);
-                sql_budget.check().is_err()
+                if let Err(error) = sql_budget.check() {
+                    // SQLite only reports "interrupted"; keep the actual reason.
+                    let _ = sql_budget.interrupted.set(error);
+                    return true;
+                }
+                false
             }),
         )
         .map_err(storage_error)?;
+    backup_from_reader(reader, profile_dir, &budget, pinned)
+        .map_err(|error| budget.interrupted.get().cloned().unwrap_or(error))
+}
+
+fn backup_from_reader(
+    mut reader: Connection,
+    profile_dir: &Path,
+    budget: &SnapshotBudget,
+    pinned: impl FnOnce(),
+) -> Result<StagedFile, RepositoryError> {
     let source = reader.transaction().map_err(storage_error)?;
     let revision = crate::read_sync_state(&source)?.revision;
     pinned();
@@ -3041,12 +3064,48 @@ mod tests {
         let backup = backup_with_budget(&db, dir.path(), budget, || {
             writer.pragma_update(None, "user_version", 1).unwrap();
         });
-        assert!(backup.is_err());
+        assert_eq!(
+            backup.unwrap_err(),
+            RepositoryError::Storage(SNAPSHOT_BUDGET_ERROR.into())
+        );
         checkpoint_wal(&writer).unwrap();
         assert_eq!(
             fs::read_dir(dir.path().join(BACKUPS_DIR)).unwrap().count(),
             0
         );
+    }
+
+    #[test]
+    fn aged_snapshot_only_expires_when_writes_grow_the_wal() {
+        let (dir, _owner) = temp_profile();
+        let db = dir.path().join(crate::DATABASE_FILE);
+        let writer = Connection::open(&db).unwrap();
+        checkpoint_wal(&writer).unwrap();
+        // Inject an elapsed age limit instead of sleeping for two minutes.
+        let aged_budget = || {
+            let mut budget = SnapshotBudget::new(&db).unwrap();
+            budget.deadline = Instant::now();
+            budget
+        };
+        let quiet = backup_with_budget(&db, dir.path(), aged_budget(), || {}).unwrap();
+        drop(prepare_restore(dir.path(), quiet).unwrap());
+
+        let busy = backup_with_budget(&db, dir.path(), aged_budget(), || {
+            // Two real commits grow the pinned WAL beyond the age threshold,
+            // leaving the profile schema unchanged and well below the hard cap.
+            writer
+                .execute(
+                    "CREATE TABLE write_load AS SELECT zeroblob(?1) AS bytes",
+                    [i64::try_from(AGED_SNAPSHOT_WAL_GROWTH).unwrap()],
+                )
+                .unwrap();
+            writer.execute_batch("DROP TABLE write_load").unwrap();
+        });
+        assert_eq!(
+            busy.unwrap_err(),
+            RepositoryError::Storage(SNAPSHOT_BUDGET_ERROR.into())
+        );
+        checkpoint_wal(&writer).unwrap();
     }
 
     fn temp_profile() -> (TempDir, ProfileOwner) {

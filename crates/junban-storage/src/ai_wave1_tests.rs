@@ -377,7 +377,8 @@ fn ai_session_message_memory_are_non_undoable_and_quota_bounded() {
     let session_id = AiSessionId::new();
     let created =
         ai_ops::create_ai_session(&mut connection, op(), session_id, "Planning".into(), now())
-            .unwrap();
+            .unwrap()
+            .mutation;
     assert_eq!(
         created.event.event_type.as_str(),
         EventType::AI_SESSION_CHANGED
@@ -405,7 +406,8 @@ fn ai_session_message_memory_are_non_undoable_and_quota_bounded() {
         "remember the inbox rule".into(),
         now(),
     )
-    .unwrap();
+    .unwrap()
+    .mutation;
     assert_eq!(
         memory.event.event_type.as_str(),
         EventType::AI_MEMORY_CHANGED
@@ -419,7 +421,8 @@ fn ai_session_message_memory_are_non_undoable_and_quota_bounded() {
         "Planning".into(),
         now(),
     )
-    .unwrap();
+    .unwrap()
+    .mutation;
     assert!(!replay.newly_committed);
     assert_eq!(replay.event.revision, created.event.revision);
 

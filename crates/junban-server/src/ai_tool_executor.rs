@@ -1781,7 +1781,7 @@ async fn exec_save_memory<R: Repository, E: EventSink>(
             },
         )
         .await;
-    mutation_result("save_memory", result)
+    mutation_result("save_memory", result.map(|saved| saved.mutation))
 }
 
 async fn exec_recall_memories<R: Repository, E: EventSink>(

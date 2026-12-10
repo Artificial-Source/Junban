@@ -23,24 +23,24 @@ use junban_domain::{
 
 use crate::requests::project_tasks;
 use crate::{
-    AiCredentialBindResult, AiMemoryListPage, AiSessionListPage, AnalysisTaskScope, AppError,
-    BindAiCredentialRequest, BulkAction, CalendarTasksPage, CancelAiResponseRequest,
-    CatalogSnapshot, ClearAiCredentialRequest, ClearAiSessionRequest, CollectedTasks, CommentPatch,
-    CommittedEvent, CommittedMutation, CreateAiMemoryRequest, CreateAiSessionRequest,
-    DailyPlanPage, DeleteAiMemoryRequest, DeleteAiSessionRequest, DopamineMenuPage, EatTheFrogPage,
-    EndOfDayPage, EventCatchUp, ExportFormat, FinishAiResponseRequest, LinkAiSessionMemoryRequest,
-    ListAiMemoriesRequest, ListAiMessagesRequest, ListAiSessionsRequest, MoveTarget, NudgesPage,
-    PluginCatalogQuery, PluginProjectQueryPage, PluginQueryError, PluginTagQueryPage,
-    PluginTaskQuery, PluginTaskQueryPage, PreparedAiResponse, ProjectDraft, ProjectPatch,
-    ProposeAiApprovalRequest, RenameAiSessionRequest, ReorderScope, ReplanPastBlocksAction,
-    ReplanPastBlocksPreview, Repository, RepositoryError, ReserveDailyAiResponseRequest,
-    RewriteAiResponseRequest, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch,
-    SelectAiMemoriesRequest, SetAiApprovalStatusRequest, StagedFile, StatsPage, SyncState,
-    TagDraft, TagPatch, TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply,
-    TemplateDraft, TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch,
-    TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor, TimeblockingRangePage,
-    TimeblockingRangeQuery, UpdateAiMemoryRequest, UpsertAiMessageRequest, UpsertAiRunStateRequest,
-    WeeklyReviewPage,
+    AiCredentialBindResult, AiMemoryListPage, AiResourceMutation, AiSessionListPage,
+    AnalysisTaskScope, AppError, BindAiCredentialRequest, BulkAction, CalendarTasksPage,
+    CancelAiResponseRequest, CatalogSnapshot, ClearAiCredentialRequest, ClearAiSessionRequest,
+    CollectedTasks, CommentPatch, CommittedEvent, CommittedMutation, CreateAiMemoryRequest,
+    CreateAiSessionRequest, DailyPlanPage, DeleteAiMemoryRequest, DeleteAiSessionRequest,
+    DopamineMenuPage, EatTheFrogPage, EndOfDayPage, EventCatchUp, ExportFormat,
+    FinishAiResponseRequest, LinkAiSessionMemoryRequest, ListAiMemoriesRequest,
+    ListAiMessagesRequest, ListAiSessionsRequest, MoveTarget, NudgesPage, PluginCatalogQuery,
+    PluginProjectQueryPage, PluginQueryError, PluginTagQueryPage, PluginTaskQuery,
+    PluginTaskQueryPage, PreparedAiResponse, ProjectDraft, ProjectPatch, ProposeAiApprovalRequest,
+    RenameAiSessionRequest, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
+    Repository, RepositoryError, ReserveDailyAiResponseRequest, RewriteAiResponseRequest,
+    SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, SelectAiMemoriesRequest,
+    SetAiApprovalStatusRequest, StagedFile, StatsPage, SyncState, TagDraft, TagPatch, TaskJarPage,
+    TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
+    TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch,
+    TimeblockingOwnerCursor, TimeblockingRangePage, TimeblockingRangeQuery, UpdateAiMemoryRequest,
+    UpsertAiMessageRequest, UpsertAiRunStateRequest, WeeklyReviewPage,
 };
 
 /// Cursor page size used when collecting multi-page task reads.
@@ -1466,7 +1466,7 @@ where
         &self,
         operation_id: OperationId,
         request: CreateAiSessionRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiSession>, AppError> {
         // Fresh ID per attempt; excluded from receipt request bytes so exact retries
         // replay the original committed resource even when this throwaway differs.
         self.repository
@@ -1484,7 +1484,7 @@ where
         &self,
         operation_id: OperationId,
         request: RenameAiSessionRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiSession>, AppError> {
         self.repository
             .rename_ai_session(
                 operation_id,
@@ -1511,7 +1511,7 @@ where
         &self,
         operation_id: OperationId,
         request: ClearAiSessionRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiSession>, AppError> {
         self.repository
             .clear_ai_session(operation_id, request.session_id, Timestamp::now())
             .await
@@ -1578,7 +1578,7 @@ where
         &self,
         operation_id: OperationId,
         request: CreateAiMemoryRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiMemory>, AppError> {
         // Fresh ID per attempt; excluded from receipt request bytes so exact retries
         // replay the original committed resource even when this throwaway differs.
         self.repository
@@ -1596,7 +1596,7 @@ where
         &self,
         operation_id: OperationId,
         request: UpdateAiMemoryRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiMemory>, AppError> {
         self.repository
             .update_ai_memory(
                 operation_id,
@@ -3606,11 +3606,17 @@ mod tests {
         fn create_ai_session(
             &self,
             _: OperationId,
-            _: AiSessionId,
-            _: String,
-            _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("create_ai_session")
+            id: AiSessionId,
+            title: String,
+            now: Timestamp,
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiSession>> {
+            let result = self.response("create_ai_session");
+            Box::pin(async move {
+                Ok(AiResourceMutation {
+                    mutation: result.await?,
+                    resource: Some(AiSession::new(id, title, now).unwrap()),
+                })
+            })
         }
         fn rename_ai_session(
             &self,
@@ -3618,8 +3624,8 @@ mod tests {
             _: AiSessionId,
             _: String,
             _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("rename_ai_session")
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiSession>> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn delete_ai_session(
             &self,
@@ -3634,8 +3640,8 @@ mod tests {
             _: OperationId,
             _: AiSessionId,
             _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("clear_ai_session")
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiSession>> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn get_ai_session(&self, _: AiSessionId) -> crate::RepositoryFuture<'_, AiSession> {
             self.calls.lock().unwrap().push("get_ai_session");
@@ -3690,8 +3696,8 @@ mod tests {
             _: AiMemoryId,
             _: String,
             _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("create_ai_memory")
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiMemory>> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn update_ai_memory(
             &self,
@@ -3699,8 +3705,8 @@ mod tests {
             _: AiMemoryId,
             _: String,
             _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("update_ai_memory")
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiMemory>> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn delete_ai_memory(
             &self,
@@ -4657,7 +4663,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(first.newly_committed);
+        assert!(first.mutation.newly_committed);
         assert!(sink.0.lock().unwrap().is_empty());
 
         *repository.result.lock().unwrap() = Ok(mutation_with_flag(false));
@@ -4670,7 +4676,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(!replay.newly_committed);
+        assert!(!replay.mutation.newly_committed);
         assert!(sink.0.lock().unwrap().is_empty());
         assert_eq!(
             repository.calls.lock().unwrap().as_slice(),

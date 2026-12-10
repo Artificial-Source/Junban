@@ -5,7 +5,7 @@ import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 
 let server: ServerContext;
 test.beforeEach(async () => {
-  server = await startServer({ seed: false });
+  server = await startServer({ seed: false, newProfile: true });
 });
 test.afterEach(async () => {
   await server?.cleanup();
@@ -33,6 +33,34 @@ test("skipping inline setup keeps the capture draft and never writes workspace c
   expect(writes).toEqual([]);
 });
 
+test("a new workspace starts on Standard and keeps More views closed after its first task", async ({
+  page,
+}) => {
+  await page.goto(appUrlWithToken(server.baseUrl, server.token, "/today"));
+  const main = page.getByRole("main");
+  const capture = main.getByRole("textbox", { name: "Task", exact: true });
+  await main.getByRole("button", { name: "Water herbs every week", exact: true }).click();
+  await expect(capture).toHaveValue("Water herbs every week");
+  await expect(main.getByText("Repeat: Weekly")).toBeVisible();
+  await capture.press("Enter");
+  await expect(capture).toHaveValue("");
+  await page.reload();
+
+  const sidebar = page.getByRole("complementary", { name: "Main navigation" });
+  const more = sidebar.getByRole("button", { name: "More views", exact: true });
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await more.click();
+  const views = sidebar.getByRole("navigation", { name: "Views" });
+  for (const name of ["Calendar", "Stats", "Someday / Maybe", "Completed"]) {
+    await expect(views.getByRole("link", { name, exact: true })).toBeVisible();
+  }
+  for (const name of ["Matrix", "Cancelled", "Quick Wins", "Filters & Labels"]) {
+    await expect(views.getByRole("link", { name, exact: true })).toHaveCount(0);
+  }
+  await page.reload();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+});
+
 test("a first-run preset and appearance survive reopening without enabling AI", async ({
   page,
 }) => {
@@ -50,7 +78,7 @@ test("a first-run preset and appearance survive reopening without enabling AI", 
   await page.getByText("Set up workspace", { exact: true }).click();
   const setup = page.getByRole("form", { name: "Workspace setup" });
   await setup.getByRole("radio", { name: "Nord", exact: true }).press("Space");
-  await setup.getByRole("radio", { name: "Accent color #10b981" }).press("Space");
+  await setup.getByRole("radio", { name: "Accent color Emerald" }).press("Space");
   await setup.getByRole("radio", { name: "Standard", exact: true }).check();
   await setup.getByRole("button", { name: "Save setup" }).click();
   await expect(setup).toHaveCount(0);
@@ -71,7 +99,7 @@ test("a first-run preset and appearance survive reopening without enabling AI", 
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Set up workspace", { exact: true }).click();
   await expect(dialog.getByRole("radio", { name: "Nord", exact: true })).toBeChecked();
-  await expect(dialog.getByRole("radio", { name: "Accent color #10b981" })).toBeChecked();
+  await expect(dialog.getByRole("radio", { name: "Accent color Emerald" })).toBeChecked();
   await dialog.getByLabel("Open AI settings when finished").check();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/ai$/);

@@ -1468,4 +1468,56 @@ mod tests {
                 .any(|item| item.id == new_comment)
         );
     }
+
+    #[tokio::test]
+    async fn comment_edit_and_delete_undo_restore_the_exact_comment() {
+        let profile = TestProfile::new();
+        let owner = ProfileOwner::open(&profile.0).unwrap();
+        let repo = owner.repository();
+        let created_at = Timestamp::now();
+        let later = created_at
+            .checked_add(jiff::SignedDuration::from_mins(5))
+            .unwrap();
+        let task = create(&repo, operation(), "Commented", None, created_at).await;
+        let comment = CommentId::new();
+        repo.create_comment(
+            operation(),
+            comment,
+            task,
+            CommentBody::new("Original").unwrap(),
+            created_at,
+        )
+        .await
+        .unwrap();
+        let assert_only_comment = |comments: Vec<junban_domain::Comment>, content: &str| {
+            assert_eq!(comments.len(), 1);
+            assert_eq!(comments[0].id, comment);
+            assert_eq!(comments[0].task_id, task);
+            assert_eq!(comments[0].content.as_str(), content);
+            assert_eq!(comments[0].created_at, created_at);
+        };
+
+        let edit = operation();
+        repo.patch_comment(
+            edit,
+            comment,
+            junban_app::CommentPatch {
+                content: Some(CommentBody::new("Edited").unwrap()),
+            },
+            later,
+        )
+        .await
+        .unwrap();
+        let undo_edit = operation();
+        repo.undo(edit, undo_edit, later).await.unwrap();
+        assert_only_comment(repo.list_comments(task).await.unwrap(), "Original");
+        repo.undo(undo_edit, operation(), later).await.unwrap();
+        assert_only_comment(repo.list_comments(task).await.unwrap(), "Edited");
+
+        let delete = operation();
+        repo.delete_comment(delete, comment, later).await.unwrap();
+        assert!(repo.list_comments(task).await.unwrap().is_empty());
+        repo.undo(delete, operation(), later).await.unwrap();
+        assert_only_comment(repo.list_comments(task).await.unwrap(), "Edited");
+    }
 }

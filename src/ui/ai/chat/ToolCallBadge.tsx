@@ -21,7 +21,7 @@ export const ToolCallBadge = memo(function ToolCallBadge({
     <span
       className={`inline-flex items-center text-xs transition-colors ${
         phase6
-          ? "gap-0.5 px-1.5 py-0.5 text-[10px] whitespace-nowrap text-on-surface-secondary border-r border-border last:border-r-0"
+          ? "gap-0.5 px-1.5 py-0.5 text-[0.625rem] whitespace-nowrap text-on-surface-secondary border-r border-border last:border-r-0"
           : `gap-1.5 px-2.5 py-1 rounded-full border ${
               isComplete
                 ? "bg-surface-secondary border-border text-on-surface-secondary"

@@ -181,6 +181,28 @@ pub fn classified_routes() -> &'static [ClassifiedRoute] {
             path: "/api/v1/backup/validate",
             access: RouteAccess::OperatorOnly,
         },
+        // Automatic backups are the operator's safety net; automation can neither
+        // turn them off nor restore from them.
+        ClassifiedRoute {
+            method: "GET",
+            path: "/api/v1/backup/automatic",
+            access: RouteAccess::OperatorOnly,
+        },
+        ClassifiedRoute {
+            method: "PUT",
+            path: "/api/v1/backup/automatic",
+            access: RouteAccess::OperatorOnly,
+        },
+        ClassifiedRoute {
+            method: "DELETE",
+            path: "/api/v1/backup/automatic",
+            access: RouteAccess::OperatorOnly,
+        },
+        ClassifiedRoute {
+            method: "POST",
+            path: "/api/v1/backup/automatic/restore",
+            access: RouteAccess::OperatorOnly,
+        },
         // Plugin administration and execution are never automation surfaces.
         #[cfg(feature = "plugin-sdk")]
         ClassifiedRoute {

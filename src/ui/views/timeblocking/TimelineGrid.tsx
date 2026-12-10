@@ -4,6 +4,7 @@
  */
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import {
 } from "react";
 import type { ProjectDto, TaskDto, TimeBlockDto, TimeSlotDto } from "../../api/client";
 import { todayKey } from "../../lib/dates";
+import { formatCivilFullDate } from "../calendar/calendarRange";
 import { TimeBlockCard } from "./TimeBlockCard";
 import { TimeSlotCard } from "./TimeSlotCard";
 import {
@@ -137,6 +139,7 @@ export function TimelineGrid({
   const [nowOffset, setNowOffset] = useState<number | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const disposeDragRef = useRef<(() => void) | null>(null);
+  const shortcutHintId = useId();
   const today = todayKey();
 
   useEffect(() => {
@@ -369,11 +372,22 @@ export function TimelineGrid({
     drag?.type === "create" ? creationRange(drag.originMinutes, drag.currentMinutes) : null;
 
   return (
+    // Focusable so its single-key shortcuts work only while the schedule has focus.
     <div
-      className="relative top-px mr-6 min-h-0 min-w-0 flex-1 overflow-auto [&_[data-resize-edge]]:[touch-action:pan-x_pinch-zoom]"
+      role="group"
+      aria-label="Schedule"
+      aria-describedby={shortcutHintId}
+      aria-keyshortcuts="1 2 3 4 5 6 7 T ArrowLeft ArrowRight"
+      tabIndex={0}
+      className="relative top-px mr-6 min-h-0 min-w-0 flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&_[data-resize-edge]]:[touch-action:pan-x_pinch-zoom]"
       data-testid="timeblocking-timeline"
       data-mode={mode}
     >
+      <p id={shortcutHintId} className="sr-only">
+        Keys 1 to 7 show that many days, T shows today, and Left or Right arrow shows the previous
+        or next days. On a selected block, Up or Down arrow moves it, Shift with Up or Down resizes
+        it, Enter edits it and Delete removes it.
+      </p>
       <div
         className={
           mode === "week"
@@ -423,13 +437,15 @@ export function TimelineGrid({
           }}
         >
           <div
+            role="list"
+            aria-label="Hours"
             className={`relative w-10 shrink-0 ${mode === "week" ? "sm:w-14" : "sm:w-16"}`}
-            aria-hidden="true"
           >
             {hourMarks.map(({ hour, top }) => (
               <div
+                role="listitem"
                 key={hour}
-                className="absolute right-1 -translate-y-1/2 text-[10px] text-on-surface-muted sm:right-2 sm:text-xs"
+                className="absolute right-1 -translate-y-1/2 text-[0.625rem] text-on-surface-muted sm:right-2 sm:text-xs"
                 style={{ top }}
               >
                 {formatHourLabel(hour)}
@@ -443,6 +459,8 @@ export function TimelineGrid({
             return (
               <div
                 key={date}
+                role="group"
+                aria-label={formatCivilFullDate(date)}
                 data-timeline-date={date}
                 data-testid={`timeline-column-${date}`}
                 className="relative min-w-[80px] flex-1 border-l border-border sm:min-w-[120px]"

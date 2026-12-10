@@ -148,6 +148,7 @@ pub(crate) fn list_analysis_tasks(
         tasks,
         revision,
         as_of_date: as_of.as_of_date,
+        completed_today: None,
         next_cursor: None,
     })
 }
@@ -552,12 +553,38 @@ pub(crate) fn list_tasks(
     } else {
         None
     };
+    let completed_today = match query.view {
+        Some(TaskViewPreset::Today) => Some(count_completed_on_day(&tx, as_of)?),
+        _ => None,
+    };
     Ok(TaskListPage {
         tasks,
         revision,
         as_of_date: as_of.as_of_date,
+        completed_today,
         next_cursor,
     })
+}
+
+/// Today's progress counts every task finished on the local day, including tasks
+/// that were due on another day or had no due date.
+fn count_completed_on_day(tx: &Connection, as_of: TaskListAsOf) -> Result<u64, RepositoryError> {
+    tx.prepare_cached(
+        "SELECT count(*) FROM tasks
+         WHERE status = 'completed'
+           AND unixepoch(completed_at) >= ?1 AND unixepoch(completed_at) < ?2",
+    )
+    .and_then(|mut statement| {
+        statement.query_row(
+            params![
+                as_of.day_start.as_second(),
+                as_of.recent_completed_until.as_second()
+            ],
+            // SQLite counts are signed 64-bit and never negative.
+            |row| row.get::<_, i64>(0).map(i64::unsigned_abs),
+        )
+    })
+    .map_err(storage_error)
 }
 
 #[cfg(test)]

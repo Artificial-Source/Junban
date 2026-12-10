@@ -208,6 +208,69 @@ async fn capture_matches_one_project_ignoring_case_and_rejects_a_shared_or_missi
 }
 
 #[tokio::test]
+async fn final_sigma_project_name_resolves_for_capture_filter_and_import() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let clock = now().to_zoned_datetime(TimeZone::UTC);
+    let capture = || repo.capture_task(operation(), "Plan +ΟΣ".into(), false, clock.clone());
+
+    let later = ProjectId::new();
+    let mut project = project_draft(" ΟΣ ");
+    project.sort_order = SortOrder::new(2);
+    repo.create_project(operation(), later, project, now())
+        .await
+        .unwrap();
+    assert_eq!(
+        capture().await.unwrap().task().unwrap().project_id,
+        Some(later)
+    );
+
+    // This independently created project appears first in the sidebar, not first by insertion.
+    let first = ProjectId::new();
+    repo.create_project(operation(), first, project_draft("ΟΣ"), now())
+        .await
+        .unwrap();
+    assert_eq!(
+        capture().await.unwrap_err(),
+        RepositoryError::Validation(ValidationError::AmbiguousName {
+            field: "project",
+            name: "ΟΣ".into(),
+        })
+    );
+
+    let content = r#"{"tasks":[{"title":"Imported","project":"ος"}]}"#;
+    let imported = repo
+        .apply_import(
+            operation(),
+            TransferApply {
+                format: TransferFormat::Json,
+                fingerprint: junban_domain::content_fingerprint(content),
+                content: content.into(),
+                project_name_mapping: vec![],
+                tag_name_mapping: vec![],
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let imported = repo
+        .get_task(imported.event.affected.task_ids[0])
+        .await
+        .unwrap();
+    assert_eq!(imported.project_id, Some(first));
+    assert_eq!(repo.list_catalog().await.unwrap().projects.len(), 2);
+
+    let mut query = TaskQuery::new();
+    query.filter.project_name = Some(EntityName::new(" ΟΣ ").unwrap());
+    let page = repo
+        .list_tasks(query, list_as_of(clock.date()))
+        .await
+        .unwrap();
+    assert_eq!(page.tasks, [imported]);
+}
+
+#[tokio::test]
 async fn analysis_snapshot_hydrates_tasks_tags_and_current_revision() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

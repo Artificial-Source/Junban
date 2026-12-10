@@ -13,8 +13,8 @@ use rusqlite::{Connection, params};
 use crate::helpers::validation;
 use crate::ops_types::status_name;
 use crate::rows::{
-    TASK_COLUMNS, invalid_sql, parse_sql, project_ids_named, resolve_tag_names, storage_error,
-    task_from_row,
+    ProjectNameLookup, TASK_COLUMNS, invalid_sql, parse_sql, project_id_named, resolve_tag_names,
+    storage_error, task_from_row,
 };
 use crate::tx::global_revision;
 
@@ -38,7 +38,7 @@ fn resolve_query_names(
 ) -> Result<(), RepositoryError> {
     if let Some(name) = query.filter.project_name.take() {
         // A filter is a read: an unknown name matches nothing instead of failing the list.
-        let id = project_ids_named(tx, name.as_str())?.first().copied();
+        let id = project_id_named(tx, name.as_str(), ProjectNameLookup::First)?;
         query.filter.project_id = Some(Some(id.unwrap_or_else(ProjectId::new)));
     }
     if !query.filter.tag_names.is_empty() {

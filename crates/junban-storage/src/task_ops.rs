@@ -190,23 +190,19 @@ pub(super) fn capture_task(
     draft.estimated_minutes = entry.estimated_minutes;
     draft.recurrence_rule = entry.recurrence_rule;
     if let Some(name) = entry.project_name {
-        let ids = crate::rows::project_ids_named(&tx, name.as_str())?;
-        let name = name.as_str().trim().to_owned();
-        draft.project_id = match ids.as_slice() {
-            [id] => Some(*id),
-            [] => {
-                return Err(validation(ValidationError::UnknownName {
+        draft.project_id = Some(
+            crate::rows::project_id_named(
+                &tx,
+                name.as_str(),
+                crate::rows::ProjectNameLookup::Unique,
+            )?
+            .ok_or_else(|| {
+                validation(ValidationError::UnknownName {
                     field: "project",
-                    name,
-                }));
-            }
-            _ => {
-                return Err(validation(ValidationError::AmbiguousName {
-                    field: "project",
-                    name,
-                }));
-            }
-        };
+                    name: name.as_str().trim().to_owned(),
+                })
+            })?,
+        );
     }
     let mut tag_events = Vec::new();
     for name in entry.tag_names {

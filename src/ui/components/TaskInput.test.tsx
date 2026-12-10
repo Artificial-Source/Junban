@@ -6,6 +6,7 @@ import { Inbox } from "../views/Inbox";
 import { QuickAddModal } from "./QuickAddModal";
 import { FormDraftProvider } from "../context/FormDrafts";
 import type { MutationOperation } from "../hooks/useMutations";
+import { ApiError } from "../api/client";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -155,10 +156,41 @@ it("adds an undated task to the owner's new day while Today still shows yesterda
   await act(async () => vi.advanceTimersByTimeAsync(200));
   expect(container.textContent).toContain(`Due ${new Date(2026, 10, 26).toLocaleDateString()}`);
   await act(async () => submit());
-  expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: "2026-11-26" });
-  expect(prepare.mock.calls[0]?.[3]).toBe("2026-11-26");
+  expect(prepare.mock.calls[0]?.[0]).toEqual({
+    input: "Read",
+    today_default: true,
+    expected_as_of_date: "2026-11-26",
+  });
+  expect(prepare.mock.calls[0]?.[2]).toBe("2026-11-26");
   expect(save).toHaveBeenCalledTimes(1);
   expect(input.value).toBe("");
+});
+
+it("asks for a fresh look when the owner's day turns before the save lands", async () => {
+  act(() => render(<TaskInput todayDefault ownerDate="2026-11-25" />));
+  parse.mockResolvedValue({
+    title: "Read",
+    someday: false,
+    tag_names: [],
+    tokens: [],
+    as_of_date: "2026-11-25",
+  });
+  save.mockResolvedValueOnce({
+    status: "rejected",
+    error: new ApiError("Validation failed", {
+      status: 422,
+      code: "validation_failed",
+      retryable: false,
+      requestId: "request-1",
+      fields: { expected_as_of_date: "the owner's day has changed since it was reviewed" },
+    }),
+  });
+  act(() => edit("Read"));
+  await act(async () => submit());
+  expect(input.value).toBe("Read");
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "The date changed before this was saved. Check the details, then press Enter or Add task again.",
+  );
 });
 
 it("refreshes the unchanged Today preview when the owner's day changes in either direction", async () => {
@@ -201,7 +233,11 @@ it("refreshes the unchanged Today preview when the owner's day changes in either
     );
   }
   await act(async () => submit());
-  expect(prepare.mock.calls[0]?.[1]).toEqual({ due_date: day });
+  expect(prepare.mock.calls[0]?.[0]).toEqual({
+    input: "Read",
+    today_default: true,
+    expected_as_of_date: day,
+  });
 });
 
 it("requires a fresh review if the owner zone changes while a timed draft is open", async () => {
@@ -225,9 +261,9 @@ it("requires a fresh review if the owner zone changes while a timed draft is ope
   expect(save).not.toHaveBeenCalled();
   expect(container.textContent).toContain("America/Chicago");
   await act(async () => submit());
-  expect(prepare.mock.calls[0]?.[0].due_time).toEqual({
-    time: "01:30:00",
-    time_zone: "America/Chicago",
+  expect(prepare.mock.calls[0]?.[0]).toEqual({
+    input: "Read at 1:30 am",
+    expected_as_of_date: "2026-11-01",
   });
   expect(save).toHaveBeenCalledTimes(1);
 });
@@ -276,7 +312,7 @@ it("keeps previous chips disabled and ignores an older reply after editing", asy
   await act(async () => vi.advanceTimersByTimeAsync(200));
   await act(async () => resolveOld({ title: "Stale title", someday: false, tag_names: [] }));
   await act(async () => submit());
-  expect(prepare.mock.calls[0]?.[0].title).toBe("New title");
+  expect(prepare.mock.calls[0]?.[0].input).toBe("New title");
 });
 
 it("keeps an unconfirmed draft locked and replays without parsing or preparing again", async () => {

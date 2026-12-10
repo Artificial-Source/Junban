@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use crate::commands::{
     call_and_emit, insert_opt_str, insert_opt_u32, require_confirm, validate_date_arg,
-    validate_instant_arg, validate_uuid_arg,
+    validate_uuid_arg,
 };
 use crate::error::CliError;
 use crate::output::OutputMode;
@@ -183,24 +183,6 @@ pub async fn undo(
         mode,
         "undo_operation",
         json!({ "source_operation_id": operation_id }),
-    )
-    .await
-}
-
-#[allow(dead_code)]
-pub async fn edit_deadline(
-    session: &mut Session,
-    mode: OutputMode,
-    id: &str,
-    deadline: &str,
-) -> Result<(), CliError> {
-    let id = validate_uuid_arg(id, "task_id")?;
-    let deadline = validate_instant_arg(deadline, "deadline")?;
-    call_and_emit(
-        session,
-        mode,
-        "patch_task",
-        json!({ "task_id": id, "deadline": deadline }),
     )
     .await
 }

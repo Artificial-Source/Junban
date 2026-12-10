@@ -123,29 +123,24 @@ pub fn parse_package(bytes: &[u8]) -> Result<ParsedPackage<'_>> {
 }
 
 pub fn verify_package(bytes: &[u8]) -> Result<VerifiedPackage<'_>> {
+    verify_package_with_key(bytes).map(|(verified, _)| verified)
+}
+
+/// [`verify_package`] that also returns the publisher key it just verified, so
+/// callers need not parse the envelope a second time to learn it.
+pub(crate) fn verify_package_with_key(bytes: &[u8]) -> Result<(VerifiedPackage<'_>, &[u8; 32])> {
     let parsed = parse_package(bytes)?;
     let manifest = RuntimeManifest::parse_canonical(parsed.manifest_bytes)?;
     let manifest_hash = sha256(parsed.manifest_bytes);
     let component_hash = sha256(parsed.component_bytes);
-    if decode_hex_32(&manifest.component_sha256, "component_sha256")? != component_hash {
-        return Err(SdkError::Identity {
-            field: "component_sha256",
-        });
-    }
-    let key_hash = sha256(parsed.public_key);
-    if decode_hex_32(&manifest.publisher.key_id, "publisher.key_id")? != key_hash {
-        return Err(SdkError::Identity {
-            field: "publisher.key_id",
-        });
-    }
-    let key = VerifyingKey::from_bytes(parsed.public_key).map_err(|_| SdkError::Signature)?;
-    let mut message = Vec::with_capacity(PACKAGE_DOMAIN.len() + 64);
-    message.extend_from_slice(PACKAGE_DOMAIN);
-    message.extend_from_slice(&manifest_hash);
-    message.extend_from_slice(&component_hash);
-    key.verify_strict(&message, &Signature::from_bytes(parsed.signature))
-        .map_err(|_| SdkError::Signature)?;
-    Ok(VerifiedPackage {
+    let key_hash = verify_declared_identity_and_signature(
+        &manifest,
+        &manifest_hash,
+        &component_hash,
+        parsed.public_key,
+        parsed.signature,
+    )?;
+    let verified = VerifiedPackage {
         manifest,
         identities: PackageIdentities {
             package_sha256: hex(&sha256(parsed.envelope_bytes)),
@@ -158,7 +153,47 @@ pub fn verify_package(bytes: &[u8]) -> Result<VerifiedPackage<'_>> {
                 .map_err(|_| SdkError::Length { field: "component" })?,
         },
         component_bytes: parsed.component_bytes,
-    })
+    };
+    Ok((verified, parsed.public_key))
+}
+
+/// The checks both verifiers apply once the manifest and component digests are
+/// known, in this order: the manifest's declared component hash, the declared
+/// publisher key identity, then the strict signature. Returns the key hash.
+fn verify_declared_identity_and_signature(
+    manifest: &RuntimeManifest,
+    manifest_hash: &[u8; 32],
+    component_hash: &[u8; 32],
+    public_key: &[u8; 32],
+    signature: &[u8; 64],
+) -> Result<[u8; 32]> {
+    if decode_hex_32(&manifest.component_sha256, "component_sha256")? != *component_hash {
+        return Err(SdkError::Identity {
+            field: "component_sha256",
+        });
+    }
+    let key_hash = sha256(public_key);
+    if decode_hex_32(&manifest.publisher.key_id, "publisher.key_id")? != key_hash {
+        return Err(SdkError::Identity {
+            field: "publisher.key_id",
+        });
+    }
+    let key = VerifyingKey::from_bytes(public_key).map_err(|_| SdkError::Signature)?;
+    key.verify_strict(
+        &signing_message(manifest_hash, component_hash),
+        &Signature::from_bytes(signature),
+    )
+    .map_err(|_| SdkError::Signature)?;
+    Ok(key_hash)
+}
+
+/// Domain-separated preimage the publisher signs.
+fn signing_message(manifest_hash: &[u8; 32], component_hash: &[u8; 32]) -> Vec<u8> {
+    let mut message = Vec::with_capacity(PACKAGE_DOMAIN.len() + 64);
+    message.extend_from_slice(PACKAGE_DOMAIN);
+    message.extend_from_slice(manifest_hash);
+    message.extend_from_slice(component_hash);
+    message
 }
 
 /// Verify one exact JBP1 envelope from a bounded seekable source without a
@@ -233,24 +268,13 @@ pub fn verify_package_reader<R: Read + Seek>(
     let manifest = RuntimeManifest::parse_canonical(&manifest_bytes)?;
     let manifest_hash: [u8; 32] = Sha256::digest(&manifest_bytes).into();
     let component_hash = hash_reader_range(reader, component_offset, component_len)?;
-    if decode_hex_32(&manifest.component_sha256, "component_sha256")? != component_hash {
-        return Err(SdkError::Identity {
-            field: "component_sha256",
-        });
-    }
-    let key_hash: [u8; 32] = Sha256::digest(public_key).into();
-    if decode_hex_32(&manifest.publisher.key_id, "publisher.key_id")? != key_hash {
-        return Err(SdkError::Identity {
-            field: "publisher.key_id",
-        });
-    }
-    let key = VerifyingKey::from_bytes(&public_key).map_err(|_| SdkError::Signature)?;
-    let mut message = Vec::with_capacity(PACKAGE_DOMAIN.len() + 64);
-    message.extend_from_slice(PACKAGE_DOMAIN);
-    message.extend_from_slice(&manifest_hash);
-    message.extend_from_slice(&component_hash);
-    key.verify_strict(&message, &Signature::from_bytes(&signature))
-        .map_err(|_| SdkError::Signature)?;
+    let key_hash = verify_declared_identity_and_signature(
+        &manifest,
+        &manifest_hash,
+        &component_hash,
+        &public_key,
+        &signature,
+    )?;
     let package_hash = hash_reader_range(reader, 0, package_len)?;
     reader
         .seek(SeekFrom::Start(component_offset))
@@ -315,11 +339,9 @@ pub fn pack_package(
         });
     }
     let manifest_hash = sha256(&manifest_bytes);
-    let mut message = Vec::with_capacity(PACKAGE_DOMAIN.len() + 64);
-    message.extend_from_slice(PACKAGE_DOMAIN);
-    message.extend_from_slice(&manifest_hash);
-    message.extend_from_slice(&component_hash);
-    let signature = signing_key.sign(&message).to_bytes();
+    let signature = signing_key
+        .sign(&signing_message(&manifest_hash, &component_hash))
+        .to_bytes();
     let capacity = HEADER_BYTES
         .checked_add(manifest_bytes.len())
         .and_then(|value| value.checked_add(FIXED_AFTER_MANIFEST))

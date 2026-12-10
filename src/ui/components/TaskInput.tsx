@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus } from "lucide-react";
+import { ApiError } from "../api/client";
 import type { ProjectDto } from "../api/types";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useFormDraft } from "../context/FormDrafts";
@@ -10,6 +11,7 @@ import { useQuickEntryPreview } from "../hooks/useQuickEntryPreview";
 import { useTaskMutations, type PreparedCapture } from "../hooks/useTaskMutations";
 import { formatMutationError, UNCONFIRMED_SAVE, useSaveRecovery } from "../hooks/useMutations";
 import type { AppRoute } from "../hooks/useRouting";
+import { QUICK_ENTRY_EXAMPLES } from "../lib/quickEntryExamples";
 import { GettingStarted } from "./GettingStarted";
 import {
   keepQuickEntryWords,
@@ -43,8 +45,14 @@ const emptyCapture = {
   error: null as string | null,
 };
 
-const examples = ["Return library books tomorrow p2", "Water herbs every week"];
 const REVIEW_HINT = "Check the details, then press Enter or Add task again.";
+
+function captureError(error: unknown) {
+  // The owner refuses to date a task on a day other than the one the details were shown for.
+  return error instanceof ApiError && error.fields?.expected_as_of_date
+    ? `The date changed before this was saved. ${REVIEW_HINT}`
+    : formatMutationError(error);
+}
 
 export function TaskInput({
   origin = null,
@@ -190,7 +198,7 @@ export function TaskInput({
       } else if (result.status === "rejected") {
         setDraft((d) =>
           d.prepared === change
-            ? { ...emptyCapture, value: d.value, error: formatMutationError(result.error) }
+            ? { ...emptyCapture, value: d.value, error: captureError(result.error) }
             : d,
         );
       } else {
@@ -225,8 +233,8 @@ export function TaskInput({
       if (!change) {
         // The draft may have remained open past midnight without a list refresh.
         const scheduled = current?.parsed.due_date || current?.parsed.deadline;
-        const result =
-          todayDefault || scheduled ? await read(text, true) : (current ?? (await read(text)));
+        const fresh = todayDefault || !!scheduled;
+        const result = fresh ? await read(text, true) : (current ?? (await read(text)));
         if (
           !result ||
           requestedVersion !== version.current ||
@@ -266,10 +274,11 @@ export function TaskInput({
           return;
         }
         change = prepareCapture(
-          parsed,
           {
+            input: text,
+            ...(todayDefault ? { today_default: true } : {}),
             ...(projectDefault ? { project_id: projectDefault.id } : {}),
-            ...(!parsed.due_date && effectiveDue ? { due_date: effectiveDue } : {}),
+            ...(fresh && parsed.as_of_date ? { expected_as_of_date: parsed.as_of_date } : {}),
           },
           origin,
           asOf,
@@ -427,7 +436,7 @@ export function TaskInput({
         )}
         {showExamples && (
           <div className="mt-2 flex flex-wrap gap-2">
-            {examples.map((example) => (
+            {QUICK_ENTRY_EXAMPLES.map((example) => (
               <button
                 key={example}
                 type="button"

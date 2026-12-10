@@ -200,15 +200,10 @@ where
         &self,
         operation_id: OperationId,
         input: String,
-        today_default: bool,
+        defaults: crate::CaptureDefaults,
     ) -> Result<CommittedMutation, AppError> {
         self.repository
-            .capture_task(
-                operation_id,
-                input,
-                today_default,
-                jiff::ZonedDateTime::now(),
-            )
+            .capture_task(operation_id, input, defaults, jiff::ZonedDateTime::now())
             .await
             .map_err(Into::into)
     }
@@ -2872,7 +2867,7 @@ mod tests {
             &self,
             _: OperationId,
             _: String,
-            _: bool,
+            _: crate::CaptureDefaults,
             _: jiff::ZonedDateTime,
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("capture")

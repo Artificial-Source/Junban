@@ -11,6 +11,7 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { useFormDraft } from "../context/FormDrafts";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { formatMutationError, UNCONFIRMED_SAVE } from "../hooks/useMutations";
+import { GUIDANCE_DURATION_MS } from "./Toast";
 import { appHref } from "../lib/routeLocation";
 import { localDateTimeInputFromInstant } from "./taskDraft";
 import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
@@ -137,7 +138,9 @@ export function TaskContextMenu({
   async function setRelativeDueDate(offset: number | "Monday" | "Saturday") {
     const scope = getMutationScope();
     if (!scope) {
-      showToast("error", "Wait for the workspace to connect, then choose a due date.");
+      showToast("error", "Wait for the workspace to connect, then choose a due date.", {
+        durationMs: GUIDANCE_DURATION_MS,
+      });
       return false;
     }
     const { as_of_date } = await listTasks({ limit: 1 });
@@ -156,7 +159,9 @@ export function TaskContextMenu({
   async function duplicate() {
     const scope = getMutationScope();
     if (!scope) {
-      showToast("error", "Wait for the workspace to connect, then duplicate the task.");
+      showToast("error", "Wait for the workspace to connect, then duplicate the task.", {
+        durationMs: GUIDANCE_DURATION_MS,
+      });
       return;
     }
     const body = { expected_revision: task.revision };

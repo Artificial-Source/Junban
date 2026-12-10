@@ -432,6 +432,17 @@ pub struct TagDraft {
     pub color: HexColor,
 }
 
+/// What the screen a quick entry was typed on adds to its text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CaptureDefaults {
+    /// Put a task whose text gives no date on the owner's current day.
+    pub today_default: bool,
+    /// Project for a task whose text names none, such as the project being viewed.
+    pub project_id: Option<ProjectId>,
+    /// The owner's day the person reviewed. A save on another day is refused, not re-dated.
+    pub expected_as_of_date: Option<Date>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]

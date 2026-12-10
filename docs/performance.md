@@ -11,13 +11,13 @@ On 2026-07-28, same-host optimized measurements with empty fresh SQLite data rec
 | Legacy Junban Tailnet server |         179.25 MiB |
 | Kessai optimized Rust server |          13.45 MiB |
 
-Methodology: [`../goals/rust-rewrite/evidence/baseline-memory.md`](../goals/rust-rewrite/evidence/baseline-memory.md).
+Methodology: [`rust-rewrite/evidence/baseline-memory.md`](rust-rewrite/evidence/baseline-memory.md).
 
 Kessai is a feasibility comparator, not a Junban promise. Phase 1 established Junban's own numeric ceiling, workload protocol, variance and regression rules. Phase 9 must pass the same protocol and final ceiling.
 
 ## Phase 1 hosted-server harness
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-1-hosted-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-1-hosted-benchmark-protocol.md).
+Protocol authority: [`rust-rewrite/evidence/phase-1-hosted-benchmark-protocol.md`](rust-rewrite/evidence/phase-1-hosted-benchmark-protocol.md).
 
 Harness: [`../scripts/bench-hosted-server.py`](../scripts/bench-hosted-server.py) (Python 3 stdlib, Linux cgroup v2 + `systemd --user`). Default `--mode phase1` preserves the frozen Phase 1 protocol.
 
@@ -74,7 +74,7 @@ Quick mode uses 1 sample, 10 tasks, and 5 mutation cycles. Do not freeze it as t
 
 ## Phase 2 scale harness (`junban-phase2-scale-v1`)
 
-Frozen protocol: [`../goals/rust-rewrite/evidence/phase-2-context-map.md`](../goals/rust-rewrite/evidence/phase-2-context-map.md) (Ten-thousand-task protocol).
+Frozen protocol: [`rust-rewrite/evidence/phase-2-context-map.md`](rust-rewrite/evidence/phase-2-context-map.md) (Ten-thousand-task protocol).
 
 A development-only Rust seeder (`junban-scale-seed`, Cargo feature `scale-bench` on `junban-storage`) writes exactly N deterministic tasks into a fresh profile **before** server start. It is not linked into `junban-server` release artifacts and does not run inside the measured cgroup. Seed duration is recorded separately from server latency.
 
@@ -119,7 +119,7 @@ pnpm run bench:scale --output "$results/scale.json"
 
 Each scale sample also executes one near-cap pending-descendant completion plus undo and one near-cap subtree delete plus full-closure undo. Fail closed on non-2xx, malformed JSON, ordering/count errors, or operation receipt/replay mismatch.
 
-The authoritative Phase 2 run is checked in at [`../goals/rust-rewrite/evidence/phase-2-scale-bench.json`](../goals/rust-rewrite/evidence/phase-2-scale-bench.json). Across three fresh 10,000-task profiles it measured 14.25–15.11 MiB warm cgroup memory (15.14 MiB maximum peak); every latency class passed its frozen p95 budget. The same-commit five-sample Phase 1 workload result is [`../goals/rust-rewrite/evidence/phase-2-hosted-memory.json`](../goals/rust-rewrite/evidence/phase-2-hosted-memory.json), with 6.89 MiB median / 7.17 MiB maximum warm and 7.64 MiB maximum peak.
+The authoritative Phase 2 run is checked in at [`rust-rewrite/evidence/phase-2-scale-bench.json`](rust-rewrite/evidence/phase-2-scale-bench.json). Across three fresh 10,000-task profiles it measured 14.25–15.11 MiB warm cgroup memory (15.14 MiB maximum peak); every latency class passed its frozen p95 budget. The same-commit five-sample Phase 1 workload result is [`rust-rewrite/evidence/phase-2-hosted-memory.json`](rust-rewrite/evidence/phase-2-hosted-memory.json), with 6.89 MiB median / 7.17 MiB maximum warm and 7.64 MiB maximum peak.
 
 ### Quick scale smoke (not evidence)
 
@@ -137,7 +137,7 @@ pnpm bench:self-check
 
 ## Phase 3 temporal harness (`junban-phase3-temporal-v1`)
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-3-temporal-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-3-temporal-benchmark-protocol.md).
+Protocol authority: [`rust-rewrite/evidence/phase-3-temporal-benchmark-protocol.md`](rust-rewrite/evidence/phase-3-temporal-benchmark-protocol.md).
 
 `--mode temporal` extends the same cgroup harness; it does not add a second runner or runtime dependency. The existing development-only `junban-scale-seed --temporal-fixture` seeds a deterministic 10,000-task SQLite profile outside the measured cgroup before each server starts. The release server is the only measured process.
 
@@ -172,7 +172,7 @@ The 2026-07-31 authoritative rerun recorded 16.1523 MiB median / 16.5586 MiB max
 
 ## Phase 4 data harness (`junban-phase4-data-v1`)
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-4-data-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-4-data-benchmark-protocol.md).
+Protocol authority: [`rust-rewrite/evidence/phase-4-data-benchmark-protocol.md`](rust-rewrite/evidence/phase-4-data-benchmark-protocol.md).
 
 `--mode phase4` extends the same cgroup harness for streamed JSON export, complete backup, restore cutover, and post-restore warm memory. The seeder writes a deterministic profile outside the measured cgroup; the release server is the only measured process. Driver-side artifact I/O streams to/from temporary files without buffering export/backup payloads in Python.
 
@@ -188,7 +188,7 @@ python3 scripts/bench-hosted-server.py \
   --output "$results/data.json"
 ```
 
-Or use `pnpm run bench:phase4 --output "$results/data.json"`.
+Or use `pnpm run bench:backup-restore --output "$results/data.json"`.
 
 | Knob       |                                   Authoritative | Quick | Notes                                           |
 | ---------- | ----------------------------------------------: | ----: | ----------------------------------------------- |
@@ -206,7 +206,8 @@ The accepted three-sample 10,000-task run exported JSON at 506.48 ms p50 / 510.1
 
 ```bash
 python3 scripts/bench-hosted-server.py --mode phase4 --quick
-pnpm bench:phase4:quick
+# Or:
+pnpm bench:backup-restore:quick
 ```
 
 ## Cross-surface conformance
@@ -217,7 +218,7 @@ For a historical reproduction only, use `--phase5` or `--phase6` with matching h
 
 ## Phase 5 automation harness (`junban-phase5-automation-v1`)
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md). Cross-surface state parity is measured separately by [`../scripts/check-phase5-conformance.py`](../scripts/check-phase5-conformance.py) under the frozen conformance protocol.
+Protocol authority: [`rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md`](rust-rewrite/evidence/phase-5-automation-benchmark-protocol.md). Cross-surface state parity is measured separately by the [conformance harness](../scripts/check-conformance.py) under the frozen conformance protocol.
 
 The harness runs optimized binaries in transient cgroup-v2 user services. It measures:
 
@@ -228,8 +229,7 @@ The harness runs optimized binaries in transient cgroup-v2 user services. It mea
 ```bash
 cargo build --locked --release -p junban-server -p junban-cli -p junban-mcp
 pnpm run conformance --output "$results/conformance.json"
-python3 scripts/check-phase5-automation-budget.py \
-  --output "$results/automation-raw.json"
+pnpm run bench:automation --output "$results/automation-raw.json"
 ```
 
 `--quick` is a development smoke only. Authoritative mode requires Linux cgroup v2, `systemd --user`, a clean tracked worktree, optimized binaries built from that tree, and no environment-carried operator token.
@@ -239,7 +239,7 @@ The frozen ceilings are active-owner CLI p95 ≤150 ms, no-owner CLI p95 ≤350 
 If, and only if, the raw run fails solely for that explained delta and all required predicates pass, record the explicit decision:
 
 ```bash
-python3 scripts/check-phase5-automation-budget.py \
+pnpm run bench:automation \
   --accept-explained-owner-delta durable-sqlite-state-growth \
   --output "$results/automation.json"
 ```
@@ -249,17 +249,17 @@ The accepted Phase 5 run measured 22.092 ms active-owner CLI p95, 62.535 ms no-o
 ### Quick Phase 5 smoke (not evidence)
 
 ```bash
-python3 scripts/check-phase5-conformance.py --self-check
-python3 scripts/check-phase5-automation-budget.py --quick --output "$results/automation-quick.json"
+python3 scripts/check-conformance.py --self-check
+pnpm run bench:automation:quick --output "$results/automation-quick.json"
 ```
 
 ## Phase 6 schema-v6 conformance rerun (`junban-phase6-conformance-v1`)
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md`](../goals/rust-rewrite/evidence/phase-6-conformance-protocol.md). This is the same frozen 17-revision Phase 5 corpus and four-surface comparison, using matching Phase 6 optimized binaries and requiring schema version 6. It does not regenerate or weaken `phase-5-conformance.json`.
+Protocol authority: [`rust-rewrite/evidence/phase-6-conformance-protocol.md`](rust-rewrite/evidence/phase-6-conformance-protocol.md). This is the same frozen 17-revision Phase 5 corpus and four-surface comparison, using matching Phase 6 optimized binaries and requiring schema version 6. It does not regenerate or weaken `phase-5-conformance.json`.
 
 ```bash
-# In the matching historical checkout, with that revision's optimized binaries and web assets:
-python3 scripts/check-phase5-conformance.py --phase6 --authoritative \
+# Set phase6 to the clean historical checkout containing the matching release binaries and dist/.
+python3 scripts/check-conformance.py --phase6 --authoritative --repo "$phase6" --web-dir "$phase6/dist" \
   --output "$results/historical-schema6.json"
 ```
 
@@ -267,7 +267,7 @@ Do not use the historical mode with current binaries. Authoritative mode require
 
 ## Phase 6 disabled matched parent/head release
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-6-disabled-matched-release-protocol.md`](../goals/rust-rewrite/evidence/phase-6-disabled-matched-release-protocol.md).
+Protocol authority: [`rust-rewrite/evidence/phase-6-disabled-matched-release-protocol.md`](rust-rewrite/evidence/phase-6-disabled-matched-release-protocol.md).
 
 Harness: [`../scripts/check-phase6-disabled-matched-release.py`](../scripts/check-phase6-disabled-matched-release.py). Builds or accepts optimized Phase 5 parent-base (`351c842`) and exact-head `junban-server` plus matching `dist/` trees, then runs five interleaved Phase 1 health/UI/idle samples per side in cgroup-v2 user units.
 
@@ -280,11 +280,11 @@ pnpm bench:phase6-disabled-matched:quick
 
 Acceptance requires head maximum warm ≤24 MiB, head maximum peak ≤32 MiB, head median warm growth versus parent ≤ max(15%, 1 MiB), zero resident Node, and a disabled initial-UI/Phase 1 request proof with no AI/provider/model/media paths. Authoritative status also requires an idle host and a clean worktree. Contended-host numbers may be retained as preliminary only. In-process zero AI client construction is **not** claimed by this external harness; see the protocol’s separate claim section.
 
-Retained JSON/narrative: [`../goals/rust-rewrite/evidence/phase-6-disabled-matched-release.json`](../goals/rust-rewrite/evidence/phase-6-disabled-matched-release.json), [`../goals/rust-rewrite/evidence/phase-6-disabled-matched-release.md`](../goals/rust-rewrite/evidence/phase-6-disabled-matched-release.md).
+Retained JSON/narrative: [`rust-rewrite/evidence/phase-6-disabled-matched-release.json`](rust-rewrite/evidence/phase-6-disabled-matched-release.json), [`rust-rewrite/evidence/phase-6-disabled-matched-release.md`](rust-rewrite/evidence/phase-6-disabled-matched-release.md).
 
 ## Phase 6 enabled local-mock release evidence (`junban-phase6-enabled-local-mock-v1`)
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-6-enabled-benchmark-protocol.md`](../goals/rust-rewrite/evidence/phase-6-enabled-benchmark-protocol.md). Measures the exact optimized `junban-server` against a standalone OpenAI-compatible TLS fixture outside the server cgroup. The production `api.openai.com` origin is preserved via an ephemeral CA (`SSL_CERT_FILE`) and a benchmark-only `LD_PRELOAD` resolver/connect shim; no privileged bind, system trust, `/etc/hosts`, proxy, or shipped binary change is used. Authoritative acceptance requires an idle host and is not claimed from contended preliminary runs.
+Protocol authority: [`rust-rewrite/evidence/phase-6-enabled-benchmark-protocol.md`](rust-rewrite/evidence/phase-6-enabled-benchmark-protocol.md). Measures the exact optimized `junban-server` against a standalone OpenAI-compatible TLS fixture outside the server cgroup. The production `api.openai.com` origin is preserved via an ephemeral CA (`SSL_CERT_FILE`) and a benchmark-only `LD_PRELOAD` resolver/connect shim; no privileged bind, system trust, `/etc/hosts`, proxy, or shipped binary change is used. Authoritative acceptance requires an idle host and is not claimed from contended preliminary runs.
 
 ```bash
 python3 scripts/check-phase6-enabled-benchmark.py --self-check
@@ -301,7 +301,7 @@ Or use `pnpm bench:phase6-enabled:self-check` for the interception preflight. Do
 
 ## Phase 7 SDK matched release (`junban-phase7-sdk-matched-release-v1`)
 
-Protocol authority: [`../goals/rust-rewrite/evidence/phase-7-sdk-matched-release-protocol.md`](../goals/rust-rewrite/evidence/phase-7-sdk-matched-release-protocol.md). Harness: [`../scripts/check-phase7-sdk-matched-release.py`](../scripts/check-phase7-sdk-matched-release.py).
+Protocol authority: [`rust-rewrite/evidence/phase-7-sdk-matched-release-protocol.md`](rust-rewrite/evidence/phase-7-sdk-matched-release-protocol.md). Harness: [`../scripts/check-phase7-sdk-matched-release.py`](../scripts/check-phase7-sdk-matched-release.py).
 
 The harness builds optimized `junban-server` binaries into separate default and `--no-default-features` target roots, proves the SDK marker exists only in default and Wasmtime exists in neither Cargo tree/binary, then runs five interleaved copies of the exact frozen Phase 1 workload through `bench-hosted-server.py`. It records current/peak cgroup memory, RSS/PSS, one-process tree, binary size/hash, startup, latency, cleanup, and host cleanliness.
 
@@ -353,11 +353,11 @@ The accepted clean-candidate campaign at `7ac35e3588a0521671de19ac16bfa4ffc4ddd9
 | Rust       |                       29,319,168 bytes |  32,632,832 bytes |  91,678,720 / 131,328,000 bytes |
 | TypeScript |                      611,205,120 bytes | 715,870,208 bytes | 692,418,560 / 806,824,960 bytes |
 
-Machine-readable authorities are [`phase-7-default-benchmark.json`](../goals/rust-rewrite/evidence/phase-7-default-benchmark.json), [`phase-7-rust-benchmark.json`](../goals/rust-rewrite/evidence/phase-7-rust-benchmark.json), and [`phase-7-typescript-benchmark.json`](../goals/rust-rewrite/evidence/phase-7-typescript-benchmark.json). The full accepted scope, product dogfood, cross-platform matrices, reviews, and limitations are recorded in the [Phase 7 outcome](../goals/rust-rewrite/evidence/phase-7-outcome.md).
+Machine-readable authorities are [`phase-7-default-benchmark.json`](rust-rewrite/evidence/phase-7-default-benchmark.json), [`phase-7-rust-benchmark.json`](rust-rewrite/evidence/phase-7-rust-benchmark.json), and [`phase-7-typescript-benchmark.json`](rust-rewrite/evidence/phase-7-typescript-benchmark.json). The full accepted scope, product dogfood, cross-platform matrices, reviews, and limitations are recorded in the [Phase 7 outcome](rust-rewrite/evidence/phase-7-outcome.md).
 
 ## Desktop main-window memory
 
-The desktop target is approximately **250,000,000 bytes** (238 MiB) of summed proportional set size (PSS) with the authenticated main workspace visible and settled. It covers the whole Junban tree, not just the Rust process. A [blank GTK/WebKit window on the reference machine](../goals/rust-rewrite/evidence/phase-8-desktop.md#physical-seat-memory-authenticated-main-capture-unopened) measured 224–335 MB depending on compositing. The independent five-sample hosted-server ceiling remains 24 MiB warm cgroup memory and 32 MiB peak.
+The desktop target is approximately **250,000,000 bytes** (238 MiB) of summed proportional set size (PSS) with the authenticated main workspace visible and settled. It covers the whole Junban tree, not just the Rust process. A [blank GTK/WebKit window on the reference machine](rust-rewrite/evidence/phase-8-desktop.md#physical-seat-memory-authenticated-main-capture-unopened) measured 224–335 MB depending on compositing. The independent five-sample hosted-server ceiling remains 24 MiB warm cgroup memory and 32 MiB peak.
 
 Measure five independent launches of the same installed, optimized Linux package with a fixed dataset, viewport, scale, compositor, WebKitGTK version and cache policy. Keep the driver and build jobs out of the measurement. Record monotonic time from process spawn to first authenticated render with initial data; validate that checkpoint with a working input. Record PSS there and after a deterministic task add/read and settle interval. For each checkpoint retain `/proc/<pid>/smaps_rollup` PSS and process identity for the desktop owner and all attributable WebKit content, network and GPU helpers, including reparented ones. Convert the reported KiB to bytes before summing. Record sample bytes, median and range; do not substitute summed RSS, tray-only memory, or a browser-free run. Capture stays unopened for both checkpoints.
 
@@ -365,7 +365,7 @@ Launch time is split into three stages, each timed from spawn: the owner's runti
 
 ## Matched product surface measurements
 
-The [measured base/product comparison](../goals/rust-rewrite/evidence/product-measurements/summary.md)
+The [measured base/product comparison](rust-rewrite/evidence/product-measurements/summary.md)
 includes the transfer, DOM, discovery and hosted cgroup deltas and links to their raw samples.
 
 Compare the accepted desktop base with the clean composed product revision. Check out both exact
@@ -484,7 +484,7 @@ The automation journey records wall latency for authenticated HTTP, one-shot CLI
 ## Default-path discipline
 
 - Do not initialize AI provider clients, local voice engines, or Wasmtime during ordinary task-server startup.
-- Plugin runtime stays unloaded when no plugin is active. Ordinary `junban-server` must not link Wasmtime; the accepted Wave 0 child-process placement evidence/ADR lives under `goals/rust-rewrite/evidence/phase-7-host-placement*`, and the superseded probe crate is deleted.
+- Plugin runtime stays unloaded when no plugin is active. Ordinary `junban-server` must not link Wasmtime; the accepted Wave 0 child-process placement evidence/ADR lives under `docs/rust-rewrite/evidence/phase-7-host-placement*`, and the superseded probe crate is deleted.
 - Avoid eager dependency aggregation that quietly reintroduces idle cost.
 
 ## Phase expectations

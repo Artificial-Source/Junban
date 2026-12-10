@@ -543,6 +543,8 @@ Acceptance:
 
 **Outcome:** packaged desktop Junban uses one Rust process for application/server authority plus the platform webview, while retaining Quick Capture, tray and hosted access.
 
+**Proposed startup recovery (awaiting owner approval):** If a workspace window fails to open and Junban cannot close it, keep the current owner and offer only Restart Junban or Quit. Either action must finish closing the old windows before releasing the profile. The [Linux webview regression](../../src-tauri/tests/linux-webview.py) exercises both failures, replacement, and an external restore in the new process.
+
 Work:
 
 - Before wiring the shell, extract one hosted start/shutdown handle for the server executable, `LocalApiOwner` and Tauri. Keep the existing credential, worker and shutdown ordering; exercise the same lifecycle through each caller.

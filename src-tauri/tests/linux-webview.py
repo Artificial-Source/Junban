@@ -2,6 +2,10 @@
 
 Run with a built junban-desktop under junban-heavy; the driver creates its own
 Xvfb, D-Bus, home, resources and AppData. Never run against the login session.
+
+For the startup rollback case, build the non-shipping fault fixture with
+`cargo rustc -p junban-desktop --features custom-protocol -- --cfg junban_startup_faults`
+and pass BIN --startup-rollback [2x.png]. This uses the private X11 QA session.
 """
 
 import ctypes as ct
@@ -35,7 +39,10 @@ def button(name, activate=True):
             if (
                 item.get_name() == name
                 and item.get_role() == Atspi.Role.PUSH_BUTTON
-                and item.get_state_set().contains(Atspi.StateType.ENABLED)
+                and (
+                    not activate
+                    or item.get_state_set().contains(Atspi.StateType.ENABLED)
+                )
                 and item.get_action_iface()
             ):
                 return item.do_action(0) if activate else True
@@ -211,6 +218,84 @@ def native_titlebar(ids):
     return top > max(left, right, bottom)
 
 
+def metadata():
+    runtime = Path(os.environ["XDG_DATA_HOME"]) / "junban/runtime.json"
+    return json.loads(runtime.read_text()) if runtime.exists() else None
+
+
+def api(path, content=None):
+    token = Path(os.environ["XDG_DATA_HOME"]) / "junban/access-token"
+    req = urllib.request.Request(
+        "http://" + metadata()["address"] + path,
+        data=content,
+        headers={
+            "Authorization": "Bearer " + token.read_text().strip(),
+            "Content-Type": "application/octet-stream",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=5) as response:
+        return response.read()
+
+
+def tasks():
+    data = json.loads(api("/api/v1/tasks"))
+    return [row["title"] for row in data["tasks"]]
+
+
+def windows(title):
+    r = sp.run(
+        ["xdotool", "search", "--onlyvisible", "--name", "^" + title + "$"],
+        capture_output=True,
+        text=True,
+    )
+    return r.stdout.split()
+
+
+def check_startup_rollback(binary, screenshot=None):
+    fault = Path.home() / "fail-workspace-windows"
+    fault.touch()
+    proc = sp.Popen(
+        [binary, "--quick-capture"],
+        env={**os.environ, "JUNBAN_TEST_STARTUP_FAULT": str(fault)},
+        start_new_session=True,
+    )
+    try:
+        eventually(lambda: button("Restart Junban", False), "startup restart offered")
+        assert button("Quit", False) and not button("Retry", False)
+        original = metadata()
+        assert original["pid"] == proc.pid
+        # The failed capture still exists. A forwarded activation must not reopen it
+        # or release its port. The same owner still serves the same profile.
+        sp.run([binary, "--quick-capture"], check=True, timeout=8)
+        assert not windows("Junban Quick Capture")
+        backup = api("/api/v1/backup")
+        assert metadata() == original
+        if screenshot:
+            window, = windows("Junban")
+            sp.run(["import", "-window", window, screenshot], check=True)
+
+        fault.unlink()
+        assert button("Restart Junban")
+        assert proc.wait(timeout=15) == 0
+        successor = eventually(metadata, "replacement discovery")
+        assert successor["pid"] != original["pid"]
+        eventually(lambda: "main ready" in tasks(), "fresh workspace")
+        sp.run([binary, "--quick-capture"], check=True, timeout=8)
+        eventually(lambda: "capture refused main status" in tasks(), "fresh capture")
+        assert json.loads(api("/api/v1/backup/restore", backup))["restart_required"]
+        eventually(lambda: button("Quit Junban", False), "successor observes external restore")
+        assert not windows("Junban Quick Capture")
+        assert button("Quit Junban")
+        eventually(lambda: not metadata(), "replacement releases owner")
+        print("PASS double startup failure, retained owner, fresh restart and external restore")
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        proc.wait(timeout=5)
+
+
 def check(binary):
     home = Path.home()
     downloads = home / "Downloads"
@@ -236,32 +321,6 @@ def check(binary):
         )
     watcher = tray_watcher()
     proc = sp.Popen([binary, "--hidden"], start_new_session=True)
-    metadata = lambda: json.loads(runtime.read_text()) if runtime.exists() else None
-
-    def api(path, content=None):
-        req = urllib.request.Request(
-            "http://" + metadata()["address"] + path,
-            data=content,
-            headers={
-                "Authorization": "Bearer "
-                + (profile / "access-token").read_text().strip(),
-                "Content-Type": "application/octet-stream",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=5) as response:
-            return response.read()
-
-    def tasks():
-        data = json.loads(api("/api/v1/tasks"))
-        return [row["title"] for row in data["tasks"]]
-
-    def windows(title):
-        r = sp.run(
-            ["xdotool", "search", "--onlyvisible", "--name", "^" + title + "$"],
-            capture_output=True,
-            text=True,
-        )
-        return r.stdout.split()
 
     def centered_capture(w):
         size = sp.check_output(["xdotool", "getdisplaygeometry"], text=True).split()
@@ -397,15 +456,16 @@ def check(binary):
                 lambda: native_titlebar(windows("Junban")),
                 "external restore re-enables native titlebar before restart",
             )
-        # Simulate the package manager removing the running image. Retry must
+        # Simulate the package manager removing the running image. Restart must
         # launch the original installed PATH, not Linux's now-renamed image.
         old_binary = binary.with_suffix(".replaced")
         binary.rename(old_binary)
         eventually(lambda: button("Restart Junban"), "restart from server cutover page")
         eventually(lambda: not runtime.exists(), "old owner drained before relaunch")
-        eventually(lambda: windows("Junban"), "embedded retry after failed spawn")
+        eventually(lambda: button("Restart Junban", False), "restart after failed spawn")
+        assert not button("Retry", False)
         shutil.copy2(old_binary, binary)
-        eventually(lambda: button("Retry"), "enabled Retry after failed spawn")
+        eventually(lambda: button("Restart Junban"), "restart after repairing installation")
         successor = eventually(
             lambda: m if (m := metadata()) and m["pid"] != initial["pid"] else None,
             "visible successor owns listener",
@@ -546,6 +606,8 @@ def check(binary):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--isolated":
         check(Path(sys.argv[2]))
+    elif sys.argv[1] == "--isolated-rollback":
+        check_startup_rollback(Path(sys.argv[2]), *sys.argv[3:])
     else:
         src = Path(sys.argv[1]).resolve(strict=True)
         with tempfile.TemporaryDirectory(prefix="junban-native-probe-") as tmp:
@@ -567,6 +629,14 @@ if __name__ == "__main__":
                 Path(__file__).with_name("webview-probe.js"), dist / "test.js"
             )
             home = base / "home"
+            if sys.argv[2:3] == ["--startup-rollback"]:
+                runner = Path(__file__).resolve().parents[2] / "scripts/desktop-qa/x11-session.sh"
+                sp.run(
+                    [runner, "env", "GDK_SCALE=2", sys.executable, __file__,
+                     "--isolated-rollback", binary, *sys.argv[3:]],
+                    check=True, timeout=100,
+                )
+                sys.exit(0)
             home.mkdir()
             runtime = base / "run"
             runtime.mkdir(mode=0o700)

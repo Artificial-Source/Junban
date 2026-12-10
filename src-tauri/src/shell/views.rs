@@ -334,6 +334,8 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
             .on_download(|_, _| false);
     }
     let window = builder.build()?;
+    #[cfg(junban_startup_faults)]
+    super::startup_fault()?;
     #[cfg(target_os = "linux")]
     window.with_webview(move |platform| {
         use webkit2gtk::{WebViewExt, glib::prelude::ObjectExt};
@@ -360,13 +362,19 @@ fn configure_workspace_view(view: &webkit2gtk::WebView, main: bool) {
     }
 }
 
+fn render_boot(web: &WebviewWindow) -> tauri::Result<()> {
+    let desktop = web.state::<Desktop>();
+    let text = serde_json::to_string(&*desktop.boot_error.lock().expect("boot error lock"))
+        .expect("error string");
+    let restart = desktop.restart_only();
+    web.eval(format!("showStartupError({text}, {restart})"))
+}
+
 pub(super) fn boot(app: &AppHandle, error: &str) -> tauri::Result<()> {
-    let text = serde_json::to_string(error).expect("error string");
-    let script = format!(
-        "document.getElementById('status').textContent={text};document.getElementById('retry').disabled=false;document.getElementById('retry').focus();"
-    );
+    let desktop = app.state::<Desktop>();
+    error.clone_into(&mut desktop.boot_error.lock().expect("boot error lock"));
     if let Some(window) = app.get_webview_window("boot") {
-        window.eval(&script)?;
+        render_boot(&window)?;
         return show(&window);
     }
     let builder = WebviewWindowBuilder::new(app, "boot", WebviewUrl::App("index.html".into()));
@@ -383,9 +391,9 @@ pub(super) fn boot(app: &AppHandle, error: &str) -> tauri::Result<()> {
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, _| false)
-        .on_page_load(move |web, event| {
+        .on_page_load(|web, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished && boot_url(event.url()) {
-                let _ = web.eval(&script);
+                let _ = render_boot(&web);
             }
         })
         .build()?;

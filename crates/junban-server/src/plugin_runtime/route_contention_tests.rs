@@ -8,7 +8,7 @@ use http_body_util::BodyExt;
 use junban_app::Repository;
 use tower::ServiceExt;
 
-use crate::tests::request_with_full_queue_after_commit;
+use crate::tests::{request_with_full_queue_after_commit, with_full_storage_queue};
 
 struct Operator {
     state: crate::ServerState,
@@ -111,6 +111,85 @@ async fn response_json(response: Response, expected_status: StatusCode) -> Value
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(status, expected_status, "{body}");
     body
+}
+
+#[tokio::test]
+async fn contributions_deliver_the_retried_activation_without_readmitting_to_storage() {
+    let api = Operator::new(json!({"loads": 1})).await;
+    let id = PluginId::parse("plugin-00").unwrap();
+    let prior = api
+        .state
+        .service
+        .get_installed_plugin(id.clone())
+        .await
+        .unwrap();
+    // A persisted retry whose deadline passed while the plugin host was stopped.
+    Connection::open(api.state.profile_dir.join("junban.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE plugins SET runtime_state = 'degraded', failure_count = 1,
+         last_error_code = 'timeout', next_retry_at = ?1 WHERE plugin_id = ?2",
+            params![Timestamp::now().to_string(), id.as_str()],
+        )
+        .unwrap();
+    let mut events = api.state.events.subscribe();
+    let mut get =
+        std::pin::pin!(api.call(api.request("GET", "contributions", OperationId::new(), None)));
+    let activated = async {
+        let retry = events.recv().await.unwrap();
+        assert_eq!(retry.event_type.as_str(), EventType::PLUGIN_RETRY_REQUESTED);
+        let active = events.recv().await.unwrap();
+        assert_eq!(active.event_type.as_str(), EventType::PLUGIN_HEALTH_CHANGED);
+        active.revision
+    };
+    let revision = tokio::select! {
+        biased;
+        rev = tokio::time::timeout(Duration::from_secs(15), activated) => rev.unwrap(),
+        response = &mut get => panic!("GET returned {} before activation committed", response.status()),
+    };
+
+    // The actor processes this snapshot after its final authority read. Keep the HTTP
+    // future parked until the queue is full: a separate route read must be refused.
+    let snapshot = api.state.plugin_runtime.snapshot().await.unwrap();
+    assert_eq!(snapshot.admitting_plugins, [id]);
+    let response = with_full_storage_queue(&api.owner.repository(), || {}, get).await;
+    let body = response_json(response, StatusCode::OK).await;
+    let contributions = body["contributions"].as_array().unwrap();
+    let entries: Vec<_> = contributions
+        .iter()
+        .map(|entry| {
+            assert_eq!(entry["activation_epoch"], prior.activation_epoch + 1);
+            assert_eq!(
+                entry["host_session_id"],
+                snapshot.host_session_id.unwrap().to_string()
+            );
+            entry["local_id"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(entries, ["command", "main"]);
+    assert_eq!(api.revision().await, revision);
+    api.state.shutdown_plugin_runtime().await.unwrap();
+}
+
+#[tokio::test]
+async fn contributions_do_not_publish_unverified_authority_after_activation_commits() {
+    let api = Operator::new(json!({"loads": 1})).await;
+    let before = api.revision().await;
+    // Saturate earlier, before the actor itself can read the newly activated authority.
+    let response = api
+        .under_contention(api.request("GET", "contributions", OperationId::new(), None))
+        .await;
+    let body = response_json(response, StatusCode::CONFLICT).await;
+    assert_eq!(body["error"]["code"], "stale_plugin_authority");
+    let plugin = api
+        .state
+        .service
+        .get_installed_plugin(PluginId::parse("plugin-00").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(plugin.runtime_state, PluginRuntimeState::Active);
+    assert_eq!(api.revision().await, before + 1);
+    let _ = api.state.shutdown_plugin_runtime().await; // The rejected authority fenced the host.
 }
 
 #[tokio::test]

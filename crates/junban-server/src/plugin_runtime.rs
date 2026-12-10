@@ -874,6 +874,11 @@ impl PluginRuntimeSupervisor {
         self.stop_actor(StopReason::Shutdown).await
     }
 
+    /// An owner exiting or replacing its profile need not clear an old fence to stop an absent host.
+    pub(crate) async fn shutdown_if_running(&self) -> Result<(), PluginRuntimeError> {
+        self.stop_actor(StopReason::OwnerShutdown).await
+    }
+
     fn actor_sender(&self) -> Result<Option<mpsc::Sender<ActorCommand>>, PluginRuntimeError> {
         let mut actor = self
             .actor
@@ -976,7 +981,9 @@ impl PluginRuntimeSupervisor {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match actor.take() {
-                None if self.fenced.load(Ordering::Acquire) => {
+                None if reason != StopReason::OwnerShutdown
+                    && self.fenced.load(Ordering::Acquire) =>
+                {
                     return Err(PluginRuntimeError::Fenced);
                 }
                 None => return Ok(()),
@@ -985,6 +992,8 @@ impl PluginRuntimeSupervisor {
                     completion
                 }
                 Some(ActorLifecycle::Running(owner)) => {
+                    let already_stopped =
+                        reason == StopReason::OwnerShutdown && owner.join.is_finished();
                     let (completed, completion) = watch::channel(None);
                     *actor = Some(ActorLifecycle::Stopping(completion.clone()));
                     let lifecycle = Arc::clone(&self.actor);
@@ -997,9 +1006,12 @@ impl PluginRuntimeSupervisor {
                             .await
                             .is_ok();
                         let result = if sent { response.await.ok() } else { None };
-                        let result = if owner.join.await.is_err() || fenced.load(Ordering::Acquire)
-                        {
+                        let result = if owner.join.await.is_err() {
                             fenced.store(true, Ordering::Release);
+                            Err(PluginRuntimeError::Fenced)
+                        } else if already_stopped {
+                            Ok(())
+                        } else if fenced.load(Ordering::Acquire) {
                             Err(PluginRuntimeError::Fenced)
                         } else if let Some(result) = result {
                             result
@@ -1247,6 +1259,7 @@ enum StopReason {
     Reconfigure,
     Restore,
     Shutdown,
+    OwnerShutdown,
 }
 
 type ReconcileReply =
@@ -5334,7 +5347,9 @@ impl RuntimeActor {
                     StopReason::Reconfigure | StopReason::Restore => {
                         PluginRuntimeLifecycle::Dormant
                     }
-                    StopReason::Shutdown => PluginRuntimeLifecycle::Shutdown,
+                    StopReason::Shutdown | StopReason::OwnerShutdown => {
+                        PluginRuntimeLifecycle::Shutdown
+                    }
                 };
                 let response = if self.fenced.load(Ordering::Acquire) {
                     Err(PluginRuntimeError::Fenced)
@@ -5485,7 +5500,9 @@ impl RuntimeActor {
         } else {
             self.lifecycle = match reason {
                 StopReason::Reconfigure | StopReason::Restore => PluginRuntimeLifecycle::Dormant,
-                StopReason::Shutdown => PluginRuntimeLifecycle::Shutdown,
+                StopReason::Shutdown | StopReason::OwnerShutdown => {
+                    PluginRuntimeLifecycle::Shutdown
+                }
             };
             let result = if self.fenced.load(Ordering::Acquire) {
                 Err(PluginRuntimeError::Fenced)

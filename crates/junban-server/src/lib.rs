@@ -1427,7 +1427,7 @@ impl ServerState {
     pub async fn shutdown_plugin_runtime(&self) -> Result<(), plugin_runtime::PluginRuntimeError> {
         let (drained, worker) = {
             let _transition = self.plugin_reconfigure.lock().await;
-            let drained = self.plugin_runtime.shutdown().await;
+            let drained = self.plugin_runtime.shutdown_if_running().await;
             let worker = self
                 .plugin_event_worker
                 .lock()

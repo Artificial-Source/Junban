@@ -6824,8 +6824,7 @@ async fn restore_stops_before_replacement_when_plugin_drain_cannot_fence() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
+async fn fenced_supervisor_without_a_host() -> PluginRuntimeSupervisor {
     let fixture = HostFixture::new(
         "failed-stop-fence",
         json!({"loads": 1, "deactivate": "exit"}),
@@ -6846,11 +6845,66 @@ async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
         supervisor.stop_for_reconfigure().await,
         Err(PluginRuntimeError::Fenced)
     );
+    assert!(process_is_absent(pids.lock().unwrap()[0]));
+    supervisor
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
+    let supervisor = fenced_supervisor_without_a_host().await;
     assert_eq!(
         supervisor.stop_for_reconfigure().await,
         Err(PluginRuntimeError::Fenced)
     );
-    assert!(process_is_absent(pids.lock().unwrap()[0]));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_can_replace_the_profile_after_a_failed_fence_reaped_the_host() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let profile_dir = unique_root("restore-previously-fenced");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    let token = crate::generate_access_token();
+    let mut state = crate::ServerState::new(
+        owner.repository(),
+        token.clone(),
+        ["localhost".to_owned()],
+        &profile_dir,
+    )
+    .unwrap();
+    state.plugin_runtime = Arc::new(fenced_supervisor_without_a_host().await);
+    let before = state.service.get_sync_state().await.unwrap();
+    let backup = fs::read(state.service.create_backup().await.unwrap().path()).unwrap();
+    let request = Request::post("/api/v1/backup/restore")
+        .header("host", "localhost")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(backup))
+        .unwrap();
+    let response = crate::api_only_router(state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body, json!({"restart_required": true}));
+    assert_ne!(
+        state.service.get_sync_state().await.unwrap().event_epoch,
+        before.event_epoch
+    );
+    assert_eq!(
+        state.plugin_runtime.reconcile().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    drop((state, owner));
+    fs::remove_dir_all(profile_dir).unwrap();
 }
 
 #[cfg(unix)]

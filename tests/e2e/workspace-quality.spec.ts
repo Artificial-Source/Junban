@@ -11,6 +11,7 @@ import type {
   TaskListResponse,
   TimeBlockListResponse,
 } from "../../src/ui/api/types";
+import { ACCENT_SWATCHES } from "../../src/ui/views/settings/settingsHelpers";
 import { appUrlWithToken, startServer, type ServerContext } from "./fixtures";
 import { enableReferencePomodoro, ownerJson, settingsRestorer } from "./owner-api";
 
@@ -698,6 +699,8 @@ test("warning and error text have 4.5:1 contrast on actual light, dark and Nord 
       ).toBeGreaterThanOrEqual(4.5);
       // Keep the existing event stream: a cold navigation deliberately resyncs
       // the failing query and briefly replaces its first alert with a skeleton.
+      const more = page.getByRole("button", { name: "More views", exact: true });
+      if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
       await page.getByRole("link", { name: "Matrix", exact: true }).click();
       const error = main(page).getByRole("alert").filter({ hasText: "Read failed" });
       await expect(error).toBeVisible();
@@ -709,6 +712,88 @@ test("warning and error text have 4.5:1 contrast on actual light, dark and Nord 
   } finally {
     await api("/settings", "PATCH", { appearance: settings.appearance });
   }
+});
+
+test("accent text, fills and focus rings keep their contrast for every swatch and for custom accents", async ({
+  page,
+}) => {
+  await open(page, "/today");
+  await expect(main(page).getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+  // Custom accents can be any hex; these sit at the vivid edges of sRGB where clipping bites.
+  const accents = [...ACCENT_SWATCHES, "#ff00cc", "#00c8a0", "#ff0000", "#00ff00", "#0000ff"];
+  const failures = await page.evaluate((accentList) => {
+    const root = document.documentElement;
+    const original = {
+      className: root.className,
+      accent: root.style.getPropertyValue("--color-accent"),
+    };
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) throw new Error("Canvas unavailable for CSS color conversion");
+    const probe = document.body.appendChild(document.createElement("div"));
+    // The painted pixel, after the browser has converted the accent-derived color to sRGB.
+    const rgb = (token: string) => {
+      probe.style.backgroundColor = `var(--color-${token})`;
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = getComputedStyle(probe).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3) as [number, number, number];
+    };
+    const luminance = (channels: number[]) =>
+      channels.reduce((sum, value, index) => {
+        const linear = value / 255;
+        return (
+          sum +
+          (linear <= 0.04045 ? linear / 12.92 : ((linear + 0.055) / 1.055) ** 2.4) *
+            [0.2126, 0.7152, 0.0722][index]
+        );
+      }, 0);
+    const ratio = (a: number[], b: number[]) => {
+      const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return (high + 0.05) / (low + 0.05);
+    };
+    const found: string[] = [];
+    try {
+      for (const theme of ["light", "dark", "nord"]) {
+        root.classList.remove("dark", "nord");
+        if (theme !== "light") root.classList.add(theme);
+        for (const accent of accentList) {
+          root.style.setProperty("--color-accent", accent);
+          const surfaces = ["surface", "surface-secondary", "surface-tertiary"].map(rgb);
+          const onAccent = rgb("on-accent-action");
+          const tint = rgb("accent-action").map(
+            (channel, index) => channel * 0.15 + surfaces[1][index] * 0.85,
+          );
+          const checks: [string, number, number][] = [
+            ["label on button", ratio(onAccent, rgb("accent-action")), 4.5],
+            ["label on hovered button", ratio(onAccent, rgb("accent-action-hover")), 4.5],
+            ["label on accent-hover", ratio(onAccent, rgb("accent-hover")), 4.5],
+            ...surfaces.flatMap((surface, index): [string, number, number][] => [
+              [`link on surface ${index}`, ratio(rgb("accent-foreground"), surface), 4.5],
+              [
+                `hovered link on surface ${index}`,
+                ratio(rgb("accent-foreground-hover"), surface),
+                4.5,
+              ],
+            ]),
+            ["link on its own tint", ratio(rgb("accent-foreground"), tint), 4.5],
+            ["focus ring on surface", ratio(rgb("focus"), surfaces[0]), 3],
+            ["button fill on surface", ratio(rgb("accent-action"), surfaces[0]), 3],
+            ["button fill on raised surface", ratio(rgb("accent-action"), surfaces[1]), 3],
+          ];
+          for (const [name, value, minimum] of checks) {
+            if (value < minimum) found.push(`${theme} ${accent} ${name}: ${value.toFixed(2)}`);
+          }
+        }
+      }
+    } finally {
+      root.className = original.className;
+      if (original.accent) root.style.setProperty("--color-accent", original.accent);
+      else root.style.removeProperty("--color-accent");
+      probe.remove();
+    }
+    return found;
+  }, accents);
+  expect(failures).toEqual([]);
 });
 
 test("bad bearer recovers the current tab without signing out another tab", async ({
@@ -766,7 +851,8 @@ test("phone nudge never covers navigation and the touch drawer exposes five miss
     ]) {
       await nav.getByRole("button", { name: "Open navigation menu" }).tap();
       const drawer = page.getByRole("dialog");
-      await expect(drawer.getByText("More views")).toBeVisible();
+      const more = drawer.getByRole("button", { name: "More views", exact: true });
+      if ((await more.getAttribute("aria-expanded")) !== "true") await more.tap();
       await expect(drawer.getByRole("button", { name: "Collapse sidebar" })).toHaveCount(0);
       await drawer.getByRole("link", { name, exact: true }).tap();
       await expect(page).toHaveURL(`${server.baseUrl}${path}`);

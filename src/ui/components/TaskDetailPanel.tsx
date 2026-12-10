@@ -993,10 +993,10 @@ export function TaskDetailPanel({
                   type="button"
                   onClick={() => onEnterFocusMode(committed.id)}
                   aria-label="Enter Focus Mode"
-                  className="sr-only"
+                  title="Enter Focus Mode"
+                  className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface"
                 >
-                  <Focus size={14} aria-hidden="true" />
-                  Focus
+                  <Focus size={16} aria-hidden="true" />
                 </button>
               )}
               {onAskAi && (
@@ -1830,7 +1830,7 @@ export function TaskDetailPanel({
                             onClick={() => updateDraft("due_date", "")}
                             disabled={pending}
                             aria-label="Clear due date"
-                            className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                            className="flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                             title="Clear date"
                           >
                             <X size={12} />
@@ -1876,7 +1876,7 @@ export function TaskDetailPanel({
                               onClick={() => updateDeadline("")}
                               disabled={pending}
                               aria-label="Clear deadline"
-                              className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                              className="flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                               title="Clear deadline"
                             >
                               <X size={12} />
@@ -2149,7 +2149,7 @@ export function TaskDetailPanel({
                         disabled={savingReminder || Boolean(unconfirmedReminder)}
                         onClick={() => void saveReminder(null)}
                         aria-label="Clear reminder"
-                        className="absolute top-0 right-0 p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                        className="absolute top-0 right-0 flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                         title="Clear reminder"
                       >
                         <X size={12} />
@@ -2264,7 +2264,7 @@ export function TaskDetailPanel({
                         disabled={pending}
                         onClick={() => updateDraft("recurrence_rule", "")}
                         aria-label="Clear recurrence"
-                        className="absolute top-0 right-0 p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                        className="absolute top-0 right-0 flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                         title="Clear recurrence"
                       >
                         <X size={12} />

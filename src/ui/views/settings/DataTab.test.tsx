@@ -13,6 +13,7 @@ import {
   previewImport,
   type CommittedEventDto,
 } from "../../api/client";
+import type { AutomaticBackupsResponse } from "../../api/types";
 import { FormDraftProvider, useFormDraft } from "../../context/FormDrafts";
 import type { WorkspaceContextValue } from "../../context/WorkspaceContext";
 import { useMutations } from "../../hooks/useMutations";
@@ -34,6 +35,10 @@ const restoreBackup = vi.fn();
 const validateBackup = vi.fn();
 const createBackup = vi.fn();
 const getHealth = vi.fn();
+const getAutomaticBackups = vi.fn();
+const setAutomaticBackups = vi.fn();
+const restoreAutomaticBackup = vi.fn();
+const deleteAutomaticBackups = vi.fn();
 const isDesktop = vi.fn();
 const finishDownload = vi.fn();
 
@@ -68,6 +73,11 @@ vi.mock("../../api/client", async () => {
     applyImport: vi.fn(),
     exportTasks: vi.fn(),
     createBackup: () => createBackup(),
+    getAutomaticBackups: () => getAutomaticBackups(),
+    setAutomaticBackups: (enabled: boolean, operationId: string) =>
+      setAutomaticBackups(enabled, operationId),
+    restoreAutomaticBackup: (date: string) => restoreAutomaticBackup(date),
+    deleteAutomaticBackups: () => deleteAutomaticBackups(),
   };
 });
 
@@ -88,6 +98,11 @@ beforeEach(() => {
   showToast.mockReset();
   restoreBackup.mockReset();
   validateBackup.mockReset();
+  // Unless a test loads them, automatic backups stay loading and never update the view.
+  getAutomaticBackups.mockReset().mockReturnValue(new Promise(() => {}));
+  setAutomaticBackups.mockReset();
+  restoreAutomaticBackup.mockReset();
+  deleteAutomaticBackups.mockReset();
   createBackup.mockReset();
   getHealth.mockReset().mockResolvedValue({ restart_required: false });
   isDesktop.mockReset().mockReturnValue(false);
@@ -513,5 +528,129 @@ describe("DataTab restore restart-required", () => {
     });
 
     expect(enterRestartRequired).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("DataTab automatic backups", () => {
+  const kept: AutomaticBackupsResponse = {
+    enabled: true,
+    backups: [
+      {
+        date: "2026-08-02",
+        created_at: "2026-08-02T09:12:00Z",
+        size_bytes: 2048,
+        restorable: true,
+      },
+      {
+        date: "2026-08-01",
+        created_at: "2026-08-01T09:10:00Z",
+        size_bytes: 2000,
+        restorable: true,
+      },
+    ],
+    last_failure_at: null,
+  };
+
+  async function mountLoaded(status: AutomaticBackupsResponse) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 7, 2, 12));
+    getAutomaticBackups.mockResolvedValue(status);
+    mount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  function toggle(): HTMLInputElement {
+    const label = [...container.querySelectorAll("label")].find(
+      (item) => item.textContent === "Back up automatically every day",
+    );
+    return document.getElementById(label!.htmlFor) as HTMLInputElement;
+  }
+
+  it("shows the latest automatic backup and can turn daily backups off", async () => {
+    setAutomaticBackups.mockResolvedValue({ ...kept, enabled: false });
+    await mountLoaded(kept);
+    expect(container.textContent).toContain("Last automatic backup: Today at");
+    expect(toggle().checked).toBe(true);
+
+    await act(async () => {
+      toggle().click();
+      await Promise.resolve();
+    });
+    expect(setAutomaticBackups).toHaveBeenCalledExactlyOnceWith(false, expect.any(String));
+    expect(toggle().checked).toBe(false);
+    expect(container.textContent).toContain(
+      "Off. The backups already kept stay on the computer running Junban until you delete them.",
+    );
+  });
+
+  it("restores a kept automatic backup through the same confirmation", async () => {
+    restoreAutomaticBackup.mockResolvedValue({ restart_required: true });
+    await mountLoaded(kept);
+
+    const choose = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Restore the automatic backup from Yesterday"]',
+    );
+    act(() => choose!.click());
+    expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain(
+      "the automatic backup from yesterday? Changes you’ve made since then will be lost",
+    );
+    await act(async () => {
+      button("Replace tasks and settings").click();
+    });
+
+    expect(restoreAutomaticBackup).toHaveBeenCalledExactlyOnceWith("2026-08-01");
+    expect(restoreBackup).not.toHaveBeenCalled();
+    expect(enterRestartRequired).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])(
+    "confirms deletion with the backup schedule enabled=%s",
+    async (enabled) => {
+      deleteAutomaticBackups.mockResolvedValue({ ...kept, backups: [] });
+      await mountLoaded({ ...kept, enabled });
+
+      act(() => button("Delete automatic backups…").click());
+      expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain(
+        "Delete the 2 automatic backups",
+      );
+      expect(
+        container
+          .querySelector('[role="alertdialog"]')
+          ?.textContent?.includes(
+            "Junban will wait until tomorrow to make another automatic backup.",
+          ),
+      ).toBe(enabled);
+      expect(deleteAutomaticBackups).not.toHaveBeenCalled();
+
+      await act(async () => {
+        button("Delete backups").click();
+        await Promise.resolve();
+      });
+      expect(deleteAutomaticBackups).toHaveBeenCalledTimes(1);
+      expect(container.textContent).not.toContain("Delete automatic backups…");
+    },
+  );
+
+  it("does not offer a backup from another database version", async () => {
+    await mountLoaded({
+      ...kept,
+      backups: [{ ...kept.backups[0], restorable: false }, kept.backups[1]],
+    });
+    expect(container.textContent).toContain("Last automatic backup: Yesterday at");
+    expect(
+      container.querySelector('button[aria-label="Restore the automatic backup from Today"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('button[aria-label="Restore the automatic backup from Yesterday"]'),
+    ).not.toBeNull();
+  });
+
+  it("tells the owner when the last automatic backup failed", async () => {
+    await mountLoaded({ ...kept, last_failure_at: "2026-08-02T09:00:00Z" });
+    expect(container.textContent).toContain(
+      "The last automatic backup didn’t finish. Junban will try again later.",
+    );
   });
 });

@@ -390,6 +390,21 @@ async fn finish_transition(
     Ok(())
 }
 
+/// GTK3 draws LCD subpixel text when the desktop prefers it (GNOME's
+/// `font-antialiasing=rgba`). Under Wayland the compositor then resamples the
+/// fractionally scaled buffer, and the subpixel colours become fringes around
+/// every glyph. Grayscale antialiasing stays sharp at every scale and assumes
+/// nothing about the panel layout. Only Junban's own GTK settings change.
+/// Call it after the toolkit starts and before any webview exists: WebKit
+/// reads the setting when it creates a view.
+#[cfg(target_os = "linux")]
+fn use_grayscale_text() {
+    use gtk::prelude::GtkSettingsExt;
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_xft_rgba(Some("none"));
+    }
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     let configured = updates::configuration(context.config().plugins.0.get("updater")).is_some();
@@ -543,6 +558,9 @@ pub fn run() {
         })
         .build(context)
         .expect("could not initialize Junban desktop");
+    // Tao has started GTK, and the setup hook that creates the first webview has not run yet.
+    #[cfg(target_os = "linux")]
+    use_grayscale_text();
     // Tao applies its startup policy before the Ready/setup callback. Set it
     // before run so login has no Dock flash even with no webview at all.
     #[cfg(target_os = "macos")]
@@ -593,6 +611,7 @@ mod tests {
         assert_eq!(intent(cmd.get_args()), Launch::Main);
         assert_eq!(cmd.get_args().count(), 0);
     }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn blocking_io_leaves_the_executor_free_and_teardown_waits_for_it() {
         use std::sync::{
@@ -651,5 +670,28 @@ mod tests {
         let admitted = OwnedMutexGuard::try_map(slot.lock_owned().await, |s| s.as_mut())
             .unwrap_or_else(|_| unreachable!());
         assert_eq!(off_thread(admitted, |v: &u8| *v + 1).await.unwrap(), 42);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated GTK display; run by the desktop package workflow"]
+    fn linux_text_is_grayscale_even_when_the_desktop_prefers_lcd() {
+        use gtk::{gdk::cairo::Antialias, prelude::GtkSettingsExt};
+
+        gtk::init().expect("use xvfb-run for native Linux tests");
+        let settings = gtk::Settings::default().expect("GTK settings of the live display");
+        // What a GNOME session with `font-antialiasing=rgba` hands to GTK.
+        settings.set_gtk_xft_antialias(1);
+        settings.set_gtk_xft_rgba(Some("rgb"));
+        let screen = gtk::gdk::Screen::default().expect("default screen");
+        let desktop = screen.font_options().expect("screen font options");
+        assert_eq!(desktop.antialias(), Antialias::Subpixel);
+
+        use_grayscale_text();
+
+        assert_eq!(settings.gtk_xft_rgba().as_deref(), Some("none"));
+        // The options WebKit reads when it creates a view.
+        let applied = screen.font_options().expect("screen font options");
+        assert_eq!(applied.antialias(), Antialias::Gray);
     }
 }

@@ -389,3 +389,47 @@ test("hidden views and chords stay out of commands without disabling task keys o
   await expect(dialog.getByRole("button", { name: "Activity", exact: true })).toHaveCount(0);
   await expect(dialog.getByLabel("Estimated minutes")).toHaveCount(0);
 });
+
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("More actions reschedules an overdue task, then a regular row, by touch alone", async ({
+    page,
+  }) => {
+    const id = await create("tasks", { title: "Return the drill", due_date: "2020-01-01" });
+    const dueDate = async () =>
+      (await owner<TaskListResponse>("tasks")).tasks.find((task) => task.id === id)?.due_date;
+    await page.goto(appUrlWithToken(server.baseUrl, server.token, "/today"));
+    const overdue = page.getByRole("region", { name: "Overdue" });
+    // By label, not role: the open menu is modal, so the button behind it is inert.
+    const more = page.getByLabel("More actions: Return the drill");
+    const actions = page.getByRole("dialog", { name: "Actions for Return the drill" });
+    await expect(overdue.locator(more)).toHaveAttribute("aria-expanded", "false");
+
+    await more.tap();
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    const box = (await actions.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await page.keyboard.press("Escape");
+    await expect(actions).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+
+    const { as_of_date: today } = await owner<TaskListResponse>("tasks?limit=1");
+    await more.tap();
+    await actions.getByRole("menuitem", { name: "Due date", exact: true }).tap();
+    await actions.getByRole("menuitem", { name: "Today", exact: true }).tap();
+    await expect(overdue).toHaveCount(0);
+    await expect.poll(dueDate).toBe(today);
+
+    // The task is now an ordinary Today row, which carries the same button.
+    await more.tap();
+    await actions.getByRole("menuitem", { name: "Due date", exact: true }).tap();
+    await actions.getByRole("menuitem", { name: "Tomorrow", exact: true }).tap();
+    await expect(more).toHaveCount(0);
+    const tomorrow = new Date(`${today}T00:00:00Z`);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    await expect.poll(dueDate).toBe(tomorrow.toISOString().slice(0, 10));
+  });
+});

@@ -1,5 +1,6 @@
 //! Authenticated `/api/v1` route handlers.
 
+pub(crate) mod automatic_backups;
 mod browser_events;
 pub(crate) mod recovery;
 pub(crate) mod recurrence_preview;
@@ -3062,11 +3063,11 @@ pub async fn apply_import(
     Ok(Json(mutation.into()))
 }
 
-fn staged_artifact_permit(
+async fn staged_artifact_permit(
     state: &ServerState,
     request_id: &RequestId,
 ) -> Result<StagedArtifactPermit, ApiError> {
-    state.try_acquire_staged_artifact().ok_or_else(|| {
+    state.acquire_staged_artifact().await.ok_or_else(|| {
         ApiError::new(
             StatusCode::CONFLICT,
             "staged_artifact_conflict",
@@ -3105,7 +3106,7 @@ pub async fn export_tasks(
             &request_id,
         )
     })?;
-    let permit = staged_artifact_permit(&state, &request_id)?;
+    let permit = staged_artifact_permit(&state, &request_id).await?;
     let staged = state
         .service
         .export_tasks(format)
@@ -3876,10 +3877,9 @@ async fn prepare_backup_response(
             request_id,
         ));
     }
-    let permit = staged_artifact_permit(state, request_id)?;
-    let staged = state
-        .service
-        .create_backup()
+    let permit = staged_artifact_permit(state, request_id).await?;
+    let (staged, permit) = state
+        .create_staged_backup(permit)
         .await
         .map_err(|error| ApiError::from_app(error, request_id))?;
     let download = StagedDownload::open(staged, permit).await.map_err(|_| {

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT_DIR =
   process.env.PHASE6_VISUAL_OUT ??
-  path.resolve(__dirname, "../../goals/rust-rewrite/evidence/phase-6-legacy-visual-baseline");
+  path.resolve(__dirname, "../../docs/rust-rewrite/evidence/phase-6-legacy-visual-baseline");
 
 // scenes.json is copied next to this spec in the temp worktree, or lives beside it in-repo.
 const scenesPath = [

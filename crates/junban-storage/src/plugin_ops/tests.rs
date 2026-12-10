@@ -70,6 +70,7 @@ use junban_plugin_sdk::{
 use rusqlite::{Connection, params};
 use std::collections::HashSet;
 use std::fs;
+#[cfg(unix)]
 use std::fs::File;
 use std::io::{Read as _, Seek as _};
 use std::path::PathBuf;

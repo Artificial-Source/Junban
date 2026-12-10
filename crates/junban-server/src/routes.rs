@@ -3878,9 +3878,8 @@ async fn prepare_backup_response(
         ));
     }
     let permit = staged_artifact_permit(state, request_id).await?;
-    let staged = state
-        .service
-        .create_backup()
+    let (staged, permit) = state
+        .create_staged_backup(permit)
         .await
         .map_err(|error| ApiError::from_app(error, request_id))?;
     let download = StagedDownload::open(staged, permit).await.map_err(|_| {

@@ -1120,6 +1120,7 @@ enum QueueError {
 
 tokio::task_local! {
     static FAIL_FAST: ();
+    static IMPORT_ADMISSION: std::cell::Cell<Option<tokio::sync::OwnedSemaphorePermit>>;
 }
 
 /// Runs `work` so that storage calls fail at once when the worker queue is
@@ -1127,6 +1128,24 @@ tokio::task_local! {
 /// 250 ms deadlines, and overrunning one counts as a plugin failure.
 pub async fn without_queue_wait<F: std::future::Future>(work: F) -> F::Output {
     FAIL_FAST.scope((), work).await
+}
+
+/// Charge a decoded HTTP import until its storage command is consumed, even if the
+/// client drops its reply. Cancellation before dispatch simply drops the charge.
+pub async fn with_import_admission<F: Future>(
+    permit: tokio::sync::OwnedSemaphorePermit,
+    work: F,
+) -> F::Output {
+    IMPORT_ADMISSION
+        .scope(std::cell::Cell::new(Some(permit)), work)
+        .await
+}
+
+fn take_import_admission() -> Option<tokio::sync::OwnedSemaphorePermit> {
+    IMPORT_ADMISSION
+        .try_with(std::cell::Cell::take)
+        .ok()
+        .flatten()
 }
 
 /// Waits up to `QUEUE_WAIT` for a free worker queue slot. Dropping the caller
@@ -1327,8 +1346,9 @@ impl SqliteRepository {
         })
     }
 
-    #[cfg(test)]
-    fn block_worker(
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn block_worker(
         &self,
         entered: std::sync::mpsc::Sender<()>,
         release: std::sync::mpsc::Receiver<()>,
@@ -2905,7 +2925,15 @@ impl Repository for SqliteRepository {
         format: TransferFormat,
         content: String,
     ) -> RepositoryFuture<'_, TransferPreview> {
-        mut_cmd!(self, PreviewImport { format, content })
+        let admission = take_import_admission();
+        mut_cmd!(
+            self,
+            PreviewImport {
+                format,
+                content,
+                admission
+            }
+        )
     }
     fn apply_import(
         &self,
@@ -2913,10 +2941,12 @@ impl Repository for SqliteRepository {
         apply: TransferApply,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
+        let admission = take_import_admission();
         mut_cmd!(
             self,
             ApplyImport {
                 operation_id,
+                admission,
                 apply,
                 now
             }
@@ -2926,7 +2956,13 @@ impl Repository for SqliteRepository {
         mut_cmd!(self, CreateExport { format })
     }
     fn create_backup(&self) -> RepositoryFuture<'_, StagedFile> {
-        mut_cmd!(self, CreateBackup {})
+        let start = mut_cmd!(self, CreateBackup {});
+        Box::pin(async move {
+            start
+                .await?
+                .await
+                .map_err(|_| RepositoryError::Storage("backup worker did not reply".into()))?
+        })
     }
     fn prepare_restore(&self, upload: StagedFile) -> RepositoryFuture<'_, StagedFile> {
         mut_cmd!(self, PrepareRestore { upload })
@@ -3873,11 +3909,13 @@ enum Command {
     PreviewImport {
         format: TransferFormat,
         content: String,
+        admission: Option<tokio::sync::OwnedSemaphorePermit>,
         reply: oneshot::Sender<Result<TransferPreview, RepositoryError>>,
     },
     ApplyImport {
         operation_id: OperationId,
         apply: TransferApply,
+        admission: Option<tokio::sync::OwnedSemaphorePermit>,
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
@@ -3886,7 +3924,7 @@ enum Command {
         reply: oneshot::Sender<Result<StagedFile, RepositoryError>>,
     },
     CreateBackup {
-        reply: oneshot::Sender<Result<StagedFile, RepositoryError>>,
+        reply: oneshot::Sender<Result<BackupResult, RepositoryError>>,
     },
     PrepareRestore {
         upload: StagedFile,
@@ -4114,6 +4152,92 @@ enum Command {
     },
 }
 
+/// At most one backup thread per profile. The command worker waits only until the
+/// reader has pinned its revision; restore and shutdown also join the finished file work.
+#[derive(Default)]
+struct BackupWorker {
+    job: Option<(thread::JoinHandle<()>, mpsc::Receiver<()>)>,
+}
+
+type BackupResult = oneshot::Receiver<Result<StagedFile, RepositoryError>>;
+
+impl BackupWorker {
+    fn start(&mut self, profile_dir: &Path) -> Result<BackupResult, RepositoryError> {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|(_, active)| active.try_recv() == Err(mpsc::TryRecvError::Empty))
+        {
+            return Err(RepositoryError::Storage(
+                "a backup is already running".into(),
+            ));
+        }
+        self.join();
+        let profile_dir = profile_dir.to_owned();
+        let (pinned, active) = mpsc::sync_channel(1);
+        let (reply, completed) = oneshot::channel();
+        let thread = thread::Builder::new()
+            .name("junban-backup".into())
+            .spawn(move || {
+                let result = backup_ops::create_snapshot_backup(
+                    &profile_dir.join(DATABASE_FILE),
+                    &profile_dir,
+                    || {
+                        let _ = pinned.send(());
+                        #[cfg(feature = "test-support")]
+                        pause_backup_for_test(&profile_dir);
+                    },
+                );
+                // A subsequent backup can start as soon as its caller sees this reply.
+                drop(pinned);
+                let _ = reply.send(result);
+            })
+            .map_err(rows::storage_error)?;
+        // BEGIN alone is deferred. This acknowledgment follows the first actual read.
+        let _ = active.recv();
+        self.job = Some((thread, active));
+        Ok(completed)
+    }
+
+    fn join(&mut self) {
+        if let Some((thread, _)) = self.job.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for BackupWorker {
+    fn drop(&mut self) {
+        self.join();
+    }
+}
+
+#[cfg(feature = "test-support")]
+type BackupCheckpoint = (oneshot::Sender<()>, mpsc::Receiver<()>);
+
+#[cfg(feature = "test-support")]
+static BACKUP_CHECKPOINTS: Mutex<std::collections::BTreeMap<PathBuf, BackupCheckpoint>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn pause_next_backup(profile: &Path, reached: oneshot::Sender<()>, resume: mpsc::Receiver<()>) {
+    let old = BACKUP_CHECKPOINTS
+        .lock()
+        .unwrap()
+        .insert(profile.to_owned(), (reached, resume));
+    assert!(old.is_none());
+}
+
+#[cfg(feature = "test-support")]
+fn pause_backup_for_test(profile: &Path) {
+    let checkpoint = BACKUP_CHECKPOINTS.lock().unwrap().remove(profile);
+    if let Some((reached, resume)) = checkpoint {
+        let _ = reached.send(());
+        let _ = resume.recv();
+    }
+}
+
 fn run_worker(
     connection: &mut Connection,
     profile_dir: PathBuf,
@@ -4123,6 +4247,7 @@ fn run_worker(
     let mut plugin_query_keys = package_store
         .as_ref()
         .map(|_| plugin_query_ops::PluginQueryKeyring::default());
+    let mut backup = BackupWorker::default();
     while let Some(command) = receiver.blocking_recv() {
         match command {
             Command::Plugin { job } => job(connection, package_store.as_ref()),
@@ -5048,6 +5173,7 @@ fn run_worker(
             Command::PreviewImport {
                 format,
                 content,
+                admission: _admission,
                 reply,
             } => {
                 let _ = reply.send(transfer_ops::preview_import(connection, format, &content));
@@ -5055,6 +5181,7 @@ fn run_worker(
             Command::ApplyImport {
                 operation_id,
                 apply,
+                admission: _admission,
                 now,
                 reply,
             } => {
@@ -5073,12 +5200,13 @@ fn run_worker(
                 ));
             }
             Command::CreateBackup { reply } => {
-                let _ = reply.send(backup_ops::create_backup(connection, &profile_dir));
+                let _ = reply.send(backup.start(&profile_dir));
             }
             Command::PrepareRestore { upload, reply } => {
                 let _ = reply.send(backup_ops::prepare_restore(&profile_dir, upload));
             }
             Command::RestoreBackup { candidate, reply } => {
+                backup.join();
                 let _ = reply.send(backup_ops::restore_backup(
                     connection,
                     &profile_dir,

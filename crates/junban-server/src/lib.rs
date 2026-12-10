@@ -172,6 +172,9 @@ pub use crate::speech_runtime::{
 pub const MAX_BODY_BYTES: usize = 512 * 1024;
 /// Transfer upload ceiling for import preview/apply bodies.
 pub const MAX_TRANSFER_BODY_BYTES: usize = 8 * 1024 * 1024;
+// Reserve a whole body even for chunked/unknown-length uploads: at most 16 MiB
+// of wire input (two decoders/imports) per profile, independent of queue size.
+const MAX_PENDING_IMPORTS: usize = 2;
 /// Complete envelope ceiling: 512 MiB SQLite payload plus bounded manifest and framing.
 pub const MAX_BACKUP_BODY_BYTES: usize = junban_domain::MAX_BACKUP_PAYLOAD_BYTES as usize
     + junban_domain::MAX_BACKUP_MANIFEST_BYTES as usize
@@ -577,8 +580,7 @@ pub struct ServerState {
     /// Hashed automation credentials loaded fail-closed at startup.
     pub(crate) automation_credentials: Arc<AutomationCredentialStore>,
     shutdown: CancellationToken,
-    /// Only one normal backup, restore, or export may own staged files at a time.
-    staged_artifact_active: Arc<AtomicBool>,
+    transfers: Arc<TransferState>,
     pub(crate) automatic_backups: Arc<automatic_backups::AutomaticBackups>,
     pub(crate) diagnostics: Arc<DiagnosticRing>,
     sse_connections: Arc<AtomicUsize>,
@@ -638,13 +640,22 @@ struct RunningPluginEventWorker {
     handle: tokio::task::JoinHandle<()>,
 }
 
+struct TransferState {
+    /// Only one normal backup, restore, or export may own staged files at a time.
+    staged_artifact_active: AtomicBool,
+    manual_backup_job: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    import_budget: Arc<tokio::sync::Semaphore>,
+}
+
 pub(crate) struct StagedArtifactPermit {
-    active: Arc<AtomicBool>,
+    transfers: Arc<TransferState>,
 }
 
 impl Drop for StagedArtifactPermit {
     fn drop(&mut self) {
-        self.active.store(false, Ordering::Release);
+        self.transfers
+            .staged_artifact_active
+            .store(false, Ordering::Release);
     }
 }
 
@@ -716,7 +727,11 @@ impl ServerState {
             auth_limiter: Arc::new(AuthLimiter::new()),
             automation_credentials: Arc::new(automation_credentials),
             shutdown,
-            staged_artifact_active: Arc::new(AtomicBool::new(false)),
+            transfers: Arc::new(TransferState {
+                staged_artifact_active: AtomicBool::new(false),
+                manual_backup_job: Mutex::default(),
+                import_budget: Arc::new(tokio::sync::Semaphore::new(MAX_PENDING_IMPORTS)),
+            }),
             automatic_backups: Arc::default(),
             diagnostics,
             sse_connections: Arc::new(AtomicUsize::new(0)),
@@ -1118,8 +1133,46 @@ impl ServerState {
         Ok(receipt.issued_token.clone())
     }
 
+    /// The task holds staging even after HTTP cancellation. Shutdown joins it
+    /// before releasing discovery or ownership. The single staging lease means
+    /// no second job can replace this handle while the first still uses files.
+    pub(crate) async fn create_staged_backup(
+        &self,
+        permit: StagedArtifactPermit,
+    ) -> Result<(junban_app::StagedFile, StagedArtifactPermit), junban_app::AppError> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let service = self.service.clone();
+        {
+            let mut job = self
+                .transfers
+                .manual_backup_job
+                .lock()
+                .expect("backup job poisoned");
+            *job = Some(tokio::spawn(async move {
+                let result = service.create_backup().await.map(|staged| (staged, permit));
+                let _ = send.send(result);
+            }));
+        }
+        receive.await.map_err(|_| junban_app::AppError::Storage)?
+    }
+
+    async fn join_manual_backup(&self) {
+        let job = self
+            .transfers
+            .manual_backup_job
+            .lock()
+            .expect("backup job poisoned")
+            .take();
+        if let Some(job) = job
+            && let Err(error) = job.await
+        {
+            tracing::error!(%error, "manual backup job failed");
+        }
+    }
+
     pub(crate) fn try_acquire_staged_artifact(&self) -> Option<StagedArtifactPermit> {
         if self
+            .transfers
             .staged_artifact_active
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
@@ -1127,7 +1180,7 @@ impl ServerState {
             return None;
         }
         Some(StagedArtifactPermit {
-            active: Arc::clone(&self.staged_artifact_active),
+            transfers: Arc::clone(&self.transfers),
         })
     }
 
@@ -2069,6 +2122,26 @@ async fn maintenance_guard(
         return next.run(request).await;
     }
     if !restore && let Some(_admission) = gate.try_admit() {
+        // Reserve before the epoch fence can wait and before the JSON extractor reads a byte.
+        let import_admission = if *request.method() == Method::POST
+            && matches!(path, "/api/v1/imports/preview" | "/api/v1/imports/apply")
+        {
+            match Arc::clone(&state.transfers.import_budget).try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(_) => {
+                    return ApiError::from_app(
+                        junban_app::AppError::Storage,
+                        request
+                            .extensions()
+                            .get::<RequestId>()
+                            .expect("security guard"),
+                    )
+                    .into_response();
+                }
+            }
+        } else {
+            None
+        };
         if !matches!(*request.method(), Method::GET | Method::HEAD)
             && path.starts_with("/api/v1/")
             && let Some(expected) = request.headers().get("x-junban-event-epoch")
@@ -2084,6 +2157,9 @@ async fn maintenance_guard(
                 Ok(_) => return routes::event_reset_required(id).into_response(),
                 Err(error) => return ApiError::from_app(error, id).into_response(),
             }
+        }
+        if let Some(permit) = import_admission {
+            return junban_storage::with_import_admission(permit, next.run(request)).await;
         }
         return next.run(request).await;
     }

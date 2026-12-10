@@ -28,7 +28,7 @@ use junban_domain::{
     ai_approval_action_hash, decode_sha256_hex, read_backup_header, sha256_bytes,
     validate_backup_header, write_backup_header,
 };
-use rusqlite::backup::{Backup, NO_PROGRESS};
+use rusqlite::backup::{Backup, NO_PROGRESS, StepResult};
 use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, MAIN_DB, OpenFlags, OptionalExtension, Transaction, params};
@@ -37,7 +37,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, io};
 
 pub(crate) const BACKUPS_DIR: &str = "backups";
@@ -46,19 +46,122 @@ const BACKUP_STEP_PAGES: i32 = 64;
 const BACKUP_STEP_PAUSE: Duration = Duration::from_millis(0);
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
-/// Create one complete framed `.junban-backup` staged file without a payload-sized buffer.
+// Stop pinning the live WAL on a slow disk or under sustained writes. These are
+// cooperative bounds: a single SQLite step or filesystem syscall can overshoot.
+const MAX_SNAPSHOT_AGE: Duration = Duration::from_secs(120);
+const MAX_PINNED_WAL_GROWTH: u64 = 64 * 1024 * 1024;
+
+#[derive(Clone)]
+struct SnapshotBudget {
+    wal: PathBuf,
+    deadline: Instant,
+    max_wal_len: u64,
+}
+
+impl SnapshotBudget {
+    fn new(database: &Path) -> Result<Self, RepositoryError> {
+        let mut wal = database.as_os_str().to_owned();
+        wal.push("-wal");
+        let wal = PathBuf::from(wal);
+        let max_wal_len = Self::wal_len(&wal)?.saturating_add(MAX_PINNED_WAL_GROWTH);
+        Ok(Self {
+            wal,
+            deadline: Instant::now() + MAX_SNAPSHOT_AGE,
+            max_wal_len,
+        })
+    }
+
+    fn wal_len(path: &Path) -> Result<u64, RepositoryError> {
+        match fs::metadata(path) {
+            Ok(file) => Ok(file.len()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(storage_error(error)),
+        }
+    }
+
+    fn check(&self) -> Result<(), RepositoryError> {
+        if Instant::now() >= self.deadline || Self::wal_len(&self.wal)? > self.max_wal_len {
+            return Err(RepositoryError::Storage(
+                "live snapshot exceeded its time or WAL budget".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn create_backup(
-    connection: &Connection,
+    source: &Connection,
     profile_dir: &Path,
 ) -> Result<StagedFile, RepositoryError> {
-    ensure_backup_dir(profile_dir)?;
-    assert_canonical_schema(connection, profile_dir)?;
-    assert_integrity(connection)?;
-    assert_foreign_keys_clean(connection)?;
-    validate_authoritative_rows(connection)?;
+    create_snapshot_backup(
+        Path::new(source.path().expect("file-backed backup fixture")),
+        profile_dir,
+        || {},
+    )
+}
 
-    let inventory = read_inventory(connection)?;
-    let schema_version = read_schema_version(connection)?;
+/// Validate and copy the very same live read transaction. Release it before
+/// touching runtime state, validating the normalized copy or doing file I/O for delivery.
+pub(super) fn create_snapshot_backup(
+    database: &Path,
+    profile_dir: &Path,
+    pinned: impl FnOnce(),
+) -> Result<StagedFile, RepositoryError> {
+    backup_with_budget(
+        database,
+        profile_dir,
+        SnapshotBudget::new(database)?,
+        pinned,
+    )
+}
+
+fn backup_with_budget(
+    database: &Path,
+    profile_dir: &Path,
+    budget: SnapshotBudget,
+    pinned: impl FnOnce(),
+) -> Result<StagedFile, RepositoryError> {
+    let mut reader = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(storage_error)?;
+    reader.busy_timeout(Duration::ZERO).map_err(storage_error)?;
+    let sql_budget = budget.clone();
+    // Short keyset queries must see the deadline too, without stat-ing the WAL
+    // on every row. The page copy below checks separately (it runs no SQL VM).
+    let mut next_check = Instant::now();
+    reader
+        .progress_handler(
+            256,
+            Some(move || {
+                let now = Instant::now();
+                if now < next_check {
+                    return false;
+                }
+                next_check = now + Duration::from_millis(50);
+                sql_budget.check().is_err()
+            }),
+        )
+        .map_err(storage_error)?;
+    let source = reader.transaction().map_err(storage_error)?;
+    let revision = crate::read_sync_state(&source)?.revision;
+    pinned();
+    ensure_backup_dir(profile_dir)?;
+    let source_len: i64 = source
+        .query_row(
+            "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage_error)?;
+    let source_len = u64::try_from(source_len).map_err(storage_error)?;
+    if source_len > MAX_BACKUP_PAYLOAD_BYTES {
+        return Err(map_backup_error(BackupError::PayloadTooLarge(source_len)));
+    }
+    assert_canonical_schema(&source, profile_dir)?;
+    assert_integrity(&source)?;
+    assert_foreign_keys_clean(&source)?;
+    validate_authoritative_transaction(&source)?;
+    let schema_version = read_schema_version(&source)?;
     if schema_version != CURRENT_SCHEMA_VERSION {
         return Err(RepositoryError::Storage(format!(
             "cannot backup schema version {schema_version}; expected {CURRENT_SCHEMA_VERSION}"
@@ -68,11 +171,20 @@ pub(crate) fn create_backup(
     let payload_path = temp_backup_path(profile_dir, "payload", "sqlite3");
     drop(crate::create_owner_private_file(&payload_path).map_err(storage_error)?);
     let payload = StagedFile::new(payload_path, 0);
-    connection
-        .backup(MAIN_DB, payload.path(), NO_PROGRESS)
-        .map_err(storage_error)?;
-
-    let snapshot = Connection::open(payload.path()).map_err(storage_error)?;
+    let mut snapshot = Connection::open(payload.path()).map_err(storage_error)?;
+    {
+        let backup = Backup::new(&source, &mut snapshot).map_err(storage_error)?;
+        loop {
+            budget.check()?;
+            match backup.step(BACKUP_STEP_PAGES).map_err(storage_error)? {
+                StepResult::Done => break,
+                StepResult::More => (),
+                _ => return Err(RepositoryError::Storage("backup snapshot is busy".into())),
+            }
+        }
+    }
+    source.commit().map_err(storage_error)?;
+    drop(reader);
     snapshot
         .pragma_update(None, "foreign_keys", true)
         .map_err(storage_error)?;
@@ -100,7 +212,7 @@ pub(crate) fn create_backup(
         project_count: normalized_inventory.project_count,
         tag_count: normalized_inventory.tag_count,
         event_count: normalized_inventory.event_count,
-        revision: inventory.revision,
+        revision,
     };
     let manifest_json = serde_json::to_vec(&manifest).map_err(storage_error)?;
     let manifest_len = u32::try_from(manifest_json.len())
@@ -577,6 +689,11 @@ const VALIDATION_PAGE_ROWS: i64 = 128;
 /// ever retaining more than one small keyset page plus one row payload.
 fn validate_authoritative_rows(connection: &Connection) -> Result<(), RepositoryError> {
     let tx = connection.unchecked_transaction().map_err(storage_error)?;
+    validate_authoritative_transaction(&tx)?;
+    tx.commit().map_err(storage_error)
+}
+
+fn validate_authoritative_transaction(tx: &Transaction<'_>) -> Result<(), RepositoryError> {
     let (event_epoch, head): (String, i64) = tx
         .query_row(
             "SELECT event_epoch, global_revision FROM app_state WHERE singleton = 1",
@@ -584,7 +701,7 @@ fn validate_authoritative_rows(connection: &Connection) -> Result<(), Repository
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(storage_error)?;
-    if table_count(&tx, "app_state")? != 1 {
+    if table_count(tx, "app_state")? != 1 {
         return Err(RepositoryError::Storage(
             "app_state must contain one row".to_owned(),
         ));
@@ -592,17 +709,16 @@ fn validate_authoritative_rows(connection: &Connection) -> Result<(), Repository
     TaskId::parse(&event_epoch).map_err(storage_error)?;
     let head = u64::try_from(head).map_err(storage_error)?;
 
-    validate_serialized_size_bounds(&tx)?;
-    validate_migration_rows(&tx)?;
-    validate_settings_rows(&tx)?;
-    validate_ai_rows(&tx)?;
-    validate_loaded_entities(&tx, head)?;
-    validate_relation_and_control_rows(&tx, head)?;
-    validate_event_rows(&tx, head)?;
-    validate_receipt_rows(&tx, head)?;
-    validate_graph_invariants(&tx)?;
-    crate::plugin_validation::validate_plugin_authority(&tx)?;
-    tx.commit().map_err(storage_error)
+    validate_serialized_size_bounds(tx)?;
+    validate_migration_rows(tx)?;
+    validate_settings_rows(tx)?;
+    validate_ai_rows(tx)?;
+    validate_loaded_entities(tx, head)?;
+    validate_relation_and_control_rows(tx, head)?;
+    validate_event_rows(tx, head)?;
+    validate_receipt_rows(tx, head)?;
+    validate_graph_invariants(tx)?;
+    crate::plugin_validation::validate_plugin_authority(tx)
 }
 
 fn validate_serialized_size_bounds(tx: &Transaction<'_>) -> Result<(), RepositoryError> {
@@ -2912,6 +3028,26 @@ mod tests {
         PermissionScope, Publisher, RuntimeManifest, RuntimeProfile, UnscopedPermission,
         WitAuthority, scope_hash,
     };
+
+    #[test]
+    fn excessive_wal_growth_abandons_the_snapshot_and_releases_the_reader() {
+        let (dir, _owner) = temp_profile();
+        let db = dir.path().join(crate::DATABASE_FILE);
+        let writer = Connection::open(&db).unwrap();
+        checkpoint_wal(&writer).unwrap();
+        let mut budget = SnapshotBudget::new(&db).unwrap();
+        // Allow zero additional frames; one commit after the snapshot is enough.
+        budget.max_wal_len = SnapshotBudget::wal_len(&budget.wal).unwrap();
+        let backup = backup_with_budget(&db, dir.path(), budget, || {
+            writer.pragma_update(None, "user_version", 1).unwrap();
+        });
+        assert!(backup.is_err());
+        checkpoint_wal(&writer).unwrap();
+        assert_eq!(
+            fs::read_dir(dir.path().join(BACKUPS_DIR)).unwrap().count(),
+            0
+        );
+    }
 
     fn temp_profile() -> (TempDir, ProfileOwner) {
         let dir = temp_dir();

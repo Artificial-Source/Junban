@@ -12,6 +12,8 @@ publish = false
 default = []
 # Development-only 10k-task scale fixture. Not enabled by junban-server.
 scale-bench = []
+# Deterministic off-worker checkpoints for cross-crate integration tests.
+test-support = []
 
 [dependencies]
 fs4.workspace = true

@@ -121,14 +121,14 @@ async fn daily_briefing_is_assistant_only_and_replays_after_disable() {
         .unwrap();
     let operation = Uuid::now_v7().to_string();
     let uri = format!("/api/v1/ai/sessions/{session_id}/daily-briefing");
-    let response = context
-        .request(
-            operation_header_key(authenticated(Method::POST, &uri), &operation)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from("{}"))
-                .unwrap(),
-        )
-        .await;
+    let response = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(authenticated(Method::POST, &uri), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap(),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let streamed = response_bytes(response).await;
     assert_eq!(
@@ -295,14 +295,14 @@ async fn regenerate_rewrites_the_turn_and_exactly_replays_without_provider() {
         "/api/v1/ai/sessions/{session_id}/messages/{}/regenerate",
         original_identity.assistant_message_id
     );
-    let regenerated = context
-        .request(
-            operation_header_key(authenticated(Method::POST, &action_uri), &action_operation)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from("{}"))
-                .unwrap(),
-        )
-        .await;
+    let regenerated = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(authenticated(Method::POST, &action_uri), &action_operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap(),
+    )
+    .await;
     assert_eq!(regenerated.status(), StatusCode::OK);
     assert_eq!(
         ai_sse_envelopes(&response_bytes(regenerated).await)
@@ -381,6 +381,131 @@ async fn regenerate_rewrites_the_turn_and_exactly_replays_without_provider() {
             .unwrap()["type"],
         "run_completed"
     );
+}
+
+#[tokio::test]
+async fn edit_replays_its_committed_cancellation_under_contention() {
+    assert_interrupted_rewrite_replay(Some("Edited request")).await;
+}
+
+#[tokio::test]
+async fn retry_replays_its_committed_cancellation_under_contention() {
+    assert_interrupted_rewrite_replay(None).await;
+}
+
+async fn assert_interrupted_rewrite_replay(edit: Option<&str>) {
+    use crate::ai_identity::AiResponseIdentity;
+    use junban_domain::{
+        AiMessageContent, AiMessageStatus, AiResponseRewriteKind, AiRunPhase, AiSessionId,
+    };
+
+    let context = TestContext::new();
+    let created = mutate_json(
+        &context,
+        Method::POST,
+        "/api/v1/ai/sessions",
+        json!({"title":"Interrupted rewrite"}),
+        None,
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let session_id =
+        AiSessionId::parse(json(created).await["session"]["id"].as_str().unwrap()).unwrap();
+    let original = AiResponseIdentity::derive(OperationId::new());
+    seed_ai_response_preflight(&context, session_id, original, 3).await;
+    let service = &context.state.service;
+    service
+        .finish_ai_response(
+            original.finish_operation_id,
+            junban_app::FinishAiResponseRequest {
+                assistant_message_id: original.assistant_message_id,
+                session_id,
+                turn_id: original.turn_id,
+                run_id: original.run_id,
+                generation: 1,
+                message_status: AiMessageStatus::Failed,
+                content: AiMessageContent::text("").unwrap(),
+                run_phase: AiRunPhase::Failed,
+                dispatch_operation_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let (action, kind, target, message, body) = match edit {
+        Some(message) => (
+            "edit",
+            AiResponseRewriteKind::Edit,
+            original.user_message_id,
+            message,
+            json!({"message":message}),
+        ),
+        None => (
+            "retry",
+            AiResponseRewriteKind::Retry,
+            original.assistant_message_id,
+            "Recover me",
+            json!({}),
+        ),
+    };
+    let key = OperationId::new();
+    let replacement = AiResponseIdentity::derive(key);
+    // The first request committed the rewrite, but no runtime owns its generation.
+    service
+        .rewrite_ai_response(
+            key,
+            junban_app::RewriteAiResponseRequest {
+                kind,
+                session_id,
+                target_message_id: target,
+                message: message.to_owned(),
+                focused_task_id: None,
+                turn_id: replacement.turn_id,
+                user_message_id: replacement.user_message_id,
+                assistant_message_id: replacement.assistant_message_id,
+                run_id: replacement.run_id,
+                generation: 1,
+            },
+        )
+        .await
+        .unwrap();
+    let response = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(
+            authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/sessions/{session_id}/messages/{target}/{action}"),
+            ),
+            &key.to_string(),
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let events = ai_sse_envelopes(&response_bytes(response).await);
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["type"], "run_cancelled");
+    assert_eq!(terminal["run_id"], replacement.run_id.to_string());
+    assert_eq!(
+        service
+            .get_ai_run_state(replacement.run_id)
+            .await
+            .unwrap()
+            .state,
+        AiRunPhase::Cancelled
+    );
+    assert_eq!(
+        service
+            .get_ai_message(replacement.user_message_id)
+            .await
+            .unwrap()
+            .content
+            .text,
+        message
+    );
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
 }
 
 #[tokio::test]

@@ -296,7 +296,9 @@ impl HostedOwner {
                         {
                             tracing::warn!("optional plugin startup task ended unexpectedly");
                         }
-                        state.shutdown_plugin_runtime().await;
+                        if state.shutdown_plugin_runtime().await.is_err() {
+                            tracing::warn!("plugin graph did not shut down cleanly");
+                        }
                     }
                     if let Some(participant) = automatic_backups {
                         participant.stop().await;

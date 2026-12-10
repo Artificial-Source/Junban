@@ -78,6 +78,70 @@ async fn download_backup(context: &TestContext) -> Vec<u8> {
     response_bytes(response).await
 }
 
+pub(super) async fn assert_busy_restore_preserves_profile(
+    context: &TestContext,
+    request: axum::http::Request<Body>,
+    sentinel: &serde_json::Value,
+) {
+    let before = context.state.service.get_sync_state().await.unwrap();
+    let checkpoint = BackupValidationCheckpoint::default();
+    *context.state.test_hooks.restore_validated.lock().unwrap() = Some(checkpoint.clone());
+    let mut restoring = tokio::spawn(context.app.clone().oneshot(request));
+    tokio::select! {
+        response = &mut restoring => panic!("restore returned before validation: {:?}", response.unwrap().unwrap().status()),
+        () = checkpoint.reached.notified() => {}
+    }
+    let response = super::with_full_storage_queue(&context._owner.repository(), || {}, async {
+        checkpoint.release.notify_one();
+        restoring.await.unwrap().unwrap()
+    })
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let error = json(response).await;
+    assert_eq!(error["error"]["code"], "storage_busy");
+    assert_eq!(error["error"]["retryable"], true);
+    assert!(context.state.maintenance().is_normal());
+    assert!(!context.state.maintenance().restart_required());
+    assert_eq!(
+        context.state.service.get_sync_state().await.unwrap(),
+        before
+    );
+    read_json(
+        context,
+        &format!("/api/v1/tasks/{}", task_id_from(sentinel)),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn busy_uploaded_restore_preserves_live_data_and_can_retry_without_restart() {
+    let context = TestContext::new();
+    let backup = Bytes::from(download_backup(&context).await);
+    let sentinel = create_task_payload(&context, json!({ "title": "Added after backup" })).await;
+    let request = || {
+        authenticated(Method::POST, "/api/v1/backup/restore")
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(backup.clone()))
+            .unwrap()
+    };
+    assert_busy_restore_preserves_profile(&context, request(), &sentinel).await;
+    let retried = context.request(request()).await;
+    assert_eq!(retried.status(), StatusCode::OK);
+    assert_eq!(json(retried).await, json!({"restart_required": true}));
+    let reopened = context.reopen();
+    let response = reopened
+        .request(
+            authenticated(
+                Method::GET,
+                &format!("/api/v1/tasks/{}", task_id_from(&sentinel)),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn backup_restores_a_quick_capture_that_created_a_tag() {
     let donor = TestContext::new();
@@ -755,6 +819,32 @@ async fn restore_drains_streams_and_requests_then_stops_owned_coordinator() {
         !restore.is_finished(),
         "restore cut over before admitted request drained"
     );
+
+    // The final replacement already owns one slot. In-flight work can still submit its
+    // normal cleanup through the other seven; it does not wait for restore to cut over.
+    let repo = context._owner.repository();
+    let mut cx = Context::from_waker(std::task::Waker::noop());
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    let mut blocker = repo.block_worker(entered, resume);
+    assert!(blocker.as_mut().poll(&mut cx).is_pending());
+    blocked.recv_timeout(Duration::from_secs(3)).unwrap();
+    let mut queued: Vec<_> = (0..7).map(|_| repo.get_sync_state()).collect();
+    for read in &mut queued {
+        assert!(read.as_mut().poll(&mut cx).is_pending());
+    }
+    assert!(matches!(
+        junban_storage::without_queue_wait(repo.get_sync_state()).await,
+        Err(junban_app::RepositoryError::Busy)
+    ));
+    let mut flush = repo.release_cached_memory();
+    assert!(flush.as_mut().poll(&mut cx).is_pending());
+    release.send(()).unwrap();
+    blocker.await.unwrap();
+    flush
+        .await
+        .expect("in-flight cleanup obtains capacity before restore");
+    assert!(!restore.is_finished());
     restore.abort();
     assert!(matches!(restore.await, Err(error) if error.is_cancelled()));
 
@@ -803,6 +893,7 @@ async fn restore_forwarder_timeout_is_fail_closed_without_cutover() {
     assert!(terminal.has_changed().unwrap() && *terminal.borrow());
     let after = context.state.service.get_sync_state().await.unwrap();
     assert_eq!(after, before, "timed-out drain must not apply restore");
+    assert_eq!(staged_file_count(&context.state.profile_dir), 0);
     context.state.active_forwarders.store(0, Ordering::SeqCst);
 }
 

@@ -1482,11 +1482,32 @@ fn exact_confirmation(
     Ok(())
 }
 
+// Draining the old host can durably cancel invocations or fence a failed guest.
+// A later queue refusal says nothing about those already completed steps.
+fn mutation_after_stop_error(error: AppError, request_id: &RequestId) -> ApiError {
+    match error {
+        AppError::Busy => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "plugin_change_pending",
+            "Plugin runtime shutdown finished, but storage was busy before the requested plugin change could run. It is safe to retry with the same Idempotency-Key.",
+            true,
+            request_id,
+        ),
+        other => ApiError::from_app(other, request_id),
+    }
+}
+
 async fn resume_runtime(state: &ServerState, request_id: &RequestId) -> Result<(), ApiError> {
-    state
-        .start_plugin_runtime()
-        .await
-        .map_err(|error| plugin_error(error, request_id))
+    state.start_plugin_runtime().await.map_err(|error| {
+        tracing::warn!(%error, "plugin runtime reconciliation did not finish");
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "plugin_runtime_unavailable",
+            "The plugin change was saved, but Junban could not confirm the runtime is ready. Retrying with the same Idempotency-Key will not apply the change twice.",
+            true,
+            request_id,
+        )
+    })
 }
 
 async fn stop_runtime(state: &ServerState, request_id: &RequestId) -> Result<(), ApiError> {
@@ -1553,30 +1574,6 @@ fn committed_invocation_response(committed: CommittedPluginInvocation) -> Plugin
             .map(|mutation| mutation.event.revision),
         rejection,
     }
-}
-
-fn reject_non_durable_invocation_terminal(
-    _outcome: InvocationOutcome,
-    request_id: &RequestId,
-) -> Result<PluginInvocationResponse, ApiError> {
-    Err(plugin_error(PluginRuntimeError::SessionLost, request_id))
-}
-
-async fn terminal_invocation_response(
-    state: &ServerState,
-    identity: PluginOperatorRequestIdentity,
-    outcome: InvocationOutcome,
-    request_id: &RequestId,
-) -> Result<PluginInvocationResponse, ApiError> {
-    if let Some(committed) = state
-        .service
-        .replay_completed_plugin_operator(identity, Timestamp::now())
-        .await
-        .map_err(|error| ApiError::from_app(error, request_id))?
-    {
-        return Ok(committed_invocation_response(committed));
-    }
-    reject_non_durable_invocation_terminal(outcome, request_id)
 }
 
 #[utoipa::path(get, path = "/api/v1/plugins", operation_id = "list_plugins", responses((status = 200, body = PluginListResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
@@ -1822,7 +1819,7 @@ pub async fn install_plugin_registry_entry(
             Timestamp::now(),
         )
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id));
+        .map_err(|error| mutation_after_stop_error(error, &request_id));
     drop(permit);
     let resume = resume_runtime(&state, &request_id).await;
     let mutation = mutation_error(result?, &request_id)?;
@@ -1903,7 +1900,7 @@ pub async fn install_plugin_package(
         .await;
     let result = match outcome {
         Ok(outcome) => mutation_error(outcome, &request_id),
-        Err(error) => Err(ApiError::from_app(error, &request_id)),
+        Err(error) => Err(mutation_after_stop_error(error, &request_id)),
     };
     let resume = resume_runtime(&state, &request_id).await;
     let mutation = result?;
@@ -1938,7 +1935,7 @@ async fn desired_enabled(
         .await;
     let result = match outcome {
         Ok(value) => mutation_error(value, &request_id),
-        Err(error) => Err(ApiError::from_app(error, &request_id)),
+        Err(error) => Err(mutation_after_stop_error(error, &request_id)),
     };
     let resume = resume_runtime(&state, &request_id).await;
     let mutation = result?;
@@ -1981,7 +1978,7 @@ pub async fn retry_plugin(
         .service
         .retry_plugin(operation, plugin_id.clone(), Timestamp::now())
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id));
+        .map_err(|error| mutation_after_stop_error(error, &request_id));
     let resume = resume_runtime(&state, &request_id).await;
     let mutation = result?;
     resume?;
@@ -2058,7 +2055,7 @@ async fn remove_plugin(
         };
         let resume = resume_runtime(&state, &request_id).await;
         let mutation = mutation_error(
-            outcome.map_err(|error| ApiError::from_app(error, &request_id))?,
+            outcome.map_err(|error| mutation_after_stop_error(error, &request_id))?,
             &request_id,
         )?;
         if resume.is_err() {
@@ -2165,7 +2162,7 @@ pub async fn revoke_plugin_publisher(
         .service
         .revoke_publisher(operation, key_id, Timestamp::now())
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id));
+        .map_err(|error| mutation_after_stop_error(error, &request_id));
     let resume = resume_runtime(&state, &request_id).await;
     let mutation = result?;
     resume?;
@@ -2226,7 +2223,13 @@ pub async fn set_plugin_community_policy(
             .service
             .set_community_plugin_policy(operation, enabled, Timestamp::now())
             .await
-            .map_err(|error| ApiError::from_app(error, &request_id));
+            .map_err(|error| {
+                if enabled {
+                    ApiError::from_app(error, &request_id)
+                } else {
+                    mutation_after_stop_error(error, &request_id)
+                }
+            });
         let resume = if enabled {
             Ok(())
         } else {
@@ -2328,7 +2331,7 @@ pub async fn replace_plugin_grants(
         .service
         .replace_plugin_grants(operation, request, Timestamp::now())
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id));
+        .map_err(|error| mutation_after_stop_error(error, &request_id));
     let resume = resume_runtime(&state, &request_id).await;
     let mutation = result?;
     resume?;
@@ -2386,7 +2389,7 @@ pub async fn revoke_plugin_grants(
         .service
         .revoke_plugin_grants(operation, request, Timestamp::now())
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id));
+        .map_err(|error| mutation_after_stop_error(error, &request_id));
     let resume = resume_runtime(&state, &request_id).await;
     let mutation = result?;
     resume?;
@@ -2658,7 +2661,7 @@ pub async fn set_plugin_setting(
         .service
         .set_plugin_setting(operation, setting_request, Timestamp::now())
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id));
+        .map_err(|error| mutation_after_stop_error(error, &request_id));
     let resume = resume_runtime(&state, &request_id).await;
     let mutation = result?;
     resume?;
@@ -2713,7 +2716,7 @@ pub async fn delete_plugin_setting(
         .service
         .delete_plugin_setting(operation, setting_request, Timestamp::now())
         .await
-        .map_err(|error| ApiError::from_app(error, &request_id));
+        .map_err(|error| mutation_after_stop_error(error, &request_id));
     let resume = resume_runtime(&state, &request_id).await;
     let mutation = result?;
     resume?;
@@ -2786,9 +2789,9 @@ pub async fn list_plugin_contributions(
     axum::Extension(request_id): axum::Extension<RequestId>,
 ) -> Result<Json<PluginContributionListResponse>, ApiError> {
     let _transition = state.plugin_reconfigure.lock().await;
-    let snapshot = state
+    let (snapshot, profile) = state
         .plugin_runtime
-        .reconcile()
+        .reconcile_with_profile()
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
     if snapshot.lifecycle == PluginRuntimeLifecycle::Dormant {
@@ -2799,11 +2802,6 @@ pub async fn list_plugin_contributions(
     let session = snapshot
         .host_session_id
         .ok_or_else(|| plugin_error(PluginRuntimeError::Dormant, &request_id))?;
-    let profile = state
-        .service
-        .get_installed_plugin_profile()
-        .await
-        .map_err(|error| ApiError::from_app(error, &request_id))?;
     let mut values = Vec::new();
     for plugin in profile.plugins {
         if plugin.policy_eligible && snapshot.admitting_plugins.contains(&plugin.plugin_id) {
@@ -2955,7 +2953,7 @@ pub async fn invoke_plugin_command(
     .map_err(|_| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
     if let Some(committed) = state
         .service
-        .replay_completed_plugin_operator(identity.clone(), Timestamp::now())
+        .replay_completed_plugin_operator(identity, Timestamp::now())
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?
     {
@@ -3013,13 +3011,11 @@ pub async fn invoke_plugin_command(
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
     drop(transition);
-    let outcome = handle
-        .outcome()
+    let committed = handle
+        .committed()
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
-    Ok(Json(
-        terminal_invocation_response(&state, identity, outcome, &request_id).await?,
-    ))
+    Ok(Json(committed_invocation_response(committed)))
 }
 
 #[utoipa::path(post, path = "/api/v1/plugins/{plugin_id}/surfaces/{surface_id}/actions/{action_id}", operation_id = "invoke_plugin_surface_action", params(("plugin_id" = String, Path), ("surface_id" = String, Path), ("action_id" = String, Path), ("Idempotency-Key" = String, Header, format = Uuid)), request_body = InvokePluginActionBody, responses((status = 413, body = crate::error::ErrorEnvelope), (status = 200, body = PluginInvocationResponse), (status = 401, body = crate::error::ErrorEnvelope), (status = 403, body = crate::error::ErrorEnvelope), (status = 409, body = crate::error::ErrorEnvelope), (status = 503, body = crate::error::ErrorEnvelope)), security(("bearer_auth" = [])))]
@@ -3072,7 +3068,7 @@ pub async fn invoke_plugin_surface_action(
     .map_err(|_| plugin_error(PluginRuntimeError::AuthorityRejected, &request_id))?;
     if let Some(committed) = state
         .service
-        .replay_completed_plugin_operator(identity.clone(), Timestamp::now())
+        .replay_completed_plugin_operator(identity, Timestamp::now())
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?
     {
@@ -3114,13 +3110,11 @@ pub async fn invoke_plugin_surface_action(
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
     drop(transition);
-    let outcome = handle
-        .outcome()
+    let committed = handle
+        .committed()
         .await
         .map_err(|error| plugin_error(error, &request_id))?;
-    Ok(Json(
-        terminal_invocation_response(&state, identity, outcome, &request_id).await?,
-    ))
+    Ok(Json(committed_invocation_response(committed)))
 }
 
 #[cfg(test)]
@@ -3132,7 +3126,7 @@ mod tests {
     };
     use junban_plugin_sdk::{
         PermissionScope, Publisher, RuntimeProfile, SettingDeclaration, SettingOption,
-        UnscopedPermission, WitAuthority, private_body_types::PluginOutcome,
+        UnscopedPermission, WitAuthority,
     };
 
     #[tokio::test]
@@ -3776,22 +3770,6 @@ mod tests {
                     "rejection": rejection
                 }),
             );
-        }
-    }
-
-    #[test]
-    fn successful_runtime_outcome_cannot_bypass_durable_projection() {
-        let request_id = RequestId("projection-test".to_owned());
-        let outcome = InvocationOutcome::Completed(Box::new(
-            GuestInvocationOutcome::InvokeCommand(WitResult::Ok(PluginOutcome { effect: None })),
-        ));
-        for outcome in [
-            outcome,
-            InvocationOutcome::Cancelled,
-            InvocationOutcome::Failed(crate::plugin_runtime::InvocationFailure::GuestTrap),
-        ] {
-            let error = reject_non_durable_invocation_terminal(outcome, &request_id).unwrap_err();
-            assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
         }
     }
 }

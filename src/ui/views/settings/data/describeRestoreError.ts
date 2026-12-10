@@ -10,6 +10,8 @@ export async function describeRestoreError(
 ): Promise<BackupMessage & { restart?: boolean }> {
   const code = error instanceof ApiError ? error.code : null;
   switch (code) {
+    case "storage_busy":
+      return { kind: "error", text: "Junban is busy. The backup wasn’t applied. Try again." };
     case "staged_artifact_conflict":
     case "maintenance_conflict":
       return { kind: "error", text: stagedOperationBusy };
@@ -52,6 +54,7 @@ export async function describeRestoreError(
         text: "Restore failed. Junban needs recovery. Ask the person running Junban for help.",
       };
     case "maintenance_ai_timeout":
+    case "maintenance_plugin_unavailable":
     case "maintenance_forwarder_timeout":
     case "maintenance_drain_timeout":
       return {

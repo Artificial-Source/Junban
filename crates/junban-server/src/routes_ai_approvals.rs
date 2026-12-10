@@ -293,6 +293,13 @@ fn to_response(
 fn map_decision_error(error: ApprovalDecisionError, request_id: &RequestId) -> ApiError {
     match error {
         ApprovalDecisionError::App(error) => ApiError::from_app(error, request_id),
+        ApprovalDecisionError::ApprovedButIncomplete => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "ai_approval_incomplete",
+            "Your approval was saved. The action's outcome is not confirmed. Check its status before retrying.",
+            false,
+            request_id,
+        ),
         ApprovalDecisionError::ActionMismatch => conflict(
             "ai_approval_action_mismatch",
             "approval action hash does not match durable authority",

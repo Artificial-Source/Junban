@@ -18,25 +18,29 @@ async fn write_json(context: &TestContext, method: Method, uri: &str, value: Val
         .await
 }
 
+fn config_body(base_url: &str, voice: Value) -> Value {
+    json!({
+        "ai": {
+            "enabled": true,
+            "provider": "custom",
+            "model": "fixture-model",
+            "base_url": base_url,
+            "custom_instructions": "",
+            "daily_briefing_enabled": false,
+            "default_energy": null,
+            "auto_send": false,
+            "smart_endpoint": false
+        },
+        "voice": voice
+    })
+}
+
 async fn configure(context: &TestContext, base_url: &str, voice: Value) -> Value {
     let response = write_json(
         context,
         Method::PUT,
         "/api/v1/ai/config",
-        json!({
-            "ai": {
-                "enabled": true,
-                "provider": "custom",
-                "model": "fixture-model",
-                "base_url": base_url,
-                "custom_instructions": "",
-                "daily_briefing_enabled": false,
-                "default_energy": null,
-                "auto_send": false,
-                "smart_endpoint": false
-            },
-            "voice": voice
-        }),
+        config_body(base_url, voice),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -91,6 +95,84 @@ fn tool_results(events: &[Value]) -> Vec<Value> {
         .filter(|event| event["type"] == "tool_result")
         .map(|event| event["payload"].clone())
         .collect()
+}
+
+#[tokio::test]
+async fn put_ai_config_returns_the_saved_model_and_credential_under_contention() {
+    let context = TestContext::new();
+    let base = "http://127.0.0.1:9111/v1";
+    configure(&context, base, default_voice_config()).await;
+    let destination = json!({"target":"ai_provider","provider":"custom","base_url":base});
+    let bound = bind(&context, "ai_provider", destination, "config-fixture-key").await;
+    assert_eq!(bound.status(), StatusCode::OK);
+    let credential = json(bound).await["credential"].clone();
+    let mut body = config_body(base, default_voice_config());
+    body["ai"]["model"] = json!("new-model");
+    let operation = Uuid::now_v7().to_string();
+    let request = || {
+        operation_header_key(authenticated(Method::PUT, "/api/v1/ai/config"), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let response = request_with_full_storage_after_commit(&context, request()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let config = json(response).await;
+    assert_eq!(config["ai"]["model"], "new-model");
+    assert_eq!(config["credentials"]["ai_provider"], credential);
+
+    // The same operation confirms its receipt, without rolling back the later edit.
+    let later = configure(&context, base, default_voice_config()).await;
+    let replay = context.request(request()).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(json(replay).await, later);
+}
+
+#[tokio::test]
+async fn delete_ai_config_returns_the_reset_config_under_contention() {
+    let context = TestContext::new();
+    let before = configure(&context, "http://127.0.0.1:9111/v1", default_voice_config()).await;
+    assert_eq!(before["ai"]["enabled"], true);
+    let request = operation_header(authenticated(Method::DELETE, "/api/v1/ai/config"))
+        .body(Body::empty())
+        .unwrap();
+    let response = request_with_full_storage_after_commit(&context, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let reset = json(response).await;
+    assert_eq!(reset["ai"]["enabled"], false);
+    assert!(reset["ai"]["provider"].is_null());
+    assert_eq!(reset["voice"], before["voice"]);
+}
+
+#[tokio::test]
+async fn binding_returns_credential_metadata_even_if_storage_fills_after_commit() {
+    let context = TestContext::new();
+    configure(&context, "http://127.0.0.1:9111/v1", default_voice_config()).await;
+    let secret = "queue-full-fixture-key";
+    let body = confirmed_credential(&context, "ai_provider", "api_key", secret)
+        .await
+        .to_string();
+    let operation = Uuid::now_v7().to_string();
+    let request = || {
+        operation_header_key(
+            authenticated(Method::PUT, "/api/v1/ai/credentials/ai_provider"),
+            &operation,
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.clone()))
+        .unwrap()
+    };
+    let response = request_with_full_storage_after_commit(&context, request()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let metadata = json(response).await;
+    assert_eq!(metadata["credential"]["present"], true);
+    assert_eq!(metadata["credential"]["kind"], "api_key");
+    assert!(metadata["credential"]["id"].is_string());
+    assert!(!metadata.to_string().contains(secret));
+
+    let replay = context.request(request()).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(json(replay).await, metadata);
 }
 
 #[tokio::test]

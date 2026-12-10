@@ -11,7 +11,7 @@ use junban_app::{
     ResyncScope, TaskPatch,
 };
 use junban_domain::{
-    OperationId, Task, TaskDraft, TaskId, TaskStatus, TaskTitle, UncompleteOutcome,
+    OperationId, TagId, Task, TaskDraft, TaskId, TaskStatus, TaskTitle, UncompleteOutcome,
     format_reminder_timestamp,
 };
 use rusqlite::{
@@ -113,13 +113,14 @@ pub(crate) fn migrate_for_owner(
         return Err(unsupported_schema(starting_version));
     }
 
-    // The only v7 in-place change is the strictly identified schema v1 receipt
-    // conversion. Unrelated current-schema defects are not repaired on open.
+    // The only v7 in-place changes are strictly identified receipt conversions:
+    // schema v1 receipts and Quick Capture's tuple tag receipts. Unrelated
+    // current-schema defects are not repaired on open.
     if starting_version == CURRENT_SCHEMA_VERSION {
         assert_v7_authority(connection)?;
         assert_integrity_clean(connection)?;
         assert_foreign_keys_clean(connection)?;
-        if !has_original_v1_receipts(connection)? {
+        if !has_original_v1_receipts(connection)? && !has_legacy_capture_tag_receipts(connection)? {
             let _ = prune_pre_migration_backups(profile_dir, PRE_V7_BACKUP_PREFIX, None);
             return Ok(());
         }
@@ -174,6 +175,7 @@ pub(crate) fn migrate_for_owner(
         assert_v7_authority(&transaction)?;
         if starting_version != 0 {
             upgrade_original_v1_receipts(&transaction)?;
+            repair_legacy_capture_tag_receipts(&transaction)?;
         }
         assert_foreign_keys_clean(&transaction)?;
         assert_integrity_clean(&transaction)?;
@@ -895,6 +897,81 @@ fn upgrade_original_v1_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         after = rowid;
     }
     Ok(())
+}
+
+// Quick Capture once stored each tag it created under this tuple instead of a request object.
+const LEGACY_CAPTURE_TAG_REQUEST_PREFIX: &str = r#"["capture_tag","#;
+
+fn has_legacy_capture_tag_receipts(connection: &Connection) -> rusqlite::Result<bool> {
+    Ok(next_legacy_capture_tag_receipt(connection, i64::MIN)?.is_some())
+}
+
+/// Rewrite each tuple tag receipt to the request object Quick Capture now writes. Any
+/// other row stays untouched, so backup validation still rejects and reports it.
+fn repair_legacy_capture_tag_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mut after = i64::MIN;
+    while let Some((rowid, request)) = next_legacy_capture_tag_receipt(tx, after)? {
+        tx.execute(
+            "UPDATE operation_receipts SET request_json = ?1 WHERE rowid = ?2",
+            params![request, rowid],
+        )?;
+        after = rowid;
+    }
+    Ok(())
+}
+
+/// The next row after `after` that Quick Capture's old writer produced, with its repaired
+/// request. Only one receipt's JSON is held at a time.
+fn next_legacy_capture_tag_receipt(
+    connection: &Connection,
+    mut after: i64,
+) -> rusqlite::Result<Option<(i64, String)>> {
+    let mut next = connection.prepare(
+        "SELECT rowid, operation_id, request_json, response_json FROM operation_receipts
+         WHERE rowid > ?1 AND expires_at IS NOT NULL AND substr(request_json, 1, length(?2)) = ?2
+         ORDER BY rowid LIMIT 1",
+    )?;
+    while let Some((rowid, id, request, response)) = next
+        .query_row(params![after, LEGACY_CAPTURE_TAG_REQUEST_PREFIX], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .optional()?
+    {
+        if let Some(repaired) = repaired_capture_tag_request(&id, &request, &response) {
+            return Ok(Some((rowid, repaired)));
+        }
+        after = rowid;
+    }
+    Ok(None)
+}
+
+/// Accept only the exact bytes the old writer produced for the tag its receipt created.
+fn repaired_capture_tag_request(id: &str, request: &str, response: &str) -> Option<String> {
+    let (label, capture_operation_id, tag_id): (String, OperationId, TagId) =
+        serde_json::from_str(request).ok()?;
+    let event = serde_json::from_str::<CommittedMutation>(response)
+        .ok()?
+        .event;
+    let operation_id = OperationId::parse(id).ok()?;
+    let exact = label == "capture_tag"
+        && serde_json::to_string(&(label.as_str(), capture_operation_id, tag_id)).ok()? == request
+        && event.operation_id == operation_id
+        && capture_operation_id != operation_id
+        && event.event_type.as_str() == EventType::TAG_CREATED
+        && event.primary == Some(ResourceRef::tag(tag_id));
+    if !exact {
+        return None;
+    }
+    serde_json::to_string(&Req::CaptureTag {
+        capture_operation_id,
+        tag_id,
+    })
+    .ok()
 }
 
 fn upgrade_original_v1_receipt(
@@ -5296,6 +5373,149 @@ INSERT INTO task_activity(
             replay_original_receipts(&repo).await;
             repo.create_backup().await.unwrap();
         }
+    }
+
+    const CAPTURE_INPUT: &str = "Buy milk #errands";
+
+    async fn capture_with_new_tag(repo: &SqliteRepository) -> (OperationId, TagId) {
+        let capture = OperationId::new();
+        let clock = Timestamp::now().to_zoned_datetime(TimeZone::UTC);
+        let created = repo
+            .capture_task(capture, CAPTURE_INPUT.into(), false, clock)
+            .await
+            .unwrap();
+        (capture, created.task().unwrap().tag_ids[0])
+    }
+
+    /// The request Quick Capture stored for a new tag before it wrote a request object.
+    fn legacy_tag_request(capture: OperationId, tag: TagId) -> String {
+        serde_json::to_string(&("capture_tag", capture, tag)).unwrap()
+    }
+
+    fn tag_receipt(connection: &Connection, tag: TagId) -> (String, String) {
+        connection
+            .query_row(
+                "SELECT operation_id, request_json FROM operation_receipts
+                 WHERE json_extract(response_json, '$.event.primary.id') = ?1",
+                [tag.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    fn set_receipt_request(connection: &Connection, operation_id: &str, request: &str) {
+        connection
+            .execute(
+                "UPDATE operation_receipts SET request_json = ?1 WHERE operation_id = ?2",
+                [request, operation_id],
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn legacy_capture_tag_receipt_is_repaired_once_and_round_trips_a_backup() {
+        let db = TestDb::new();
+        let owner = ProfileOwner::open(db.profile_dir()).unwrap();
+        let (capture, tag) = capture_with_new_tag(&owner.repository()).await;
+        drop(owner);
+        let connection = db.open();
+        let (tag_operation, written) = tag_receipt(&connection, tag);
+        assert_eq!(
+            written,
+            serde_json::to_string(&Req::CaptureTag {
+                capture_operation_id: capture,
+                tag_id: tag,
+            })
+            .unwrap()
+        );
+        set_receipt_request(
+            &connection,
+            &tag_operation,
+            &legacy_tag_request(capture, tag),
+        );
+        let legacy = original_receipts(&connection);
+        drop(connection);
+
+        let owner = ProfileOwner::open(db.profile_dir()).unwrap();
+        let original = open_readonly(&only_snapshot(&db, "pre-receipts-v7-")).unwrap();
+        assert_eq!(original_receipts(&original), legacy);
+        assert_eq!(tag_receipt(&db.open(), tag).1, written);
+        let repaired = original_receipts(&db.open());
+        drop(owner);
+
+        // Nothing is left to repair, so a second open neither snapshots nor rewrites.
+        let owner = ProfileOwner::open(db.profile_dir()).unwrap();
+        only_snapshot(&db, "pre-receipts-v7-");
+        assert_eq!(original_receipts(&db.open()), repaired);
+
+        let repo = owner.repository();
+        let backup = repo.create_backup().await.unwrap();
+        let later = TaskId::new();
+        repo.create_task(
+            OperationId::new(),
+            later,
+            TaskDraft::new(TaskTitle::new("created after backup").unwrap()),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+        let candidate = repo.prepare_restore(backup).await.unwrap();
+        repo.restore_backup(candidate).await.unwrap();
+        assert_eq!(
+            repo.get_task(later).await.unwrap_err(),
+            RepositoryError::NotFound
+        );
+        assert_eq!(original_receipts(&db.open()), repaired);
+        let clock = Timestamp::now().to_zoned_datetime(TimeZone::UTC);
+        let replay = repo
+            .capture_task(capture, CAPTURE_INPUT.into(), false, clock)
+            .await
+            .unwrap();
+        assert_eq!(replay.task().unwrap().tag_ids, vec![tag]);
+        assert_eq!(repo.list_catalog().await.unwrap().tags.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn unrelated_tuple_receipts_stay_untouched_and_still_fail_backup() {
+        let db = TestDb::new();
+        let owner = ProfileOwner::open(db.profile_dir()).unwrap();
+        let repo = owner.repository();
+        let (capture, tag) = capture_with_new_tag(&repo).await;
+        let task = repo
+            .create_task(
+                OperationId::new(),
+                TaskId::new(),
+                TaskDraft::new(TaskTitle::new("not a tag").unwrap()),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        drop(repo);
+        drop(owner);
+        let connection = db.open();
+        // Bytes the old writer never produced, and the exact tuple on a receipt that
+        // created a task rather than the named tag.
+        let (tag_operation, _) = tag_receipt(&connection, tag);
+        let uppercase = format!(
+            r#"["capture_tag","{capture}","{}"]"#,
+            tag.to_string().to_uppercase()
+        );
+        set_receipt_request(&connection, &tag_operation, &uppercase);
+        set_receipt_request(
+            &connection,
+            &task.event.operation_id.to_string(),
+            &legacy_tag_request(capture, tag),
+        );
+        let receipts = original_receipts(&connection);
+        drop(connection);
+
+        let owner = ProfileOwner::open(db.profile_dir()).unwrap();
+        assert!(!db.profile_dir().join(PRE_MIGRATION_BACKUP_DIR).exists());
+        assert_eq!(original_receipts(&db.open()), receipts);
+        assert_eq!(
+            owner.repository().create_backup().await.unwrap_err(),
+            RepositoryError::Storage("receipt request is not a contract object".to_owned())
+        );
     }
 
     #[tokio::test]

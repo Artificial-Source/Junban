@@ -19,6 +19,7 @@ use junban_domain::{
 use uuid::Uuid;
 
 use super::*;
+use std::sync::{Arc, Mutex};
 
 struct TestDir(PathBuf);
 
@@ -205,6 +206,69 @@ async fn capture_matches_one_project_ignoring_case_and_rejects_a_shared_or_missi
         })
     );
     assert!(repo.list_catalog().await.unwrap().tags.is_empty());
+}
+
+#[tokio::test]
+async fn final_sigma_project_name_resolves_for_capture_filter_and_import() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let clock = now().to_zoned_datetime(TimeZone::UTC);
+    let capture = || repo.capture_task(operation(), "Plan +ΟΣ".into(), false, clock.clone());
+
+    let later = ProjectId::new();
+    let mut project = project_draft(" ΟΣ ");
+    project.sort_order = SortOrder::new(2);
+    repo.create_project(operation(), later, project, now())
+        .await
+        .unwrap();
+    assert_eq!(
+        capture().await.unwrap().task().unwrap().project_id,
+        Some(later)
+    );
+
+    // This independently created project appears first in the sidebar, not first by insertion.
+    let first = ProjectId::new();
+    repo.create_project(operation(), first, project_draft("ΟΣ"), now())
+        .await
+        .unwrap();
+    assert_eq!(
+        capture().await.unwrap_err(),
+        RepositoryError::Validation(ValidationError::AmbiguousName {
+            field: "project",
+            name: "ΟΣ".into(),
+        })
+    );
+
+    let content = r#"{"tasks":[{"title":"Imported","project":"ος"}]}"#;
+    let imported = repo
+        .apply_import(
+            operation(),
+            TransferApply {
+                format: TransferFormat::Json,
+                fingerprint: junban_domain::content_fingerprint(content),
+                content: content.into(),
+                project_name_mapping: vec![],
+                tag_name_mapping: vec![],
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let imported = repo
+        .get_task(imported.event.affected.task_ids[0])
+        .await
+        .unwrap();
+    assert_eq!(imported.project_id, Some(first));
+    assert_eq!(repo.list_catalog().await.unwrap().projects.len(), 2);
+
+    let mut query = TaskQuery::new();
+    query.filter.project_name = Some(EntityName::new(" ΟΣ ").unwrap());
+    let page = repo
+        .list_tasks(query, list_as_of(clock.date()))
+        .await
+        .unwrap();
+    assert_eq!(page.tasks, [imported]);
 }
 
 #[tokio::test]
@@ -843,10 +907,7 @@ async fn a_full_queue_bounds_the_wait_and_plugin_callbacks_never_wait() {
         .create_task(operation(), TaskId::new(), draft("Refused"), now())
         .await;
     assert!(started.elapsed() >= QUEUE_WAIT);
-    assert!(matches!(
-        refused,
-        Err(RepositoryError::Storage(message)) if message == "database worker queue is full"
-    ));
+    assert!(matches!(refused, Err(RepositoryError::Busy)));
 
     // Plugin callbacks have their own deadlines, so they must not wait at all.
     let started = std::time::Instant::now();
@@ -858,10 +919,7 @@ async fn a_full_queue_bounds_the_wait_and_plugin_callbacks_never_wait() {
     ))
     .await;
     assert!(started.elapsed() < QUEUE_WAIT / 4);
-    assert!(matches!(
-        refused,
-        Err(RepositoryError::Storage(message)) if message == "database worker queue is full"
-    ));
+    assert!(matches!(refused, Err(RepositoryError::Busy)));
 
     release.send(()).unwrap();
     blocker.await.unwrap();
@@ -2500,7 +2558,47 @@ fn anonymous_principal_can_read_control_but_not_private_artifact_or_profile_chil
     let inherited = profile.join("inherited");
     fs::write(&inherited, b"inert").unwrap();
     assert_eq!(
-        anonymous_read_error(&control, &File::open(inherited).unwrap()).raw_os_error(),
+        anonymous_read_error(&control, &File::open(&inherited).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+
+    // An operator may have granted another principal access to an existing backup
+    // folder. Prove the grant works, then ensure keeping a backup repairs the
+    // directory's inheritable ACL, not just the published file's own ACL.
+    let backups = profile.join(AUTOMATIC_BACKUPS_DIR);
+    create_private_directory(&backups).unwrap();
+    assert!(
+        std::process::Command::new("icacls.exe")
+            .arg(&backups)
+            .args(["/grant", "*S-1-5-7:(OI)(CI)M"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let broad = backups.join("broad-control");
+    fs::write(&broad, b"inert").unwrap();
+    assert_eq!(
+        anonymous_read_error(
+            &File::open(broad).unwrap(),
+            &File::open(&inherited).unwrap()
+        )
+        .raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+    let staged_dir = profile.join(backup_ops::BACKUPS_DIR);
+    ensure_private_dir(&staged_dir).unwrap();
+    let path = staged_dir.join("staged");
+    drop(create_owner_private_file(&path).unwrap());
+    keep_automatic_backup(
+        &profile,
+        junban_app::StagedFile::new(path, 0),
+        jiff::civil::date(2026, 8, 1),
+    )
+    .unwrap();
+    let child = backups.join("inherited-after-keep");
+    fs::write(&child, b"private").unwrap();
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(child).unwrap()).raw_os_error(),
         Some(ERROR_ACCESS_DENIED.cast_signed())
     );
 }
@@ -7614,6 +7712,313 @@ async fn get_projects_by_ids_is_bounded_and_exact() {
     assert!(matches!(
         err,
         RepositoryError::Validation(ValidationError::TooMany { .. })
+    ));
+}
+
+/// Fills a profile with `count` of every catalog entity. Templates alternate between tagged
+/// and untagged, and every sort rank ties so row order falls back to the id tiebreak.
+async fn seed_catalog(repo: &SqliteRepository, count: usize) -> Vec<ProjectId> {
+    let mut project_ids = Vec::new();
+    for index in 0..count {
+        let id = ProjectId::new();
+        repo.create_project(
+            operation(),
+            id,
+            ProjectDraft {
+                name: EntityName::new(format!("Project {index}")).unwrap(),
+                color: HexColor::new("#3b82f6").unwrap(),
+                icon: None,
+                parent_id: None,
+                favorite: false,
+                archived: false,
+                view: Default::default(),
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+        project_ids.push(id);
+        repo.create_section(
+            operation(),
+            junban_domain::SectionId::new(),
+            SectionDraft {
+                project_id: project_ids[0],
+                name: EntityName::new(format!("Section {index}")).unwrap(),
+                collapsed: false,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+        repo.create_tag(
+            operation(),
+            TagId::new(),
+            TagDraft {
+                name: TagName::new(format!("Tag-{}", count - index)).unwrap(),
+                color: HexColor::new("#3b82f6").unwrap(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+        repo.create_saved_filter(
+            operation(),
+            junban_domain::SavedFilterId::new(),
+            junban_app::SavedFilterDraft {
+                name: EntityName::new(format!("Filter {index}")).unwrap(),
+                query: junban_domain::FilterQuery::new("priority:1").unwrap(),
+                color: None,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    // Templates come last because their tag names must already exist.
+    for index in 0..count {
+        let tag_names = if index % 2 == 0 {
+            // Requested out of name order; reads come back in name order.
+            vec![
+                TagName::new(format!("Tag-{}", count - index)).unwrap(),
+                TagName::new(format!("Tag-{}", index + 1)).unwrap(),
+            ]
+        } else {
+            Vec::new()
+        };
+        repo.create_template(
+            operation(),
+            junban_domain::TemplateId::new(),
+            TemplateDraft {
+                name: EntityName::new(format!("Template {index}")).unwrap(),
+                title: TaskTitle::new("Fix").unwrap(),
+                description: MarkdownText::empty(),
+                priority: None,
+                tag_names,
+                project_id: None,
+                recurrence_rule: None,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    project_ids
+}
+
+/// A second connection to the seeded profile that records every statement SQLite starts.
+fn counting_connection(
+    profile: &std::path::Path,
+) -> (rusqlite::Connection, Arc<Mutex<Vec<String>>>) {
+    let mut connection = rusqlite::Connection::open(profile.join("junban.sqlite3")).unwrap();
+    let statements = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&statements);
+    connection
+        .trace_v2(
+            rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(move |event: rusqlite::trace::TraceEvent<'_>| {
+                if let rusqlite::trace::TraceEvent::Stmt(_, sql) = event {
+                    sink.lock().unwrap().push(sql.to_owned());
+                }
+            }),
+        )
+        .unwrap();
+    (connection, statements)
+}
+
+fn select_count(statements: &Mutex<Vec<String>>) -> usize {
+    let mut statements = statements.lock().unwrap();
+    let count = statements
+        .iter()
+        .filter(|sql| sql.trim_start().starts_with("SELECT"))
+        .count();
+    statements.clear();
+    count
+}
+
+#[tokio::test]
+async fn catalog_reads_issue_a_fixed_number_of_queries() {
+    // Counts include the global revision read that every call except tag-name lookup makes.
+    let mut observed = Vec::new();
+    for count in [3, 14] {
+        let directory = TestDir::new();
+        let owner = ProfileOwner::open(&directory.0).unwrap();
+        let repo = owner.repository();
+        let project_ids = seed_catalog(&repo, count).await;
+        drop(repo);
+        drop(owner);
+
+        let (connection, statements) = counting_connection(&directory.0);
+        let catalog = crate::catalog_ops::list_catalog(&connection).unwrap();
+        assert_eq!(catalog.templates.len(), count);
+        let full = select_count(&statements);
+        crate::catalog_ops::list_projects_bounded(&connection, 2).unwrap();
+        let projects = select_count(&statements);
+        crate::catalog_ops::list_tags_bounded(&connection, 2).unwrap();
+        let tags = select_count(&statements);
+        crate::catalog_ops::get_projects_by_ids(&connection, &project_ids).unwrap();
+        let by_ids = select_count(&statements);
+        let names = catalog
+            .tags
+            .iter()
+            .map(|tag| tag.name.clone())
+            .collect::<Vec<_>>();
+        crate::catalog_ops::resolve_tags_by_names(&connection, &names).unwrap();
+        let by_names = select_count(&statements);
+        observed.push((full, projects, tags, by_ids, by_names));
+    }
+    // Full catalog: revision, five ordered lists, template tag names, project progress.
+    // Bounded pages and project lookup: revision plus one read. Tag names: one read.
+    assert_eq!(observed, vec![(8, 2, 2, 2, 1); 2]);
+}
+
+#[tokio::test]
+async fn catalog_bulk_reads_match_single_loads() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    seed_catalog(&repo, 6).await;
+    drop(repo);
+    drop(owner);
+    let connection = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+
+    let catalog = crate::catalog_ops::list_catalog(&connection).unwrap();
+    assert_eq!(catalog.projects.len(), 6);
+    for project in &catalog.projects {
+        assert_eq!(
+            &crate::rows::load_project(&connection, project.id).unwrap(),
+            project
+        );
+    }
+    for section in &catalog.sections {
+        assert_eq!(
+            &crate::rows::load_section(&connection, section.id).unwrap(),
+            section
+        );
+    }
+    for tag in &catalog.tags {
+        assert_eq!(&crate::rows::load_tag(&connection, tag.id).unwrap(), tag);
+    }
+    for template in &catalog.templates {
+        assert_eq!(
+            &crate::rows::load_template(&connection, template.id).unwrap(),
+            template
+        );
+    }
+    for filter in &catalog.saved_filters {
+        assert_eq!(
+            &crate::rows::load_saved_filter(&connection, filter.id).unwrap(),
+            filter
+        );
+    }
+    // Tied ranks fall back to the id; tags order by lowercase name.
+    assert!(
+        catalog
+            .projects
+            .windows(2)
+            .all(|pair| pair[0].id.to_string() < pair[1].id.to_string())
+    );
+    let tag_names = catalog
+        .tags
+        .iter()
+        .map(|tag| tag.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        tag_names,
+        ["Tag-1", "Tag-2", "Tag-3", "Tag-4", "Tag-5", "Tag-6"]
+    );
+    // Untagged templates stay in the snapshot, and tagged ones list names in tag order.
+    let tagged = catalog
+        .templates
+        .iter()
+        .filter(|t| !t.tag_names.is_empty())
+        .count();
+    assert_eq!((tagged, catalog.templates.len()), (3, 6));
+    for template in &catalog.templates {
+        let names = template
+            .tag_names
+            .iter()
+            .map(|name| name.as_str().to_lowercase())
+            .collect::<Vec<_>>();
+        assert!(names.windows(2).all(|pair| pair[0] <= pair[1]), "{names:?}");
+    }
+}
+
+#[tokio::test]
+async fn bounded_catalog_reads_never_decode_the_row_past_the_limit() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    seed_catalog(&repo, 3).await;
+    drop(repo);
+    drop(owner);
+    let connection = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+    let last_project: String = connection
+        .query_row(
+            "SELECT id FROM projects ORDER BY sort_order, id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE projects SET created_at = 'not a time' WHERE id = ?1",
+            [&last_project],
+        )
+        .unwrap();
+
+    let page = crate::catalog_ops::list_projects_bounded(&connection, 2).unwrap();
+    assert_eq!((page.projects.len(), page.truncated), (2, true));
+    assert!(matches!(
+        crate::catalog_ops::list_projects_bounded(&connection, 3),
+        Err(RepositoryError::Storage(_))
+    ));
+}
+
+#[tokio::test]
+async fn resolving_tag_names_keeps_request_order_and_stops_at_the_first_unknown_name() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    seed_catalog(&repo, 3).await;
+    drop(repo);
+    drop(owner);
+    let connection = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+    let name = |raw: &str| TagName::new(raw).unwrap();
+
+    let resolved = crate::catalog_ops::resolve_tags_by_names(
+        &connection,
+        &[name("tag-3"), name("TAG-1"), name("Tag-3"), name("tag-2")],
+    )
+    .unwrap();
+    let names = resolved
+        .iter()
+        .map(|tag| tag.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Tag-3", "Tag-1", "Tag-2"]);
+    assert!(
+        crate::catalog_ops::resolve_tags_by_names(&connection, &[])
+            .unwrap()
+            .is_empty()
+    );
+
+    // A stored tag that cannot decode only matters once a name asks for it.
+    connection
+        .execute(
+            "UPDATE tags SET created_at = 'not a time' WHERE name_normalized = 'tag-2'",
+            [],
+        )
+        .unwrap();
+    assert!(matches!(
+        crate::catalog_ops::resolve_tags_by_names(&connection, &[name("missing"), name("tag-2")]),
+        Err(RepositoryError::NotFound)
+    ));
+    assert!(matches!(
+        crate::catalog_ops::resolve_tags_by_names(&connection, &[name("tag-2"), name("missing")]),
+        Err(RepositoryError::Storage(_))
     ));
 }
 

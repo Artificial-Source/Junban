@@ -4,7 +4,7 @@
  * Seeds one coherent synthetic workspace through the real authenticated Rust
  * release-server API — never through UI shortcuts — so every visual scene
  * starts from deterministic organization state.  The data set is bounded to
- * the 12-scene matrix in `goals/rust-rewrite/evidence/phase-2-context-map.md`.
+ * the 12-scene matrix in `docs/rust-rewrite/evidence/phase-2-context-map.md`.
  */
 import { randomUUID } from "node:crypto";
 

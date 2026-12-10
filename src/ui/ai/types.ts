@@ -87,7 +87,7 @@ export type ListAiMessagesParams = NonNullable<
 // Wire constants (server / domain bounds)
 // ---------------------------------------------------------------------------
 
-/** Local SSE envelope version accepted by the Wave 3e contract. */
+/** Version of the local AI run-stream SSE envelope. */
 export const AI_SSE_ENVELOPE_VERSION = 1;
 
 /** Match junban-ai provider stream frame ceiling for local envelope frames. */
@@ -111,7 +111,7 @@ export const AI_TOOL_EVENT_TRANSCRIPT_BYTES_MAX = 2 * 1024 * 1024;
 /** Stable diagnostic / status / error string ceiling. */
 export const AI_DIAGNOSTIC_STRING_BYTES_MAX = 1024;
 
-/** Known local run event types (Wave 3e). */
+/** Event types in version 1 of the local AI run stream. */
 export const AI_RUN_EVENT_TYPES = [
   "run_started",
   "text_delta",

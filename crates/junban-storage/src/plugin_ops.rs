@@ -16,6 +16,7 @@ use junban_app::{
     PublisherTrust, PublisherTrustStatus, ReplacePluginGrantsRequest, RepositoryError, ResourceRef,
     ResourceSnapshot, ResyncScope, RevokePluginGrantsRequest, SetPluginSettingRequest,
     TrustPublisherRequest, VerifiedBundledPluginAdmission, bundled_plugin_entry,
+    is_valid_plugin_kv_key,
 };
 use junban_domain::OperationId;
 use junban_plugin_sdk::{
@@ -2433,7 +2434,7 @@ pub(crate) fn list_plugin_kv(
                 "plugin KV aggregate exceeded".to_owned(),
             ));
         }
-        if !valid_kv_key(&key) {
+        if !is_valid_plugin_kv_key(&key) {
             return Err(RepositoryError::Storage("invalid plugin KV key".to_owned()));
         }
         entries.push(PluginKvEntry {
@@ -2445,15 +2446,6 @@ pub(crate) fn list_plugin_kv(
     Ok(entries)
 }
 
-fn valid_kv_key(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && !value.chars().any(|character| {
-            character.is_control()
-                || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-}
-
 fn validate_kv_patch(patch: &PluginKvPatch) -> Result<(), RepositoryError> {
     if patch.set.len().saturating_add(patch.delete.len()) > PLUGIN_KV_KEYS_MAX {
         return Err(RepositoryError::OperationTooLarge);
@@ -2461,7 +2453,7 @@ fn validate_kv_patch(patch: &PluginKvPatch) -> Result<(), RepositoryError> {
     let mut previous = None;
     for (key, value) in &patch.set {
         if previous.is_some_and(|old: &String| old >= key)
-            || !valid_kv_key(key)
+            || !is_valid_plugin_kv_key(key)
             || value.len() > PLUGIN_KV_VALUE_BYTES_MAX
         {
             return Err(RepositoryError::OperationTooLarge);
@@ -2471,7 +2463,7 @@ fn validate_kv_patch(patch: &PluginKvPatch) -> Result<(), RepositoryError> {
     previous = None;
     for key in &patch.delete {
         if previous.is_some_and(|old: &String| old >= key)
-            || !valid_kv_key(key)
+            || !is_valid_plugin_kv_key(key)
             || patch
                 .set
                 .binary_search_by(|(set_key, _)| set_key.cmp(key))
@@ -2503,7 +2495,7 @@ fn validate_kv_replacement(entries: &[(String, Vec<u8>)]) -> Result<(), Reposito
     for (key, value) in entries {
         bytes = bytes.saturating_add(value.len());
         if previous.is_some_and(|old: &String| old >= key)
-            || !valid_kv_key(key)
+            || !is_valid_plugin_kv_key(key)
             || value.len() > PLUGIN_KV_VALUE_BYTES_MAX
             || bytes > PLUGIN_KV_BYTES_MAX
         {

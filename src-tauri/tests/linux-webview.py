@@ -29,29 +29,33 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
 
 
-def button(name, activate=True):
-    # The native window is visible before WebKit has loaded and enabled Retry.
-    # Activate the actual accessible control, not a blind Return during loading.
+def accessible(matches):
     queue = [Atspi.get_desktop(0)]
     while queue:
         item = queue.pop()
         try:
-            if (
-                item.get_name() == name
-                and item.get_role() == Atspi.Role.PUSH_BUTTON
-                and (
-                    not activate
-                    or item.get_state_set().contains(Atspi.StateType.ENABLED)
-                )
-                and item.get_action_iface()
-            ):
-                return item.do_action(0) if activate else True
+            if matches(item):
+                return True
             queue.extend(
                 item.get_child_at_index(i) for i in range(item.get_child_count())
             )
         except Exception:  # another WebKit process may have just exited
             continue
     return False
+
+
+def button(name, activate=True):
+    # The native window is visible before WebKit has loaded the controls.
+    def match(item):
+        if item.get_name() != name or item.get_role() != Atspi.Role.PUSH_BUTTON:
+            return False
+        return not activate or (
+            item.get_state_set().contains(Atspi.StateType.ENABLED)
+            and item.get_action_iface()
+            and item.do_action(0)
+        )
+
+    return accessible(match)
 
 
 def eventually(read, label):
@@ -271,9 +275,20 @@ def check_startup_rollback(binary, screenshot=None):
         backup = api("/api/v1/backup")
         assert metadata() == original
         if screenshot:
-            window, = windows("Junban")
+            (window,) = windows("Junban")
             sp.run(["import", "-window", window, screenshot], check=True)
 
+        # Even an explicit Quit must not release the owner while the window
+        # still cannot be destroyed; wait for the second close to report back.
+        assert button("Quit")
+        eventually(
+            lambda: accessible(
+                lambda item: (text := item.get_text_iface())
+                and "injected workspace window failure" in Atspi.Text.get_text(text, 0, -1)
+            ),
+            "Quit reports that cleanup still failed",
+        )
+        assert metadata() == original and not button("Retry", False)
         fault.unlink()
         assert button("Restart Junban")
         assert proc.wait(timeout=15) == 0
@@ -283,7 +298,9 @@ def check_startup_rollback(binary, screenshot=None):
         sp.run([binary, "--quick-capture"], check=True, timeout=8)
         eventually(lambda: "capture refused main status" in tasks(), "fresh capture")
         assert json.loads(api("/api/v1/backup/restore", backup))["restart_required"]
-        eventually(lambda: button("Quit Junban", False), "successor observes external restore")
+        eventually(
+            lambda: button("Quit Junban", False), "successor observes external restore"
+        )
         assert not windows("Junban Quick Capture")
         assert button("Quit Junban")
         eventually(lambda: not metadata(), "replacement releases owner")
@@ -628,15 +645,26 @@ if __name__ == "__main__":
             shutil.copyfile(
                 Path(__file__).with_name("webview-probe.js"), dist / "test.js"
             )
-            home = base / "home"
+            root = Path(__file__).resolve().parents[2]
             if sys.argv[2:3] == ["--startup-rollback"]:
-                runner = Path(__file__).resolve().parents[2] / "scripts/desktop-qa/x11-session.sh"
+                runner = root / "scripts/desktop-qa/x11-session.sh"
                 sp.run(
-                    [runner, "env", "GDK_SCALE=2", sys.executable, __file__,
-                     "--isolated-rollback", binary, *sys.argv[3:]],
-                    check=True, timeout=100,
+                    [
+                        runner,
+                        "env",
+                        "GDK_SCALE=2",
+                        "LIBGL_ALWAYS_SOFTWARE=1",
+                        sys.executable,
+                        __file__,
+                        "--isolated-rollback",
+                        binary,
+                        *sys.argv[3:],
+                    ],
+                    check=True,
+                    timeout=100,
                 )
                 sys.exit(0)
+            home = base / "home"
             home.mkdir()
             runtime = base / "run"
             runtime.mkdir(mode=0o700)

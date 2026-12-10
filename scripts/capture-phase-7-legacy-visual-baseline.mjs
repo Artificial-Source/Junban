@@ -39,7 +39,7 @@ const HARNESS_SRC = path.join(__dirname, "phase-7-legacy-visual-baseline");
 const EXPECTED_LEGACY_COMMIT = "5e2b2b5adc865f401843c5030285293c5fabccc5";
 const OUT_DIR =
   process.env.PHASE7_VISUAL_OUT ??
-  path.join(REPO_ROOT, "goals/rust-rewrite/evidence/phase-7-legacy-visual-baseline");
+  path.join(REPO_ROOT, "docs/rust-rewrite/evidence/phase-7-legacy-visual-baseline");
 const LEGACY_ROOT =
   process.env.JUNBAN_LEGACY_ROOT ?? "/home/xn3/Projects/Personal/ASF/Junban-legacy";
 const VITE_PORT = process.env.PHASE7_VITE_PORT ?? "5197";

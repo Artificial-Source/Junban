@@ -527,7 +527,9 @@ describe("Timeblocking view", () => {
   it("clears only the selected slot’s task membership", async () => {
     render(createElement(Timeblocking, {}));
     await flush();
-    const card = container.querySelector<HTMLElement>('[data-slot-id="slot-1"]')!;
+    const card = container.querySelector<HTMLElement>(
+      '[data-slot-id="slot-1"] [data-slot-select]',
+    )!;
     await act(async () => card.focus());
     await click(button("Clear slot tasks"));
     expect(replaceTimeSlotTasks).toHaveBeenCalledWith("slot-1", { task_ids: [] }, "op-test");
@@ -858,6 +860,44 @@ describe("Timeblocking view", () => {
     expect(timeline.tabIndex).toBe(0);
     await press(timeline, "3");
     expect(container.querySelectorAll("[data-timeline-date]")).toHaveLength(3);
+  });
+
+  it("leaves Delete and the arrow keys to a control inside a slot", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+    const press = async (target: Element, key: string) => {
+      await act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    };
+
+    const header = container.querySelector<HTMLElement>(
+      '[data-slot-id="slot-1"] [data-slot-select]',
+    )!;
+    await act(async () => header.focus());
+    const remove = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove Deep work from slot"]',
+    )!;
+    await act(async () => remove.focus());
+    await press(remove, "Delete");
+    await press(remove, "Backspace");
+    await press(remove, "ArrowDown");
+    expect(deleteTimeSlot).not.toHaveBeenCalled();
+    expect(patchTimeSlot).not.toHaveBeenCalled();
+    expect(moveTimeBlock).not.toHaveBeenCalled();
+
+    // The slot header still owns Delete for the slot itself.
+    await press(header, "Delete");
+    expect(deleteTimeSlot).toHaveBeenCalledWith("slot-1", "op-test");
+  });
+
+  it("names a sidebar task with its priority", async () => {
+    render(createElement(Timeblocking, {}));
+    await flush();
+    const title = container.querySelector<HTMLElement>(
+      '[data-testid="sidebar-task-task-1"] button',
+    )!;
+    expect(title.getAttribute("aria-label")).toBe("Deep work, priority 1");
   });
 
   it("names the schedule, its days and its blocks for assistive technology", async () => {

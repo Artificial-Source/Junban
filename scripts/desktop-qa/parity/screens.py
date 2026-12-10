@@ -262,7 +262,7 @@ def search():
 def full():
     go("Inbox")
     firsttask("Wrap the atlas")
-    hit("Open task actions", "button")
+    hit("Open as full page", "button")
     return expect("Wrap the atlas", "heading")
 
 
@@ -290,8 +290,16 @@ def jar():
 
 
 def enable_optional():
+    # A new profile starts on the Standard preset; these scenes visit the rest.
     setting("Features")
-    for label in ["Focus Mode", "Task Jar"]:
+    for label in [
+        "Cancelled",
+        "Eisenhower Matrix",
+        "Quick Wins",
+        "Filters & Labels",
+        "Focus Mode",
+        "Task Jar",
+    ]:
         n = tab(label)
         if not n.get_state_set().contains(A.StateType.CHECKED):
             key("space")

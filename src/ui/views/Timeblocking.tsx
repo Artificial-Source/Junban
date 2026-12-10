@@ -3,6 +3,7 @@ import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
+  ListPlus,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -704,9 +705,15 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         }
         return;
       }
-      // Plain keys act only while the schedule has focus, so a stray key elsewhere
-      // (or Backspace on a toolbar button) never changes or deletes anything.
-      if (!target?.closest('[data-testid="timeblocking-timeline"]')) return;
+      // Plain keys act only on the schedule itself, a block or a slot header. A control inside a
+      // slot (such as "Remove from slot") owns its own keys, and a stray key elsewhere (or
+      // Backspace on a toolbar button) never changes or deletes anything.
+      if (
+        !target?.matches(
+          '[data-testid="timeblocking-timeline"], [data-block-id], [data-slot-select]',
+        )
+      )
+        return;
       if (!event.ctrlKey && !event.metaKey && !event.altKey && /^[1-7]$/.test(event.key)) {
         event.preventDefault();
         changeColumns(Number(event.key));
@@ -894,7 +901,7 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
           type="button"
           onClick={() => setScheduleOpen(true)}
           aria-label="Auto-schedule"
-          className="min-h-[44px] sm:min-h-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+          className="min-h-[44px] sm:min-h-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-accent-action/10 text-accent-foreground hover:bg-accent-action/15 transition-colors"
           data-testid="auto-schedule-btn"
         >
           <CalendarClock size={14} aria-hidden="true" />
@@ -911,8 +918,15 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
           <Plus size={14} aria-hidden="true" />
           <span className="hidden sm:inline">Add block</span>
         </button>
-        <button type="button" onClick={openAddSlot} className="sr-only" data-testid="add-slot-btn">
-          Add Slot
+        <button
+          type="button"
+          onClick={openAddSlot}
+          aria-label="Add slot"
+          className="flex min-h-[44px] items-center gap-1 rounded-md px-2 py-1 text-xs font-medium hover:bg-surface-secondary sm:min-h-0"
+          data-testid="add-slot-btn"
+        >
+          <ListPlus size={14} aria-hidden="true" />
+          <span className="hidden sm:inline">Add slot</span>
         </button>
 
         <CurrentBlockFocus blocks={blocks} />

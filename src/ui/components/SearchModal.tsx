@@ -173,7 +173,7 @@ export function SearchModal({ isOpen, onClose, onSelectTask, page = false }: Sea
                 changeQuery("");
                 inputRef.current?.focus();
               }}
-              className="text-on-surface-muted hover:text-on-surface"
+              className="-m-1 flex size-6 shrink-0 items-center justify-center rounded text-on-surface-muted hover:text-on-surface"
             >
               <X size={16} />
             </button>

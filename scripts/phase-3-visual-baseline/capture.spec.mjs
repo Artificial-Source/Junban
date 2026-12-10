@@ -8,13 +8,13 @@ import { CAPTURE_NOW, seedWorkspace } from "./seed.mjs";
  * Capture the twelve immutable Phase 3 legacy visual authorities.
  *
  * Source: Junban-legacy@5e2b2b5 (real rendered UI, including built-in plugins).
- * Output: goals/rust-rewrite/evidence/phase-3-visual-baseline/*.png
+ * Output: docs/rust-rewrite/evidence/phase-3-visual-baseline/*.png
  */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_OUT = path.resolve(
   __dirname,
-  "../../goals/rust-rewrite/evidence/phase-3-visual-baseline",
+  "../../docs/rust-rewrite/evidence/phase-3-visual-baseline",
 );
 const OUT_DIR = process.env.PHASE3_VISUAL_OUT ?? DEFAULT_OUT;
 

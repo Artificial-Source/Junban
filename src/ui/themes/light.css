@@ -23,6 +23,8 @@
   --color-warning: #e6a817;
   --color-on-warning: #1d1d1f;
   --color-error: #dc3545;
+  --color-error-hover: #d13242;
+  --color-on-error: #ffffff;
   --color-info: #007aff;
   /* The text-* utilities use these rather than the fills used by bg-* and border-*. */
   --text-color-success: #125323;
@@ -33,8 +35,11 @@
   --color-priority-2: #e6a817;
   --color-priority-3: #bf5af2;
   --color-priority-4: #aeaeb2;
-  --color-glass: rgba(255, 255, 255, 0.7);
-  --color-glass-border: rgba(0, 0, 0, 0.06);
+  /* Priority labels use these darker text shades; the fills above stay for dots and borders. */
+  --text-color-priority-1: #c10e2f;
+  --text-color-priority-2: #945a00;
+  --text-color-priority-3: #972dc7;
+  --text-color-priority-4: #67676a;
   --radius-sm: 0.125rem;
   --radius-md: 0.25rem;
   --radius-lg: 0.375rem;
@@ -42,14 +47,16 @@
   --height-bottom-nav: 3.5rem;
 }
 
+/* Lightness is fixed per token so text contrast stays predictable; chroma follows the chosen accent,
+   so a vivid swatch stays vivid. The browser clips colours that fall outside sRGB. */
 @supports (color: oklch(from red l c h)) {
   :root {
-    --color-accent-hover: oklch(from var(--color-accent) 0.39 0.14 h);
-    --color-accent-action: oklch(from var(--color-accent) 0.44 0.14 h);
-    --color-accent-action-hover: oklch(from var(--color-accent) 0.39 0.14 h);
-    --color-accent-foreground: oklch(from var(--color-accent) 0.42 0.14 h);
-    --color-accent-foreground-hover: oklch(from var(--color-accent) 0.36 0.14 h);
-    --color-focus: oklch(from var(--color-accent) 0.42 0.14 h);
+    --color-accent-hover: oklch(from var(--color-accent) 0.39 c h);
+    --color-accent-action: oklch(from var(--color-accent) 0.44 c h);
+    --color-accent-action-hover: oklch(from var(--color-accent) 0.39 c h);
+    --color-accent-foreground: oklch(from var(--color-accent) 0.42 c h);
+    --color-accent-foreground-hover: oklch(from var(--color-accent) 0.36 c h);
+    --color-focus: oklch(from var(--color-accent) 0.42 c h);
     --color-on-accent: #ffffff;
     --color-on-accent-action: #ffffff;
   }

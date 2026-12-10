@@ -2637,9 +2637,10 @@ fn app_error_code(error: &AppError) -> &'static str {
         AppError::IdempotencyMismatch => "idempotency_mismatch",
         AppError::OperationTooLarge | AppError::ResultLimitExceeded => "limit_exceeded",
         AppError::Validation(_) => "validation",
-        AppError::Storage | AppError::RestoreRolledBack | AppError::CatastrophicRestore => {
-            "unavailable"
-        }
+        AppError::Busy
+        | AppError::Storage
+        | AppError::RestoreRolledBack
+        | AppError::CatastrophicRestore => "unavailable",
     }
 }
 
@@ -2730,7 +2731,10 @@ fn map_app_error(tool: &str, error: AppError) -> ToolResultEnvelope {
         AppError::Validation(_) => {
             ToolResultEnvelope::error(tool, "validation", "request failed validation")
         }
-        AppError::Storage | AppError::RestoreRolledBack | AppError::CatastrophicRestore => {
+        AppError::Busy
+        | AppError::Storage
+        | AppError::RestoreRolledBack
+        | AppError::CatastrophicRestore => {
             ToolResultEnvelope::unavailable(tool, "storage is temporarily unavailable")
         }
     }

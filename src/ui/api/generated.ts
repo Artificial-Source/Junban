@@ -404,6 +404,38 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/backup/automatic": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["get_automatic_backups"];
+    put: operations["set_automatic_backups"];
+    post?: never;
+    delete: operations["delete_automatic_backups"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/backup/automatic/restore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["restore_automatic_backup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/backup/restore": {
     parameters: {
       query?: never;
@@ -2392,6 +2424,32 @@ export interface components {
       /** @description Placeholder values keyed by name without braces. Bounded by request body size. */
       variables?: components["schemas"]["TemplateVariableDto"][];
     };
+    /** @description One kept automatic backup. */
+    AutomaticBackupDto: {
+      /** Format: date-time */
+      created_at: string;
+      /**
+       * Format: date
+       * @description Local calendar day the backup belongs to; also how it is chosen for restore.
+       */
+      date: string;
+      /** @description False when a restore would refuse the file, as after a database upgrade. */
+      restorable: boolean;
+      /** Format: int64 */
+      size_bytes: number;
+    };
+    /** @description Daily backups Junban keeps by itself in the profile folder. */
+    AutomaticBackupsResponse: {
+      /** @description Kept backups, newest day first. */
+      backups: components["schemas"]["AutomaticBackupDto"][];
+      /** @description Whether a backup is made each day. */
+      enabled: boolean;
+      /**
+       * Format: date-time
+       * @description When the latest attempt failed, while no backup has succeeded since.
+       */
+      last_failure_at?: string | null;
+    };
     /** @description Public automation credential metadata (never includes secrets or hashes). */
     AutomationCredentialDto: {
       /** Format: date-time */
@@ -2506,8 +2564,19 @@ export interface components {
       enabled: boolean;
     };
     CaptureTaskRequest: {
+      /**
+       * Format: date
+       * @description The owner's day (YYYY-MM-DD) the person reviewed the details on. If the owner's day has
+       *     changed by the time the task is saved, the save is refused instead of re-dated.
+       */
+      expected_as_of_date?: string | null;
       input: string;
-      /** @description An otherwise unscheduled task created from Today belongs on the owner's current day. */
+      /**
+       * Format: uuid
+       * @description Project for a task whose text names none, such as the project being viewed.
+       */
+      project_id?: string | null;
+      /** @description A task whose text gives no date belongs on the owner's current day, as on Today. */
       today_default?: boolean;
     };
     CatalogResponse: {
@@ -4069,6 +4138,13 @@ export interface components {
       | "ai_memory"
       | "ai_approval"
       | "plugin";
+    RestoreAutomaticBackupRequest: {
+      /**
+       * Format: date
+       * @description The `date` of a kept automatic backup.
+       */
+      date: string;
+    };
     /** @description Successful restore response; process must restart before normal traffic resumes. */
     RestoreResponse: {
       restart_required: boolean;
@@ -4117,6 +4193,9 @@ export interface components {
       sort_order: number;
       /** Format: date-time */
       updated_at: string;
+    };
+    SetAutomaticBackupsRequest: {
+      enabled: boolean;
     };
     SetPluginSettingBody: {
       /** Format: int64 */
@@ -7095,6 +7174,269 @@ export interface operations {
         };
       };
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_automatic_backups: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AutomaticBackupsResponse"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  set_automatic_backups: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description UUID operation id */
+        "Idempotency-Key": string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SetAutomaticBackupsRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AutomaticBackupsResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_automatic_backups: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AutomaticBackupsResponse"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  restore_automatic_backup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RestoreAutomaticBackupRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RestoreResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      422: {
         headers: {
           [name: string]: unknown;
         };

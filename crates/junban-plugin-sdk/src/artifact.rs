@@ -19,9 +19,10 @@ use crate::{
     COMPONENT_BYTES_MAX, MANIFEST_BYTES_MAX, PACKAGE_BYTES_MAX, REGISTRY_ENTRIES_MAX,
     REGISTRY_ENVELOPE_BYTES_MAX, RegistryEntry, RegistryIndex, RuntimeManifest, SdkError,
     SourceManifest, WIT_SOURCE, inspect_component, pack_package, pack_registry,
-    parse_and_verify_registry, parse_package, registry_entry_from_verified_package,
+    package::verify_package_with_key,
+    parse_and_verify_registry, registry_entry_from_verified_package,
     util::{hex, is_canonical_id, sha256},
-    validate_signer_public_key, verify_package,
+    validate_signer_public_key,
 };
 
 const REGISTRY_METADATA_BYTES_MAX: usize = crate::REGISTRY_INDEX_BYTES_MAX;
@@ -288,15 +289,14 @@ pub fn sign_package_artifact(
     let runtime = source.derive_runtime_manifest(&component, &public_key)?;
     inspect_component(&component, &runtime)?;
     let package_bytes = pack_package(&runtime, &component, &signing_key)?;
-    let verified = verify_package(&package_bytes)?;
-    let parsed = parse_package(&package_bytes)?;
+    let (verified, verified_key) = verify_package_with_key(&package_bytes)?;
     require_package_match(
         &runtime,
         &component,
         &public_key,
         &verified.manifest,
         verified.component_bytes,
-        parsed.public_key,
+        verified_key,
     )?;
     write_new_output(output_path, &package_bytes)
 }
@@ -311,16 +311,15 @@ pub fn verify_package_artifact(
     let source = check_source_manifest(source_path)?;
     let component = read_bounded(component_path, COMPONENT_BYTES_MAX)?;
     let package_bytes = read_bounded(package_path, PACKAGE_BYTES_MAX)?;
-    let verified = verify_package(&package_bytes)?;
-    let parsed = parse_package(&package_bytes)?;
-    let expected = source.derive_runtime_manifest(&component, parsed.public_key)?;
+    let (verified, publisher_key) = verify_package_with_key(&package_bytes)?;
+    let expected = source.derive_runtime_manifest(&component, publisher_key)?;
     require_package_match(
         &expected,
         &component,
-        parsed.public_key,
+        publisher_key,
         &verified.manifest,
         verified.component_bytes,
-        parsed.public_key,
+        publisher_key,
     )?;
     inspect_component(&component, &expected)?;
     Ok(())
@@ -593,11 +592,9 @@ fn scan_package_directory(path: &Path) -> Result<Vec<PackageRecord>, ArtifactErr
     for (file_name, file_path) in files {
         let package_bytes = read_bounded(&file_path, PACKAGE_BYTES_MAX)
             .map_err(|_| ArtifactError::PackageDirectory)?;
-        let verified =
-            verify_package(&package_bytes).map_err(|_| ArtifactError::PackageDirectory)?;
-        let publisher_public_key = *parse_package(&package_bytes)
-            .map_err(|_| ArtifactError::PackageDirectory)?
-            .public_key;
+        let (verified, publisher_public_key) =
+            verify_package_with_key(&package_bytes).map_err(|_| ArtifactError::PackageDirectory)?;
+        let publisher_public_key = *publisher_public_key;
         let digest = file_name
             .strip_suffix(".jbp")
             .ok_or(ArtifactError::PackageDirectory)?;
@@ -756,8 +753,8 @@ fn verify_reference(
         .map_err(|_| ArtifactError::ReferenceMismatch)?;
     let package_bytes = read_bounded(&package.path, PACKAGE_BYTES_MAX)
         .map_err(|_| ArtifactError::ReferenceMismatch)?;
-    let verified = verify_package(&package_bytes).map_err(|_| ArtifactError::ReferenceMismatch)?;
-    let parsed = parse_package(&package_bytes).map_err(|_| ArtifactError::ReferenceMismatch)?;
+    let (verified, publisher_key) =
+        verify_package_with_key(&package_bytes).map_err(|_| ArtifactError::ReferenceMismatch)?;
     let mut current_entry = registry_entry_from_verified_package(&verified, Vec::new())
         .map_err(|_| ArtifactError::ReferenceMismatch)?;
     current_entry.search_tags.clone_from(&entry.search_tags);
@@ -765,15 +762,15 @@ fn verify_reference(
         return Err(ArtifactError::ReferenceMismatch);
     }
     let expected = source
-        .derive_runtime_manifest(&component, parsed.public_key)
+        .derive_runtime_manifest(&component, publisher_key)
         .map_err(|_| ArtifactError::ReferenceMismatch)?;
     require_package_match(
         &expected,
         &component,
-        parsed.public_key,
+        publisher_key,
         &verified.manifest,
         verified.component_bytes,
-        parsed.public_key,
+        publisher_key,
     )
     .map_err(|_| ArtifactError::ReferenceMismatch)?;
     let inspection =

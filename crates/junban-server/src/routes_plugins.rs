@@ -1306,7 +1306,7 @@ async fn stage_package_upload(
             request_id,
         ));
     }
-    let permit = state.try_acquire_staged_artifact().ok_or_else(|| {
+    let permit = state.acquire_staged_artifact().await.ok_or_else(|| {
         ApiError::new(
             StatusCode::CONFLICT,
             "staged_artifact_busy",
@@ -1741,7 +1741,7 @@ pub async fn install_plugin_registry_entry(
             &request_id,
         ));
     }
-    let permit = state.try_acquire_staged_artifact().ok_or_else(|| {
+    let permit = state.acquire_staged_artifact().await.ok_or_else(|| {
         ApiError::new(
             StatusCode::CONFLICT,
             "staged_artifact_busy",

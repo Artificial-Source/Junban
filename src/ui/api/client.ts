@@ -11,9 +11,11 @@ import type {
   AppendTimeSlotTaskRequest,
   ApplyTemplateRequest,
   AppSettingsResponse,
+  AutomaticBackupsResponse,
   BulkTasksRequest,
   CalendarTasksParams,
   CalendarTasksResponse,
+  CaptureTaskRequest,
   CatalogResponse,
   ClaimRemindersRequest,
   ClaimRemindersResponse,
@@ -50,7 +52,6 @@ import type {
   NudgesResponse,
   ParseFilterRequest,
   ParseQuickEntryRequest,
-  ParseTextImportRequest,
   ParsedFilterResponse,
   PatchCommentRequest,
   PatchProjectRequest,
@@ -62,7 +63,6 @@ import type {
   PatchTemplateRequest,
   PatchTimeBlockRequest,
   PatchTimeSlotRequest,
-  ProfileResponse,
   QuickEntryDto,
   RecurrencePreviewRequest,
   RecurrencePreviewResponse,
@@ -88,7 +88,6 @@ import type {
   TaskListParams,
   TaskListResponse,
   TemporalSettingsResponse,
-  TextImportResponse,
   TimeBlockListResponse,
   TimeBlockRangeParams,
   TimeSlotListResponse,
@@ -702,28 +701,12 @@ export async function parseAuthenticatedResponse<T>(response: Response): Promise
 }
 
 // ---------------------------------------------------------------------------
-// Health / profile
+// Health and sync state
 // ---------------------------------------------------------------------------
-
-/** Check server health (unauthenticated). */
-export async function checkHealth(): Promise<boolean> {
-  try {
-    return await rawFetch("/api/v1/health", undefined, undefined, async (response) => {
-      await response.body?.cancel();
-      return response.ok;
-    });
-  } catch {
-    return false;
-  }
-}
 
 /** Health payload (unauthenticated). */
 export async function getHealth(): Promise<HealthResponse> {
   return rawFetch("/api/v1/health", undefined, undefined, parseResponse<HealthResponse>);
-}
-
-export async function getProfile(): Promise<ProfileResponse> {
-  return getJson<ProfileResponse>("/api/v1/profile");
 }
 
 /** Atomic event-stream epoch and revision snapshot. */
@@ -758,8 +741,18 @@ export async function createTask(
   return sendMutation("/api/v1/tasks", { method: "POST", operationId, body, expectedEventEpoch });
 }
 
-export function captureTask(input: string, operationId: string): Promise<MutationResponse> {
-  return sendMutation("/api/v1/tasks/capture", { method: "POST", operationId, body: { input } });
+/** Parse typed text and save it as one task on the owner, creating its new tags with it. */
+export function captureTask(
+  body: CaptureTaskRequest,
+  operationId: string,
+  expectedEventEpoch?: string,
+): Promise<MutationResponse> {
+  return sendMutation("/api/v1/tasks/capture", {
+    method: "POST",
+    operationId,
+    body,
+    expectedEventEpoch,
+  });
 }
 
 export async function duplicateTask(
@@ -1057,14 +1050,6 @@ export function previewTaskRecurrence(
 
 export async function parseFilter(body: ParseFilterRequest): Promise<ParsedFilterResponse> {
   return authenticatedJson("/api/v1/parse/filter", { method: "POST", body, retryNetwork: false });
-}
-
-export async function parseTextImport(body: ParseTextImportRequest): Promise<TextImportResponse> {
-  return authenticatedJson("/api/v1/parse/text-import", {
-    method: "POST",
-    body,
-    retryNetwork: false,
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1467,6 +1452,36 @@ export function restoreBackup(body: Blob): Promise<RestoreResponse> {
   return uploadBackup("/api/v1/backup/restore", body, parseResponse<RestoreResponse>);
 }
 
+/** Daily backups Junban keeps by itself on the computer running it. */
+export async function getAutomaticBackups(): Promise<AutomaticBackupsResponse> {
+  return getJson<AutomaticBackupsResponse>("/api/v1/backup/automatic");
+}
+
+export async function setAutomaticBackups(
+  enabled: boolean,
+  operationId: string,
+): Promise<AutomaticBackupsResponse> {
+  return authenticatedJson("/api/v1/backup/automatic", {
+    method: "PUT",
+    operationId,
+    body: { enabled },
+  });
+}
+
+/** Delete every kept automatic backup. */
+export function deleteAutomaticBackups(): Promise<AutomaticBackupsResponse> {
+  return authenticatedJson("/api/v1/backup/automatic", { method: "DELETE" });
+}
+
+/** Restore the automatic backup kept for `date`. Never replayed automatically. */
+export function restoreAutomaticBackup(date: string): Promise<RestoreResponse> {
+  return authenticatedJson("/api/v1/backup/automatic/restore", {
+    method: "POST",
+    body: { date },
+    timeoutMs: BACKUP_REQUEST_TIMEOUT_MS,
+  });
+}
+
 /** Effective Host allowlist (CLI + persisted). */
 export async function getHosts(): Promise<HostListResponse> {
   return getJson<HostListResponse>("/api/v1/hosts");
@@ -1529,14 +1544,6 @@ export type SseTerminalError = {
 };
 
 export type SseResyncScope = { tasks: boolean; catalog: boolean; settings?: boolean };
-
-export type SseSubscribeHandlers = {
-  onEvent: (event: SseEvent) => void;
-  /** Called when the stream asks for a coalesced query/catalog/settings refresh. */
-  onResync: (scope: SseResyncScope, reason: string) => void | Promise<void>;
-  onReconnect: () => void;
-  onTerminal: (error: SseTerminalError) => void;
-};
 
 function reconnectDelay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {

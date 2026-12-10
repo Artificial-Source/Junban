@@ -47,6 +47,12 @@ mod ai_response_action_tests;
 #[path = "tests_api/ai_authority.rs"]
 mod ai_authority;
 
+#[path = "tests_api/automatic_backups.rs"]
+mod automatic_backups;
+
+#[path = "tests_api/transfer_admission.rs"]
+mod transfer_admission;
+
 #[path = "tests_api/optional_authority.rs"]
 mod optional_authority;
 
@@ -431,6 +437,30 @@ async fn bearer_authentication_and_bounded_limiter_fail_closed() {
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(json(limited).await["error"]["retryable"], true);
 
+    // A flood of bad bearers is still answered, but only counted, not recorded one by one.
+    for _ in 0..50 {
+        let again = context
+            .request(
+                request(Method::GET, "/api/v1/tasks")
+                    .header(header::AUTHORIZATION, "Bearer wrong-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+    let entries = context.state.diagnostics.snapshot();
+    let recorded = |code: &str| -> Vec<_> {
+        let matching = entries.iter().filter(|entry| entry.code == code);
+        matching.collect()
+    };
+    assert_eq!(recorded("authentication_required").len(), AUTH_ATTEMPTS);
+    let limited = recorded("auth_rate_limited");
+    assert_eq!(limited.len(), 2, "{limited:?}");
+    assert!(limited[0].request_id.is_some());
+    assert_eq!(limited[1].request_id, None);
+    assert!(limited[1].message.starts_with("50 more "), "{limited:?}");
+
     let valid = context
         .request(
             authenticated(Method::GET, "/api/v1/tasks")
@@ -576,6 +606,66 @@ async fn capture_names_the_project_it_could_not_choose_and_saves_nothing() {
         "matches more than one"
     );
     assert!(list_titles(&context, "").await.is_empty());
+}
+
+#[tokio::test]
+async fn capture_uses_the_project_and_day_the_screen_showed() {
+    let context = TestContext::new();
+    let post = |uri: &str, body: Value| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let project = context
+        .request(post(
+            "/api/v1/projects",
+            json!({ "name": "Garden", "color": "#112233" }),
+        ))
+        .await;
+    let project_id = json(project).await["event"]["snapshot"]["project"]["id"].clone();
+    let preview = context
+        .request(post(
+            "/api/v1/parse/quick-entry",
+            json!({ "input": "Water the beds", "include_tokens": true }),
+        ))
+        .await;
+    let today = json(preview).await["as_of_date"].clone();
+    let capture = |extra: Value| {
+        let mut body = json!({ "input": "Water the beds", "today_default": true });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        post("/api/v1/tasks/capture", body)
+    };
+
+    let saved = context
+        .request(capture(
+            json!({ "project_id": project_id, "expected_as_of_date": today }),
+        ))
+        .await;
+    assert_eq!(saved.status(), StatusCode::CREATED);
+    let task = json(saved).await["event"]["snapshot"]["task"].clone();
+    assert_eq!(task["project_id"], project_id);
+    assert_eq!(task["due_date"], today);
+
+    let stale = context
+        .request(capture(json!({ "expected_as_of_date": "2000-01-01" })))
+        .await;
+    assert_eq!(stale.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json(stale).await["error"]["fields"]["expected_as_of_date"],
+        "the owner's day has changed since it was reviewed"
+    );
+    let malformed = context
+        .request(capture(json!({ "project_id": "garden" })))
+        .await;
+    assert_eq!(malformed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json(malformed).await["error"]["fields"]["project_id"],
+        "must be a UUID"
+    );
+    assert_eq!(list_titles(&context, "").await, ["Water the beds"]);
 }
 
 #[tokio::test]
@@ -1194,6 +1284,159 @@ async fn p2_api_004_nested_bulk_rejects_outer_and_action_typos() {
     );
 }
 
+async fn undo_route(context: &TestContext, source_operation_id: &str) -> Response {
+    context
+        .request(
+            operation_header(authenticated(
+                Method::POST,
+                &format!("/api/v1/operations/{source_operation_id}/undo"),
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+}
+
+async fn read_json(context: &TestContext, uri: &str) -> Value {
+    let response = context
+        .request(authenticated(Method::GET, uri).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(response.status(), StatusCode::OK, "GET {uri}");
+    json(response).await
+}
+
+async fn committed_operation(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await["event"]["operation_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn catalog_edits_persist_for_projects_sections_tags_templates_and_filters() {
+    let context = TestContext::new();
+    for (uri, payload) in [
+        (
+            "/api/v1/projects",
+            json!({ "name": "Work", "color": "#112233" }),
+        ),
+        (
+            "/api/v1/tags",
+            json!({ "name": "rust", "color": "#223344" }),
+        ),
+        (
+            "/api/v1/templates",
+            json!({ "name": "Bug", "title": "Fix {{area}}" }),
+        ),
+        (
+            "/api/v1/saved_filters",
+            json!({ "name": "Mine", "query": "priority:1" }),
+        ),
+    ] {
+        let created = mutate_json(&context, Method::POST, uri, payload, None).await;
+        assert_eq!(created.status(), StatusCode::CREATED, "POST {uri}");
+    }
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let project_id = catalog["projects"][0]["id"].as_str().unwrap().to_owned();
+    let created = mutate_json(
+        &context,
+        Method::POST,
+        "/api/v1/sections",
+        json!({ "project_id": project_id, "name": "Todo" }),
+        None,
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let id = |kind: &str| catalog[kind][0]["id"].as_str().unwrap().to_owned();
+
+    for (uri, payload) in [
+        (
+            format!("/api/v1/projects/{}", id("projects")),
+            json!({ "name": "Home", "color": "#445566", "favorite": true, "archived": true }),
+        ),
+        (
+            format!("/api/v1/sections/{}", id("sections")),
+            json!({ "name": "Doing", "collapsed": true }),
+        ),
+        (
+            format!("/api/v1/tags/{}", id("tags")),
+            json!({ "name": "go", "color": "#556677" }),
+        ),
+        (
+            format!("/api/v1/templates/{}", id("templates")),
+            json!({
+                "name": "Chore",
+                "title": "Do {{thing}}",
+                "priority": 2,
+                "tag_names": ["go"],
+                "project_id": project_id
+            }),
+        ),
+        (
+            format!("/api/v1/saved_filters/{}", id("saved_filters")),
+            json!({ "name": "Theirs", "query": "priority:2", "color": "#667788" }),
+        ),
+    ] {
+        let patched = mutate_json(&context, Method::PATCH, &uri, payload, None).await;
+        assert_eq!(patched.status(), StatusCode::OK, "PATCH {uri}");
+    }
+
+    let catalog = read_json(&context, "/api/v1/catalog").await;
+    let project = &catalog["projects"][0];
+    assert_eq!(
+        (
+            &project["name"],
+            &project["color"],
+            &project["favorite"],
+            &project["archived"]
+        ),
+        (
+            &json!("Home"),
+            &json!("#445566"),
+            &json!(true),
+            &json!(true)
+        )
+    );
+    let section = &catalog["sections"][0];
+    assert_eq!(
+        (
+            &section["name"],
+            &section["collapsed"],
+            &section["project_id"]
+        ),
+        (&json!("Doing"), &json!(true), &json!(project_id))
+    );
+    let tag = &catalog["tags"][0];
+    assert_eq!(
+        (&tag["name"], &tag["color"]),
+        (&json!("go"), &json!("#556677"))
+    );
+    let template = &catalog["templates"][0];
+    assert_eq!(
+        (
+            &template["name"],
+            &template["title"],
+            &template["priority"],
+            &template["tag_names"],
+            &template["project_id"]
+        ),
+        (
+            &json!("Chore"),
+            &json!("Do {{thing}}"),
+            &json!(2),
+            &json!(["go"]),
+            &json!(project_id)
+        )
+    );
+    let filter = &catalog["saved_filters"][0];
+    assert_eq!(
+        (&filter["name"], &filter["query"], &filter["color"]),
+        (&json!("Theirs"), &json!("priority:2"), &json!("#667788"))
+    );
+}
+
 #[tokio::test]
 async fn catalog_comments_relations_activity_undo_and_parsers() {
     let context = TestContext::new();
@@ -1292,25 +1535,76 @@ async fn catalog_comments_relations_activity_undo_and_parsers() {
     let activity = json(activity).await;
     assert!(!activity["activity"].as_array().unwrap().is_empty());
 
-    let undo = context
-        .request(
-            operation_header(authenticated(
-                Method::POST,
-                &format!("/api/v1/operations/{source_op}/undo"),
-            ))
-            .body(Body::empty())
-            .unwrap(),
+    // Undoing the task's creation would also delete the comment and relation added
+    // since, so it must conflict and leave them in place.
+    let comments_uri = format!("/api/v1/tasks/{task_id}/comments");
+    let undo = undo_route(&context, &source_op).await;
+    assert_eq!(undo.status(), StatusCode::CONFLICT);
+    let original = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(original[0]["content"], "hello");
+    let comment_id = original[0]["id"].as_str().unwrap().to_owned();
+    let comment_uri = format!("/api/v1/comments/{comment_id}");
+
+    let edit = committed_operation(
+        mutate_json(
+            &context,
+            Method::PATCH,
+            &comment_uri,
+            json!({ "content": "edited" }),
+            None,
         )
-        .await;
-    // Creating later comments/relations may invalidate post-image; accept ok or conflict.
-    assert!(
-        matches!(
-            undo.status(),
-            StatusCode::OK | StatusCode::CONFLICT | StatusCode::NOT_FOUND
-        ),
-        "undo status {}",
-        undo.status()
+        .await,
+    )
+    .await;
+    assert_eq!(
+        read_json(&context, &comments_uri).await["comments"][0]["content"],
+        "edited"
     );
+    assert_eq!(undo_route(&context, &edit).await.status(), StatusCode::OK);
+    let restored = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(
+        (
+            &restored[0]["id"],
+            &restored[0]["content"],
+            &restored[0]["created_at"]
+        ),
+        (
+            &original[0]["id"],
+            &original[0]["content"],
+            &original[0]["created_at"]
+        )
+    );
+    assert_eq!(restored.as_array().unwrap().len(), 1);
+
+    let delete = committed_operation(
+        context
+            .request(
+                operation_header(authenticated(Method::DELETE, &comment_uri))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await,
+    )
+    .await;
+    assert_eq!(
+        read_json(&context, &comments_uri).await["comments"],
+        json!([])
+    );
+    assert_eq!(undo_route(&context, &delete).await.status(), StatusCode::OK);
+    let restored = read_json(&context, &comments_uri).await["comments"].clone();
+    assert_eq!(
+        (
+            &restored[0]["id"],
+            &restored[0]["content"],
+            &restored[0]["created_at"]
+        ),
+        (
+            &original[0]["id"],
+            &original[0]["content"],
+            &original[0]["created_at"]
+        )
+    );
+    assert_eq!(restored.as_array().unwrap().len(), 1);
 
     let quick = context
         .request(
@@ -4764,6 +5058,17 @@ async fn nudges_stable_order_and_truncation_flags() {
     let context = TestContext::new();
     let today = context.today();
     let today_s = today.to_string();
+    // A new profile turns on only overdue and deadline nudges.
+    let every_rule = json!({"fields":{"enabled_nudges":["overdue","approaching_deadline","stale_task","empty_today","overloaded_day"]}});
+    let enabled = mutate_json(
+        &context,
+        Method::PATCH,
+        "/api/v1/settings",
+        every_rule,
+        None,
+    )
+    .await;
+    assert_eq!(enabled.status(), StatusCode::OK);
     // Overdue pending.
     let overdue_day = today.checked_sub(2.days()).unwrap().to_string();
     let _ = seed_task_with(
@@ -5387,6 +5692,26 @@ async fn diagnostics_ring_records_auth_failures_and_supports_clear() {
             .all(|entry| entry["code"] == "diagnostics_cleared"),
         "{after_body}"
     );
+}
+
+#[tokio::test]
+async fn refused_requests_cannot_flush_what_the_server_recorded() {
+    let context = TestContext::new();
+    for _ in 0..=DIAGNOSTIC_RING_CAPACITY {
+        let refused = context
+            .request(
+                axum::http::Request::builder()
+                    .uri("/api/v1/tasks")
+                    .header(header::HOST, "attacker.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(refused.status(), StatusCode::MISDIRECTED_REQUEST);
+    }
+    let entries = context.state.diagnostics.snapshot();
+    assert_eq!(entries[0].code, "server_state_created");
+    assert_eq!(entries.last().unwrap().code, "host_not_allowed");
 }
 
 // Automation credentials and route authorization

@@ -1035,7 +1035,7 @@ pub fn validate_calendar_date_range(from: Date, to: Date) -> Result<(), Validati
     validate_inclusive_date_range(from, to, MAX_CALENDAR_RANGE_DAYS)
 }
 
-fn validate_inclusive_date_range(
+pub(crate) fn validate_inclusive_date_range(
     from: Date,
     to: Date,
     max_inclusive_days: i64,
@@ -1952,6 +1952,36 @@ mod tests {
         task.cancelled_at = Some(ts("2026-03-12T12:00:00Z"));
         task.updated_at = ts("2026-03-13T12:00:00Z");
         assert_eq!(prior_week(&task, date(2026, 3, 18)).cancelled_count, 1);
+    }
+
+    #[test]
+    fn calendar_and_stats_ranges_keep_their_own_bounds() {
+        let from = date(2026, 3, 1);
+        assert!(validate_calendar_date_range(from, from.checked_add(41.days()).unwrap()).is_ok());
+        assert_eq!(
+            validate_calendar_date_range(from, from.checked_add(42.days()).unwrap()),
+            Err(ValidationError::TooMany {
+                field: "range_days",
+                count: 43,
+                max: 42,
+            })
+        );
+        assert!(validate_stats_date_range(from, from.checked_add(365.days()).unwrap()).is_ok());
+        assert_eq!(
+            validate_stats_date_range(from, from.checked_add(366.days()).unwrap()),
+            Err(ValidationError::TooMany {
+                field: "range_days",
+                count: 367,
+                max: 366,
+            })
+        );
+        assert_eq!(
+            validate_calendar_date_range(from.checked_add(1.day()).unwrap(), from),
+            Err(ValidationError::Invalid {
+                field: "range",
+                reason: "to must be on or after from",
+            })
+        );
     }
 
     #[test]

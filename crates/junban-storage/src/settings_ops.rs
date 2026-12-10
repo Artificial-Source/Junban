@@ -1,7 +1,5 @@
 //! Settings aggregate read/write operations.
 
-#![allow(dead_code)]
-
 use std::path::Path;
 
 use jiff::Timestamp;
@@ -19,6 +17,64 @@ use crate::rows::storage_error;
 use crate::tx::{MutationEffect, canonical_json, mutate};
 
 const SETTINGS_KEY: &str = "settings_json";
+pub(crate) const SKIPPED_BACKUP_DATE: &str = "automatic_backup_skipped_date";
+
+pub(crate) fn automatic_backup_policy(
+    connection: &Connection,
+    today: jiff::civil::Date,
+) -> Result<(bool, Option<jiff::civil::Date>), RepositoryError> {
+    let enabled = get_settings(connection)?.automatic_backups;
+    let json: Option<String> = connection
+        .query_row(
+            "SELECT value_json FROM app_settings WHERE key = ?1",
+            [SKIPPED_BACKUP_DATE],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage_error)?;
+    let day = json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(storage_error)?;
+    if day.is_some_and(|date| date < today) {
+        connection
+            .execute(
+                "DELETE FROM app_settings WHERE key = ?1",
+                [SKIPPED_BACKUP_DATE],
+            )
+            .map_err(storage_error)?;
+        return Ok((enabled, None));
+    }
+    Ok((enabled, day))
+}
+
+pub(crate) struct BackupPolicyUpdate {
+    pub enabled: bool,
+    pub changed: bool,
+}
+
+pub(crate) fn skip_automatic_backup_on(
+    connection: &Connection,
+    date: jiff::civil::Date,
+) -> Result<BackupPolicyUpdate, RepositoryError> {
+    if !get_settings(connection)?.automatic_backups {
+        return Ok(BackupPolicyUpdate {
+            enabled: false,
+            changed: false,
+        });
+    }
+    // Persist the owner's intent before unlinking: a crash during a deletion must
+    // not cause the next owner to recreate files the user just removed.
+    let changed = connection.execute("INSERT INTO app_settings(key, value_json, updated_at) VALUES (?1, ?2, ?3)
+        ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
+        WHERE value_json <> excluded.value_json",
+        params![SKIPPED_BACKUP_DATE, serde_json::to_string(&date).map_err(storage_error)?, Timestamp::now().to_string()]).map_err(storage_error)?;
+    Ok(BackupPolicyUpdate {
+        enabled: true,
+        changed: changed != 0,
+    })
+}
 
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -53,11 +109,24 @@ pub(crate) fn patch_settings(
     operation_id: OperationId,
     patch: SettingsPatch,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<(CommittedMutation, Option<BackupPolicyUpdate>), RepositoryError> {
     let request = canonical_json(&Req::PatchSettings { patch: &patch })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
-        let current = load_settings_tx(tx)?;
+    let mut policy = None;
+    let mutation = mutate(connection, operation_id, request, now, |tx, _| {
+        let current = get_settings(tx)?;
         let next = current.apply_patch(&patch).map_err(validation)?;
+        let changed = current.automatic_backups != next.automatic_backups;
+        policy = Some(BackupPolicyUpdate {
+            enabled: next.automatic_backups,
+            changed,
+        });
+        if changed {
+            tx.execute(
+                "DELETE FROM app_settings WHERE key = ?1",
+                [SKIPPED_BACKUP_DATE],
+            )
+            .map_err(storage_error)?;
+        }
         let json = serde_json::to_string(&next).map_err(storage_error)?;
         let updated = tx
             .execute(
@@ -83,7 +152,8 @@ pub(crate) fn patch_settings(
             mark_undone: None,
             uncomplete_outcome: None,
         })
-    })
+    })?;
+    Ok((mutation, policy))
 }
 
 /// Receipt-first secret binding:
@@ -144,7 +214,7 @@ pub(crate) fn bind_ai_credential(
                 RepositoryError::Storage(format!("ai-secrets load failed: {error}"))
             })?,
         };
-        let current = load_settings_tx(tx)?;
+        let current = get_settings(tx)?;
         previous_id = Some(match target {
             AiCredentialBindingTarget::AiProvider => current.ai.credential_id,
             AiCredentialBindingTarget::VoiceStt => current.voice.stt_credential_id,
@@ -274,21 +344,4 @@ fn map_secret_error(error: AiSecretStoreError) -> RepositoryError {
             RepositoryError::Storage(format!("ai-secrets durability failure: {error}"))
         }
     }
-}
-
-/// Load and validate the typed settings aggregate inside an open transaction.
-/// Reused only by storage mutations that must read defaults atomically with their write.
-pub(crate) fn load_settings_tx(tx: &rusqlite::Connection) -> Result<AppSettings, RepositoryError> {
-    let json: String = tx
-        .query_row(
-            "SELECT value_json FROM app_settings WHERE key = ?1",
-            [SETTINGS_KEY],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(storage_error)?
-        .ok_or_else(|| RepositoryError::Storage("settings_json row is missing".to_owned()))?;
-    let settings: AppSettings = serde_json::from_str(&json).map_err(storage_error)?;
-    settings.validate().map_err(validation)?;
-    Ok(settings)
 }

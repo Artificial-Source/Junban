@@ -12,8 +12,12 @@ publish = false
 default = []
 # Development-only 10k-task scale fixture. Not enabled by junban-server.
 scale-bench = []
+# Deterministic off-worker checkpoints for cross-crate integration tests.
+test-support = []
 
 [dependencies]
+cap-fs-ext = "3.4.6"
+cap-std = "3.4.6"
 fs4.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
@@ -37,6 +41,7 @@ windows-sys = { workspace = true, features = ["Wdk_Foundation", "Wdk_Storage_Fil
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
+rusqlite = { workspace = true, features = ["trace"] }
 uuid.workspace = true
 
 [[bin]]

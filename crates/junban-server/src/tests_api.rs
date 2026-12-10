@@ -55,7 +55,7 @@ mod transfer_admission;
 
 #[path = "tests_api/storage_contention.rs"]
 mod storage_contention;
-use storage_contention::*;
+pub(crate) use storage_contention::*;
 
 #[path = "tests_api/optional_authority.rs"]
 mod optional_authority;

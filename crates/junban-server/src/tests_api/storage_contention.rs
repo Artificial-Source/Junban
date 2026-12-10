@@ -6,11 +6,28 @@ pub(super) async fn request_with_full_storage_after_commit(
     context: &TestContext,
     request: axum::http::Request<Body>,
 ) -> Response {
-    request_with_full_storage_after_matching_commit(context, request, |_| true).await
+    request_with_full_queue_after_commit(&context._owner, context.app.clone(), request).await
+}
+
+pub(crate) async fn request_with_full_queue_after_commit(
+    owner: &ProfileOwner,
+    app: Router,
+    request: axum::http::Request<Body>,
+) -> Response {
+    run_with_full_queue(owner, app, request, |_| true).await
 }
 
 pub(super) async fn request_with_full_storage_after_matching_commit(
     context: &TestContext,
+    request: axum::http::Request<Body>,
+    matches: impl Fn(&junban_app::CommittedEvent) -> bool + Send + Sync + 'static,
+) -> Response {
+    run_with_full_queue(&context._owner, context.app.clone(), request, matches).await
+}
+
+async fn run_with_full_queue(
+    owner: &ProfileOwner,
+    app: Router,
     request: axum::http::Request<Body>,
     matches: impl Fn(&junban_app::CommittedEvent) -> bool + Send + Sync + 'static,
 ) -> Response {
@@ -31,11 +48,11 @@ pub(super) async fn request_with_full_storage_after_matching_commit(
             resume.recv_timeout(LIMIT).unwrap();
         }
     }
-    let repo = context._owner.repository();
+    let repo = owner.repository();
     let (committed, mut commits) = mpsc::unbounded_channel();
     let sink: Arc<dyn junban_app::EventSink> = Arc::new(OnCommit { committed, matches });
     repo.subscribe_to_commits(Arc::downgrade(&sink));
-    let mut saving = tokio::spawn(context.app.clone().oneshot(request));
+    let mut saving = tokio::spawn(app.oneshot(request));
     let release_commit = tokio::select! {
         response = &mut saving => panic!("request returned {} before a commit", response.unwrap().unwrap().status()),
         first = tokio::time::timeout(LIMIT, commits.recv()) => first.unwrap().unwrap(),

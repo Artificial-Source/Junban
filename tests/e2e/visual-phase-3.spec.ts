@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
 import {
   seedPhase3Workspace,
+  PHASE3_DISPLAY_REMIND_AT,
   PHASE3_TODAY,
   shiftCivilDate,
   type SeededPhase3Workspace,
@@ -11,7 +12,7 @@ import {
 
 const BASELINE_DIR = join(
   process.cwd(),
-  "goals",
+  "docs",
   "rust-rewrite",
   "evidence",
   "phase-3-visual-baseline",
@@ -293,6 +294,7 @@ function shiftTaskFields(task: Record<string, unknown>, serverToday: string) {
       task.deadline = shiftCivilDate(task.deadline, serverToday);
     }
   }
+  if (typeof task.remind_at === "string") task.remind_at = PHASE3_DISPLAY_REMIND_AT;
 }
 
 function frozenDateOffset(days: number) {
@@ -306,6 +308,8 @@ function normalizeVisualPayload(body: unknown, url: string, serverToday: string,
   const data = body as Record<string, unknown>;
 
   if (typeof data.as_of_date === "string") data.as_of_date = PHASE3_TODAY;
+  // The seeded reminder follows the real clock; show the frozen capture's instant.
+  if (typeof data.remind_at === "string") data.remind_at = PHASE3_DISPLAY_REMIND_AT;
   if (url.includes("/settings/temporal") && isPhase3VisualFixtureRoute(page)) {
     data.week_start = "monday";
   }
@@ -520,33 +524,63 @@ async function waitForAppShell(page: Page) {
     .toBe(true);
 }
 
+// The rules of every nudges read, parsed when it arrives: a body is gone after a navigation.
+// A read the page navigated away from before it was parsed is null.
+const nudgeReads = new WeakMap<Page, Array<Promise<unknown[] | null>>>();
+
 async function openView(page: Page, path: string, theme: Theme, viewport = DESKTOP) {
   await page.setViewportSize(viewport);
   const url = appUrlWithToken(server.baseUrl, server.token, path);
   await page.goto(url);
   await waitForAppShell(page);
   await applyTheme(page, theme);
+  const reads: Array<Promise<unknown[] | null>> = [];
+  nudgeReads.set(page, reads);
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/api/v1/nudges" && response.ok()) {
+      reads.push(
+        response.json().then(
+          (body: { rules: unknown[] }) => body.rules,
+          () => null,
+        ),
+      );
+    }
+  });
   await page.reload();
   await waitForAppShell(page);
 }
 
+/** Wait until fonts are ready and no view is still loading or saving. */
 async function settle(page: Page) {
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(500);
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 }
 
 /** Dismiss Smart Nudge toasts so they only appear in the dedicated authority scene. */
 async function dismissNudges(page: Page) {
-  if (page.clock?.fastForward) {
-    await page.clock.fastForward(1500).catch(() => {});
+  // The shell shows one toast per nudge rule the owner returned, one after another.
+  const reads = nudgeReads.get(page) ?? [];
+  let rules: unknown[] = [];
+  await expect
+    .poll(async () => {
+      const parsed = (await Promise.all(reads)).filter((read) => read !== null);
+      rules = parsed.at(-1) ?? [];
+      return parsed.length;
+    })
+    .toBeGreaterThan(0);
+  const dismiss = page.getByRole("button", { name: "Dismiss", exact: true });
+  for (let shown = 0; shown < rules.length; shown++) {
+    await dismiss.last().click();
   }
-  for (let i = 0; i < 10; i++) {
-    await page.waitForTimeout(150);
-    const dismiss = page.getByRole("button", { name: "Dismiss", exact: true }).last();
-    if (!(await dismiss.isVisible().catch(() => false))) continue;
-    await dismiss.click();
-  }
+  await expect(dismiss).toHaveCount(0);
 }
+
+// The page clock is frozen on Thursday 23 July 2026 and the fixture weeks start on Monday.
+const FROZEN_PERIOD = {
+  Day: "Thursday, Jul 23, 2026",
+  Week: "July 20–26, 2026",
+  Month: "July 2026",
+} as const;
 
 async function selectCalendarMode(page: Page, mode: "Day" | "Week" | "Month") {
   // Controlled sr-only radios need a label click so React onChange runs.
@@ -561,16 +595,12 @@ async function selectCalendarMode(page: Page, mode: "Day" | "Week" | "Month") {
     await responsePromise;
   }
   await expect(radio).toBeChecked();
-  // Click Today so the civil anchor and range read settle on the frozen day.
-  const todayBtn = page.getByRole("button", { name: "Today", exact: true });
-  if (await todayBtn.isVisible().catch(() => false)) {
-    const refresh = page.waitForResponse(
-      (res) => res.url().includes("/api/v1/calendar/tasks") && res.ok(),
-      { timeout: 15_000 },
-    );
-    await todayBtn.click();
-    await refresh.catch(() => {});
-  }
+  // The calendar opens on the frozen day, so Today changes nothing and reads nothing;
+  // the heading proves the shown period.
+  await page.getByRole("button", { name: "Today", exact: true }).click();
+  await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveText(
+    FROZEN_PERIOD[mode],
+  );
   await settle(page);
 }
 
@@ -696,7 +726,7 @@ test("visual phase-3: focus-mobile-light", async ({ page }) => {
     timeout: 15_000,
   });
   await expect(page.getByText("Focus Mode", { exact: true })).toBeVisible();
-  await dismissNudges(page);
+  // Focus mode turns Smart Nudges off, so there is nothing to dismiss.
   await settle(page);
   await expect(page).toHaveScreenshot("focus-mobile-light.png", SCREENSHOT_OPTS);
 });
@@ -736,14 +766,6 @@ test("visual phase-3: stats-smart-nudge-desktop-light", async ({ page }) => {
   });
   await expect(page.getByText("Last 7 Days")).toBeVisible();
 
-  for (let attempt = 0; attempt < 8; attempt++) {
-    if (page.clock?.fastForward) {
-      await page.clock.fastForward(1000).catch(() => {});
-    }
-    const toast = page.getByRole("alert").filter({ hasText: /overdue/i });
-    if (await toast.isVisible().catch(() => false)) break;
-    await page.waitForTimeout(400);
-  }
   await expect(page.getByRole("alert").filter({ hasText: /overdue/i })).toBeVisible({
     timeout: 10_000,
   });

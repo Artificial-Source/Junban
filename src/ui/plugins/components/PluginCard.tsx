@@ -32,6 +32,7 @@ import type {
 } from "../types";
 import { arePermissionsFullyGranted, normalizePermissionId } from "../parsers";
 import { PluginSettingsPanel } from "./PluginSettingsPanel";
+import { switchKnobClass, switchTrackClass } from "../../components/switchStyles";
 
 function displayCapability(cap: string): string {
   if (cap === "tasks:read") return "task:read";
@@ -185,9 +186,9 @@ export function PluginCard({
           {isBundled || !isRestricted ? (
             <label
               htmlFor={toggleId}
-              className={`relative ml-2 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${
-                enabled ? "bg-accent-action" : "bg-surface-tertiary"
-              } ${toggling || mutationDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+              className={`${switchTrackClass(enabled)} ml-2 focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${
+                toggling || mutationDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+              }`}
             >
               <span className="sr-only">{plugin.name}</span>
               <input
@@ -199,12 +200,7 @@ export function PluginCard({
                 onChange={handleToggle}
                 className="peer sr-only"
               />
-              <span
-                aria-hidden="true"
-                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                  enabled ? "translate-x-4.5" : "translate-x-0.5"
-                }`}
-              />
+              <span aria-hidden="true" className={switchKnobClass(enabled)} />
             </label>
           ) : null}
         </div>

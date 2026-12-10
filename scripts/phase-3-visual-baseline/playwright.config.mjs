@@ -18,7 +18,7 @@ const LEGACY_ROOT =
   process.env.JUNBAN_LEGACY_ROOT ?? path.resolve(REPO_ROOT, "..", "Junban-legacy");
 const OUTPUT_DIR =
   process.env.PHASE3_VISUAL_OUT ??
-  path.join(REPO_ROOT, "goals/rust-rewrite/evidence/phase-3-visual-baseline");
+  path.join(REPO_ROOT, "docs/rust-rewrite/evidence/phase-3-visual-baseline");
 
 const SCREENSHOT_API_TOKEN =
   process.env.SCREENSHOT_API_TOKEN ?? "junban-phase3-visual-baseline-token";

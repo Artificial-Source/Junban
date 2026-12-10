@@ -65,6 +65,29 @@ pub fn is_staged_data_tool(name: &str) -> bool {
     matches!(name, "export_tasks" | "create_backup")
 }
 
+/// What the person who started `junban-mcp` opted into on its command line.
+///
+/// A credential's scopes say what it may do. These grants say what this process
+/// offers at all, so text an assistant reads cannot steer it into a tool its
+/// host never asked for. They only narrow the live principal's tools.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HostGrants {
+    /// `--allow-writes`: tools that change the workspace.
+    pub writes: bool,
+    /// `--export-dir`: tools that write a file on this computer.
+    pub downloads: bool,
+}
+
+impl HostGrants {
+    #[must_use]
+    pub fn offers(self, access: ToolAccess, name: &str) -> bool {
+        match access {
+            ToolAccess::Write => self.writes,
+            _ => self.downloads || !is_staged_data_tool(name),
+        }
+    }
+}
+
 #[must_use]
 pub fn access_is_authorized(access: ToolAccess, capabilities: &PrincipalCapabilities) -> bool {
     match access {
@@ -94,10 +117,16 @@ pub fn authorized_tools(capabilities: &PrincipalCapabilities) -> Vec<&'static To
 /// Uses the static cache so repeated lists reuse the same schema `Arc`s and only
 /// perform live scope filtering plus cheap `Tool` clones. Catalog order is kept.
 #[must_use]
-pub fn list_authorized_mcp_tools(capabilities: &PrincipalCapabilities) -> Vec<Tool> {
+pub fn list_authorized_mcp_tools(
+    capabilities: &PrincipalCapabilities,
+    grants: HostGrants,
+) -> Vec<Tool> {
     cached_mcp_tools()
         .iter()
-        .filter(|entry| access_is_authorized(entry.access, capabilities))
+        .filter(|entry| {
+            grants.offers(entry.access, entry.tool.name.as_ref())
+                && access_is_authorized(entry.access, capabilities)
+        })
         .map(|entry| entry.tool.clone())
         .collect()
 }
@@ -257,6 +286,53 @@ mod tests {
         }
     }
 
+    /// Lists as a host that passed both `--allow-writes` and `--export-dir`.
+    fn list(scopes: &[AutomationScope]) -> Vec<Tool> {
+        let grants = HostGrants {
+            writes: true,
+            downloads: true,
+        };
+        list_authorized_mcp_tools(&caps(scopes), grants)
+    }
+
+    #[test]
+    fn flagless_host_offers_only_read_tools_even_to_the_operator() {
+        let operator = PrincipalCapabilities {
+            kind: PrincipalKindDto::Operator,
+            scopes: vec![
+                AutomationScope::Read,
+                AutomationScope::Write,
+                AutomationScope::Data,
+            ],
+        };
+        let offered = list_authorized_mcp_tools(&operator, HostGrants::default());
+        assert!(offered.iter().any(|tool| tool.name == "list_tasks"));
+        for tool in &offered {
+            let definition = catalog().get(tool.name.as_ref()).expect("catalog tool");
+            assert_eq!(definition.access, ToolAccess::Read, "{}", tool.name);
+        }
+
+        // Each opt-in adds only its own kind of tool.
+        let writes = HostGrants {
+            writes: true,
+            downloads: false,
+        };
+        let with_writes = list_authorized_mcp_tools(&operator, writes);
+        assert!(with_writes.iter().any(|tool| tool.name == "delete_task"));
+        assert!(!with_writes.iter().any(|tool| tool.name == "create_backup"));
+        let downloads = HostGrants {
+            writes: false,
+            downloads: true,
+        };
+        let with_downloads = list_authorized_mcp_tools(&operator, downloads);
+        assert!(
+            with_downloads
+                .iter()
+                .any(|tool| tool.name == "create_backup")
+        );
+        assert!(!with_downloads.iter().any(|tool| tool.name == "create_task"));
+    }
+
     #[test]
     fn operator_tools_never_authorize() {
         let operator = catalog()
@@ -353,11 +429,11 @@ mod tests {
         );
 
         // list_authorized_mcp_tools must clone the same Arc-backed bodies.
-        let listed = list_authorized_mcp_tools(&caps(&[
+        let listed = list(&[
             AutomationScope::Read,
             AutomationScope::Write,
             AutomationScope::Data,
-        ]));
+        ]);
         let listed_create = listed
             .iter()
             .find(|entry| entry.name.as_ref() == "create_task")
@@ -372,11 +448,11 @@ mod tests {
         ));
 
         // A second full list still shares schema identity with the first clone.
-        let listed_again = list_authorized_mcp_tools(&caps(&[
+        let listed_again = list(&[
             AutomationScope::Read,
             AutomationScope::Write,
             AutomationScope::Data,
-        ]));
+        ]);
         let again_create = listed_again
             .iter()
             .find(|entry| entry.name.as_ref() == "create_task")
@@ -393,7 +469,7 @@ mod tests {
 
     #[test]
     fn listed_mutations_share_their_common_response_schema() {
-        let tools = list_authorized_mcp_tools(&caps(&[AutomationScope::Write]));
+        let tools = list(&[AutomationScope::Write]);
         let schema = |name: &str| {
             tools
                 .iter()
@@ -409,7 +485,7 @@ mod tests {
 
     #[test]
     fn list_authorized_mcp_tools_preserves_catalog_order_and_live_scopes() {
-        let read_only = list_authorized_mcp_tools(&caps(&[AutomationScope::Read]));
+        let read_only = list(&[AutomationScope::Read]);
         assert!(!read_only.is_empty());
         assert!(read_only.iter().all(|tool| {
             let def = catalog().get(tool.name.as_ref()).expect("catalog tool");
@@ -424,7 +500,7 @@ mod tests {
         let listed_names: Vec<&str> = read_only.iter().map(|tool| tool.name.as_ref()).collect();
         assert_eq!(listed_names, expected_names);
 
-        let write_only = list_authorized_mcp_tools(&caps(&[AutomationScope::Write]));
+        let write_only = list(&[AutomationScope::Write]);
         assert!(
             write_only
                 .iter()
@@ -436,7 +512,7 @@ mod tests {
                 .any(|tool| tool.name.as_ref() == "list_tasks")
         );
 
-        let data_only = list_authorized_mcp_tools(&caps(&[AutomationScope::Data]));
+        let data_only = list(&[AutomationScope::Data]);
         assert!(
             data_only
                 .iter()
@@ -449,11 +525,11 @@ mod tests {
         );
 
         // Operator-only catalog entries never appear regardless of scopes.
-        let full = list_authorized_mcp_tools(&caps(&[
+        let full = list(&[
             AutomationScope::Read,
             AutomationScope::Write,
             AutomationScope::Data,
-        ]));
+        ]);
         for tool in &full {
             let def = catalog().get(tool.name.as_ref()).expect("catalog tool");
             assert_ne!(def.access, ToolAccess::OperatorOnly);

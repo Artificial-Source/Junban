@@ -1,40 +1,67 @@
 import { useCallback, useRef, useState } from "react";
-import { restoreBackup } from "../../../api/client";
+import { restoreAutomaticBackup, restoreBackup } from "../../../api/client";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { useWorkspace } from "../../../context/WorkspaceContext";
+import { formatRelativeDate } from "../../../lib/dates";
 import { SettingsStatusBanner } from "../settingsComponents";
 import { secondaryButtonClass } from "../settingsHelpers";
 import { describeRestoreError, unconfirmedRestore } from "./describeRestoreError";
 import type { BackupMessage, DataSectionProps } from "./shared";
+import type { AutomaticBackups } from "./useAutomaticBackups";
 
-export function RestoreSection({ busy, setBusy, disabled }: DataSectionProps) {
+/** A chosen file, or the day of a kept automatic backup. */
+type RestoreChoice = { file: File } | { date: string };
+
+/** "Yesterday" reads as "yesterday" inside a sentence; dates like "Aug 1" stay as they are. */
+function inSentence(day: string): string {
+  return /^(Today|Yesterday)$/.test(day) ? day.toLowerCase() : day;
+}
+
+function describeChoice(choice: RestoreChoice | null): string {
+  if (!choice) return "";
+  return "file" in choice
+    ? `the ones in “${choice.file.name}”`
+    : `the automatic backup from ${inSentence(formatRelativeDate(choice.date))}`;
+}
+
+export function RestoreSection({
+  busy,
+  setBusy,
+  disabled,
+  automatic,
+}: DataSectionProps & { automatic: AutomaticBackups }) {
   const { restartReason, enterRestartRequired } = useWorkspace();
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const restoreButtonRef = useRef<HTMLButtonElement>(null);
-  const [stagedRestoreFile, setStagedRestoreFile] = useState<File | null>(null);
+  const [choice, setChoice] = useState<RestoreChoice | null>(null);
   const [restoreMessage, setRestoreMessage] = useState<BackupMessage | null>(null);
   const restoreBusy = busy === "restore";
+  // A copy made before an upgrade can't be restored, so it isn't offered.
+  const automaticBackups = automatic.status?.backups.filter((backup) => backup.restorable) ?? [];
 
   const stageRestoreFile = useCallback((file: File | null) => {
     if (!file) return;
     // The native chooser may leave focus on the document rather than the opener.
     restoreButtonRef.current?.focus();
-    setStagedRestoreFile(file);
+    setChoice({ file });
     setRestoreMessage(null);
   }, []);
 
   const cancelRestore = useCallback(() => {
     if (restoreBusy) return;
     setRestoreMessage({ kind: "warning", text: "Restore cancelled. Your tasks haven’t changed." });
-    setStagedRestoreFile(null);
+    setChoice(null);
   }, [restoreBusy]);
 
   const confirmRestore = async () => {
-    if (!stagedRestoreFile || disabled) return;
+    if (!choice || disabled) return;
     setBusy("restore");
     setRestoreMessage(null);
     try {
-      const result = await restoreBackup(stagedRestoreFile);
+      const result =
+        "file" in choice
+          ? await restoreBackup(choice.file)
+          : await restoreAutomaticBackup(choice.date);
       if (result?.restart_required !== true) throw new Error(unconfirmedRestore);
       enterRestartRequired("Restore complete. Restart Junban to continue.", true);
     } catch (error) {
@@ -42,7 +69,7 @@ export function RestoreSection({ busy, setBusy, disabled }: DataSectionProps) {
       if (notice.restart) enterRestartRequired(notice.text);
       else setRestoreMessage(notice);
     } finally {
-      setStagedRestoreFile(null);
+      setChoice(null);
       setBusy(null);
     }
   };
@@ -76,6 +103,35 @@ export function RestoreSection({ busy, setBusy, disabled }: DataSectionProps) {
             if (!disabled) stageRestoreFile(file);
           }}
         />
+        {automaticBackups.length > 0 && (
+          <details className="max-w-lg text-sm text-on-surface-muted">
+            <summary className="w-fit cursor-pointer rounded-sm text-on-surface-secondary focus-visible:ring-2 focus-visible:ring-focus">
+              Restore an automatic backup
+            </summary>
+            <ul className="mt-2 divide-y divide-border">
+              {automaticBackups.map((backup) => {
+                const day = formatRelativeDate(backup.date);
+                return (
+                  <li key={backup.date} className="flex items-center justify-between gap-4 py-2">
+                    <span className="text-on-surface">{day}</span>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      aria-label={`Restore the automatic backup from ${day}`}
+                      onClick={() => {
+                        setChoice({ date: backup.date });
+                        setRestoreMessage(null);
+                      }}
+                      className={`min-h-11 ${secondaryButtonClass(disabled)}`}
+                    >
+                      Restore…
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        )}
         {restoreMessage && (
           <SettingsStatusBanner kind={restoreMessage.kind}>
             {restoreMessage.text}
@@ -93,9 +149,9 @@ export function RestoreSection({ busy, setBusy, disabled }: DataSectionProps) {
 
       <div className="[overflow-wrap:anywhere]">
         <ConfirmDialog
-          open={stagedRestoreFile !== null && !restartReason}
+          open={choice !== null && !restartReason}
           title="Restore a backup?"
-          message={`Replace your tasks and settings with the ones in “${stagedRestoreFile?.name ?? ""}”? Junban will need to restart.`}
+          message={`Replace your tasks and settings with ${describeChoice(choice)}? Changes you’ve made since then will be lost, and Junban will need to restart.`}
           confirmLabel={restoreBusy ? "Restoring…" : "Replace tasks and settings"}
           cancelLabel="Cancel"
           danger

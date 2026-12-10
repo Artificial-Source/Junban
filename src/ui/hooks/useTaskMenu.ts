@@ -6,13 +6,19 @@ export interface TaskMenuTarget {
   opener: HTMLElement;
   x: number;
   y: number;
+  /** Present where the list can reorder this task; the menu then offers Move up and Move down. */
+  move?: (direction: "up" | "down") => void;
+  /** "end" puts the menu's right edge at `x`, so it hangs under a button at the end of a row. */
+  align?: "end";
 }
 export const TaskMenuContext = createContext<((target: TaskMenuTarget) => void) | null>(null);
+/** The control whose menu is open, so a menu button can report `aria-expanded`. */
+export const TaskMenuOpenerContext = createContext<HTMLElement | null>(null);
 
 /** One target for pointer, long press, the Menu key and Shift+F10. */
 export function useTaskMenu() {
   const open = useContext(TaskMenuContext);
-  return (task: TaskDto) => {
+  return (task: TaskDto, move?: (direction: "up" | "down") => void) => {
     if (!open) return;
     const show = (
       event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>,
@@ -32,6 +38,7 @@ export function useTaskMenu() {
         opener,
         x: pointer && "clientX" in event ? event.clientX : rect.left,
         y: pointer && "clientY" in event ? event.clientY : rect.bottom,
+        move,
       });
     };
     return {

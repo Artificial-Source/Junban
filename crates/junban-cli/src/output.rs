@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 
-use crate::error::{CliError, EXIT_SUCCESS};
+use crate::error::CliError;
 
 /// Whether the process should emit one JSON value on stdout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,40 +59,4 @@ pub fn write_stderr(message: &str) {
     let mut stderr = io::stderr().lock();
     let _ = writeln!(stderr, "{message}");
     let _ = stderr.flush();
-}
-
-/// Render a CLI result according to output mode and map to a process exit code.
-pub fn finish_result<T: Serialize>(
-    mode: OutputMode,
-    result: Result<T, CliError>,
-    render_human: impl FnOnce(&T) -> Result<(), CliError>,
-) -> i32 {
-    match (mode, result) {
-        (OutputMode::Json, Ok(value)) => match write_json_success(&value) {
-            Ok(()) => EXIT_SUCCESS,
-            Err(error) => {
-                write_stderr(&error.to_string());
-                error.exit_code()
-            }
-        },
-        (OutputMode::Human, Ok(value)) => match render_human(&value) {
-            Ok(()) => EXIT_SUCCESS,
-            Err(error) => {
-                write_stderr(&error.to_string());
-                error.exit_code()
-            }
-        },
-        (OutputMode::Json, Err(error)) => {
-            if let Err(write_error) = write_json_error(&error) {
-                write_stderr(&write_error.to_string());
-                write_stderr(&error.to_string());
-                return write_error.exit_code();
-            }
-            error.exit_code()
-        }
-        (OutputMode::Human, Err(error)) => {
-            write_stderr(&error.to_string());
-            error.exit_code()
-        }
-    }
 }

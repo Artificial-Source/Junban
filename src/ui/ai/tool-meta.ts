@@ -30,61 +30,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-/** Canonical tool names from the server registry. */
-export const AI_TOOL_NAMES = [
-  "create_task",
-  "update_task",
-  "complete_task",
-  "delete_task",
-  "query_tasks",
-  "break_down_task",
-  "extract_tasks_from_text",
-  "bulk_create_tasks",
-  "bulk_complete_tasks",
-  "bulk_update_tasks",
-  "find_similar_tasks",
-  "check_duplicates",
-  "create_project",
-  "list_projects",
-  "get_project",
-  "update_project",
-  "delete_project",
-  "list_tags",
-  "add_tags_to_task",
-  "remove_tags_from_task",
-  "list_reminders",
-  "set_reminder",
-  "snooze_reminder",
-  "dismiss_reminder",
-  "analyze_completion_patterns",
-  "check_overcommitment",
-  "analyze_workload",
-  "get_energy_recommendations",
-  "get_productivity_stats",
-  "estimate_task_duration",
-  "time_tracking_summary",
-  "suggest_tags",
-  "plan_my_day",
-  "daily_review",
-  "weekly_review",
-  "save_memory",
-  "recall_memories",
-  "forget_memory",
-  "auto_schedule_day",
-  "apply_auto_schedule_day",
-  "reschedule_day",
-  "timeblocking_list_blocks",
-  "timeblocking_create_block",
-  "timeblocking_update_block",
-  "timeblocking_delete_block",
-  "timeblocking_schedule_task",
-  "timeblocking_get_availability",
-  "timeblocking_set_recurrence",
-  "timeblocking_replan_day",
-] as const;
-
-export type AiToolName = (typeof AI_TOOL_NAMES)[number];
-
 export type ToolMeta = {
   icon: LucideIcon;
   /** Progressive badge verb ("Creating", "Searching tasks"). */

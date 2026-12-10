@@ -1127,7 +1127,7 @@ impl Drop for TempPath {
     }
 }
 
-fn build_url(base: &str, path: &str, query: &[(String, String)]) -> Result<String, CliError> {
+fn build_url(base: &str, path: &str, query: &[(String, String)]) -> Result<url::Url, CliError> {
     let mut url = url::Url::parse(&format!(
         "{}/{}",
         base.trim_end_matches('/'),
@@ -1140,10 +1140,11 @@ fn build_url(base: &str, path: &str, query: &[(String, String)]) -> Result<Strin
             pairs.append_pair(key, value);
         }
     }
-    Ok(url.to_string())
+    Ok(url)
 }
 
-fn host_header_for(base_url: &str) -> Result<String, CliError> {
+/// `Host` header value (including any non-default port) for a base URL.
+pub(crate) fn host_header_for(base_url: &str) -> Result<String, CliError> {
     let url = url::Url::parse(base_url)
         .map_err(|error| CliError::runtime("invalid_base_url", error.to_string()))?;
     let host = url
@@ -1155,7 +1156,9 @@ fn host_header_for(base_url: &str) -> Result<String, CliError> {
     })
 }
 
-fn map_transport_error(error: reqwest::Error) -> CliError {
+/// Safe, fixed-message transport failure. Never formats the request, its
+/// `Authorization` header, or the bearer into the message.
+pub(crate) fn map_transport_error(error: reqwest::Error) -> CliError {
     if error.is_timeout() {
         CliError::runtime("http_timeout", "HTTP request timed out")
     } else if error.is_connect() {
@@ -1251,6 +1254,33 @@ mod tests {
     use super::*;
     use crate::catalog::{catalog, parse_input_arg};
     use serde_json::json;
+
+    #[test]
+    fn host_header_keeps_only_explicit_ports_and_rejects_bad_base_urls() {
+        assert_eq!(
+            host_header_for("http://127.0.0.1:8080").unwrap(),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(
+            host_header_for("https://example.test/").unwrap(),
+            "example.test"
+        );
+        assert_eq!(host_header_for("http://[::1]:3000").unwrap(), "[::1]:3000");
+        for bad in ["not a url", "file:///tmp/profile"] {
+            assert_eq!(host_header_for(bad).unwrap_err().code(), "invalid_base_url");
+        }
+    }
+
+    #[test]
+    fn request_url_joins_path_and_escapes_query_pairs() {
+        let url = build_url(
+            "http://127.0.0.1:8080/",
+            "/api/v1/tasks",
+            &[("q".to_owned(), "a b&c".to_owned())],
+        )
+        .unwrap();
+        assert_eq!(url.as_str(), "http://127.0.0.1:8080/api/v1/tasks?q=a+b%26c");
+    }
 
     #[test]
     fn connect_timeout_is_not_a_definitive_pre_dispatch_failure() {

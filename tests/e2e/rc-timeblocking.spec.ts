@@ -172,7 +172,7 @@ test("scheduling without dragging uses visible, keyboard-operable controls", asy
     await page.keyboard.press("Escape");
     await expect(editor).toBeHidden();
 
-    await sidebar.getByRole("button", { name: "Fold the tarp", exact: true }).focus();
+    await sidebar.getByRole("button", { name: "Fold the tarp, priority 2", exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("dialog", { name: "Task: Fold the tarp" })).toBeVisible();
   } finally {

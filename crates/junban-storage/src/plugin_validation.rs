@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
     PluginHookKind, PluginManifestEntrySelector, PluginRuntimeState, RepositoryError,
-    plugin_manifest_entry_authority,
+    is_valid_plugin_kv_key, plugin_manifest_entry_authority,
 };
 use junban_domain::{OperationId, TaskId, decode_sha256_hex};
 use junban_plugin_sdk::{
@@ -428,9 +428,7 @@ fn validate_kv(connection: &Connection) -> Result<(), RepositoryError> {
         let value_bytes: i64 = row.get(3).map_err(storage)?;
         let updated_at: String = row.get(4).map_err(storage)?;
         canonical_timestamp(&updated_at)?;
-        if key.is_empty()
-            || key.len() > 128
-            || !valid_kv_key(&key)
+        if !is_valid_plugin_kv_key(&key)
             || value_type != "blob"
             || !(0..=KV_VALUE_BYTES_MAX).contains(&value_bytes)
         {
@@ -788,13 +786,6 @@ pub(crate) fn valid_error_code(code: &str) -> bool {
                 | "invocation_limit"
                 | "internal_error"
         )
-}
-
-fn valid_kv_key(value: &str) -> bool {
-    !value.chars().any(|character| {
-        character.is_control()
-            || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    })
 }
 
 fn parse_json<T: DeserializeOwned>(
@@ -1155,6 +1146,39 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM plugin_kv", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, KV_KEYS_MAX + 1);
+    }
+
+    #[test]
+    fn stored_plugin_kv_keys_follow_the_shared_key_rule() {
+        let profile = TempProfile::new();
+        let connection = fresh_connection(&profile);
+        seed_plugin(&connection);
+        // The schema already bounds the key length; the semantic check must hold without it.
+        connection
+            .pragma_update(None, "ignore_check_constraints", true)
+            .unwrap();
+        let insert = |key: &str| {
+            connection
+                .execute(
+                    "INSERT INTO plugin_kv(plugin_id, key, value, updated_at)
+                     VALUES ('test-plugin', ?1, X'', '2026-08-04T12:00:00Z')",
+                    [key],
+                )
+                .unwrap();
+        };
+        insert(&"k".repeat(128));
+        validate_plugin_authority(&connection).unwrap();
+        for key in ["", &"k".repeat(129), "control\nkey", "bidi\u{202e}key"] {
+            connection.execute("DELETE FROM plugin_kv", []).unwrap();
+            insert(key);
+            assert_eq!(
+                validate_plugin_authority(&connection),
+                Err(RepositoryError::Storage(
+                    "plugin authority invalid: plugin KV scalar authority".to_owned()
+                )),
+                "{key:?}"
+            );
+        }
     }
 
     #[test]

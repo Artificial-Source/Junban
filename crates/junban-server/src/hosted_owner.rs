@@ -271,6 +271,7 @@ impl HostedOwner {
                     state.begin_ai_shutdown();
                     shutdown.cancel();
                     state.wait_for_restore().await;
+                    state.join_manual_backup().await;
                     // A disconnected admin request may still own its blocking write.
                     // Keep discovery and the profile lock through that publication.
                     drop(state.admin_writer.lock().await);

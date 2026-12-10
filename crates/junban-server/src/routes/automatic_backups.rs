@@ -73,7 +73,6 @@ pub async fn set_automatic_backups(
         .patch_settings(operation_id, patch)
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
-    state.automatic_backups.setting_changed();
     status(&state, &request_id).await.map(Json)
 }
 
@@ -94,25 +93,38 @@ pub async fn delete_automatic_backups(
     State(state): State<ServerState>,
     Extension(request_id): Extension<RequestId>,
 ) -> Result<Json<AutomaticBackupsResponse>, ApiError> {
-    // Never while a backup is being made or kept: the staging slot is how they exclude each other.
-    let staging = staged_artifact_permit(&state, &request_id).await?;
-    let owner = state.clone();
     const UNCERTAIN: &str =
         "could not confirm deletion of all automatic backups; some may already have been removed";
-    let deleted = tokio::task::spawn_blocking(move || {
-        // Disconnecting cannot release the transfer lease or profile lock during deletion.
-        let _staging = staging;
-        let _profile_lock = owner.service;
-        let files = AutomaticBackupRemoval::collect(&owner.profile_dir).map_err(|_| {
-            "could not list the automatic backups for deletion; none were removed".to_owned()
-        })?;
-        let Some(files) = files else { return Ok(0) };
-        #[cfg(test)]
-        if let Some(pause) = owner.test_hooks.backups_enumerated.lock().unwrap().take() {
-            pause();
-        }
-        // The cleanup report contains a count and error classes, never file paths.
-        files.remove_all().map_err(|error| error.to_string())
+    let staging = staged_artifact_permit(&state, &request_id).await?;
+    let owner = state.clone();
+    // Disconnecting cannot separate recording the intent from carrying it out.
+    let deleted = tokio::spawn(async move {
+        let day = owner.automatic_backups.now().date();
+        owner
+            .automatic_backups
+            .repository
+            .skip_automatic_backup_on(day)
+            .await
+            .map_err(|_| {
+                "could not record the deletion decision; no backups were removed".to_owned()
+            })?;
+        tokio::task::spawn_blocking(move || {
+            // The lease and the profile lock outlive even a cancelled HTTP waiter.
+            let _staging = staging;
+            let _profile_lock = owner.service;
+            let files = AutomaticBackupRemoval::collect(&owner.profile_dir).map_err(|_| {
+                "could not list the automatic backups for deletion; none were removed".to_owned()
+            })?;
+            let Some(files) = files else { return Ok(0) };
+            #[cfg(test)]
+            if let Some(pause) = owner.test_hooks.backups_enumerated.lock().unwrap().take() {
+                pause();
+            }
+            // The cleanup report contains a count and error classes, never file paths.
+            files.remove_all().map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|_| UNCERTAIN.to_owned())?
     })
     .await
     .map_err(|_| storage_error(&request_id, UNCERTAIN))?;

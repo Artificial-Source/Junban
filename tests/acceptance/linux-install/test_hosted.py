@@ -31,7 +31,7 @@ class HostedInstall(unittest.TestCase):
         return subprocess.run(args, env=self.env, text=True, capture_output=True, check=check, timeout=45)
 
     def install(self, **kwargs):
-        return self.cmd(ROOT / "install.sh", "--web", BIN, DIST, **kwargs)
+        return self.cmd(ROOT / "scripts/linux-install/install.sh", "--web", BIN, DIST, **kwargs)
 
     def stop(self):
         if self.web.exists():
@@ -56,7 +56,7 @@ class HostedInstall(unittest.TestCase):
         self.cmd(self.web, "start", "--bind", "127.0.0.1:0")
         self.assertEqual(json.loads(self.cmd(self.cli, "--json", "task", "list").stdout), json.loads(tasks))
         self.stop()
-        self.cmd(ROOT / "uninstall.sh", "--web")
+        self.cmd(ROOT / "scripts/linux-install/uninstall.sh", "--web")
         self.assertFalse(self.cli.is_symlink())
         self.assertFalse(self.web.is_symlink())
         self.install()
@@ -73,7 +73,7 @@ class HostedInstall(unittest.TestCase):
         self.install()
         notes = self.web.resolve().parent / "dist/my-notes.txt"
         notes.write_text("my notes")
-        self.assertNotEqual(self.cmd(ROOT / "uninstall.sh", "--web", check=False).returncode, 0)
+        self.assertNotEqual(self.cmd(ROOT / "scripts/linux-install/uninstall.sh", "--web", check=False).returncode, 0)
         self.assertEqual(notes.read_text(), "my notes")
         self.assertTrue(self.cli.is_file())
 

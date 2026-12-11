@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import uuid
 
 REPO = Path(__file__).resolve().parents[3]
-fixture = SimpleNamespace(**runpy.run_path(str(REPO / 'scripts/check-phase5-conformance.py')))
+fixture = SimpleNamespace(**runpy.run_path(str(REPO / 'scripts/check-conformance.py')))
 ITERATIONS = 8
 
 

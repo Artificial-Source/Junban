@@ -33,6 +33,7 @@ pub const PLUGINS_ENABLED_MAX: usize = 16;
 pub const PLUGIN_SETTINGS_KEYS_MAX: usize = 64;
 pub const PLUGIN_SETTINGS_BYTES_MAX: usize = 64 * 1024;
 pub const PLUGIN_KV_KEYS_MAX: usize = 256;
+pub const PLUGIN_KV_KEY_BYTES_MAX: usize = 128;
 pub const PLUGIN_KV_VALUE_BYTES_MAX: usize = 64 * 1024;
 pub const PLUGIN_KV_BYTES_MAX: usize = 2 * 1024 * 1024;
 pub const PLUGIN_INVOCATIONS_PER_PLUGIN_MAX: usize = 64;
@@ -46,6 +47,18 @@ pub const PLUGIN_DEPENDENTS_MAX: usize = 64;
 pub const PLUGIN_GRAPH_FENCE_ENTRIES_MAX: usize = 16;
 pub const PLUGIN_FAILURE_BACKOFF_START_SECONDS: i64 = 30;
 pub const PLUGIN_FAILURE_BACKOFF_MAX_SECONDS: i64 = 60 * 60;
+
+/// Whether `value` can name a plugin KV entry: non-empty, within `PLUGIN_KV_KEY_BYTES_MAX` UTF-8
+/// bytes, and free of control and bidirectional-override characters. Every boundary that
+/// accepts a key (callbacks, staged resync, stored rows) uses this one rule.
+pub fn is_valid_plugin_kv_key(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= PLUGIN_KV_KEY_BYTES_MAX
+        && !value.chars().any(|character| {
+            character.is_control()
+                || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+}
 
 /// One exact runtime generation selected by the parent supervisor. Selections
 /// are accepted only as a strictly plugin-id-sorted, unique, nonempty list.
@@ -1636,7 +1649,8 @@ impl PluginGuestEffectRejection {
             RepositoryError::IdempotencyMismatch => Some(Self::IdempotencyMismatch),
             RepositoryError::OperationTooLarge => Some(Self::OperationTooLarge),
             RepositoryError::Validation(_) => Some(Self::Validation),
-            RepositoryError::Storage(_)
+            RepositoryError::Busy
+            | RepositoryError::Storage(_)
             | RepositoryError::RestoreRolledBack(_)
             | RepositoryError::CatastrophicRestore { .. } => None,
         }
@@ -2093,6 +2107,31 @@ mod tests {
 
     use super::*;
     use junban_domain::{EntityName, HexColor, ProjectView, SortOrder, TagName, TaskTitle};
+
+    #[test]
+    fn plugin_kv_keys_are_bounded_utf8_without_control_or_bidi_characters() {
+        assert!(is_valid_plugin_kv_key("a"));
+        assert!(is_valid_plugin_kv_key(&"k".repeat(PLUGIN_KV_KEY_BYTES_MAX)));
+        // The bound counts bytes, not characters.
+        assert!(is_valid_plugin_kv_key(
+            &"é".repeat(PLUGIN_KV_KEY_BYTES_MAX / 2)
+        ));
+        for key in [
+            String::new(),
+            "k".repeat(PLUGIN_KV_KEY_BYTES_MAX + 1),
+            "é".repeat(PLUGIN_KV_KEY_BYTES_MAX / 2 + 1),
+            "line\nbreak".to_owned(),
+            "nul\0".to_owned(),
+            "\u{202a}".to_owned(),
+            "\u{202e}".to_owned(),
+            "\u{2066}".to_owned(),
+            "\u{2069}".to_owned(),
+        ] {
+            assert!(!is_valid_plugin_kv_key(&key), "{key:?}");
+        }
+        // Neighbouring code points outside the override ranges stay valid.
+        assert!(is_valid_plugin_kv_key("\u{2029}x\u{202f}\u{2065}\u{206a}"));
+    }
 
     #[derive(Default)]
     struct RecordingUnitOfWork {

@@ -548,15 +548,24 @@ impl Session {
             false
         };
 
-        let attempts = if plan.never_retry { 1 } else { 2 };
-        let mut last_ambiguous = None;
+        let mut first_ambiguous = None;
         let mut connect_reconnect_used = false;
-        let mut attempt = 0;
-        while attempt < attempts {
+        loop {
             match self.execute_plan_once(&plan).await {
                 Ok(result) => return Ok(result),
                 Err(PlanFailure::Rejected(error)) => {
-                    if !rotation_resumed && attempt == 0 {
+                    if error.code() == "storage_busy" {
+                        // Refusing this dispatch says nothing about a previous one.
+                        if plan.post_success.is_some()
+                            && (first_ambiguous.is_some() || rotation_resumed)
+                        {
+                            return Err(token_rotation_outcome_unknown());
+                        }
+                        if let Some(first) = first_ambiguous {
+                            return Err(first);
+                        }
+                    }
+                    if !rotation_resumed && first_ambiguous.is_none() {
                         cleanup_rejected_rotation(&plan);
                     }
                     return Err(error);
@@ -574,22 +583,19 @@ impl Session {
                 }
                 Err(PlanFailure::Local(error)) => return Err(error),
                 Err(PlanFailure::Ambiguous(error)) => {
-                    attempt += 1;
-                    if attempt >= attempts {
-                        if plan.never_retry {
-                            return Err(restore_outcome_unknown());
-                        }
+                    if plan.never_retry {
+                        return Err(restore_outcome_unknown());
+                    }
+                    if first_ambiguous.is_some() {
                         if plan.post_success.is_some() {
                             return Err(token_rotation_outcome_unknown());
                         }
                         return Err(error);
                     }
-                    last_ambiguous = Some(error);
+                    first_ambiguous = Some(error);
                 }
             }
         }
-        Err(last_ambiguous
-            .unwrap_or_else(|| CliError::runtime("http_ambiguous", "request outcome is unknown")))
     }
 
     async fn execute_plan_once(
@@ -665,7 +671,8 @@ impl Session {
                 ),
                 Err(error) => error,
             };
-            return Err(if status.is_server_error() {
+            let busy = status == StatusCode::SERVICE_UNAVAILABLE && error.code() == "storage_busy";
+            return Err(if status.is_server_error() && !busy {
                 PlanFailure::Ambiguous(error)
             } else {
                 PlanFailure::Rejected(error)
@@ -1127,7 +1134,7 @@ impl Drop for TempPath {
     }
 }
 
-fn build_url(base: &str, path: &str, query: &[(String, String)]) -> Result<String, CliError> {
+fn build_url(base: &str, path: &str, query: &[(String, String)]) -> Result<url::Url, CliError> {
     let mut url = url::Url::parse(&format!(
         "{}/{}",
         base.trim_end_matches('/'),
@@ -1140,10 +1147,11 @@ fn build_url(base: &str, path: &str, query: &[(String, String)]) -> Result<Strin
             pairs.append_pair(key, value);
         }
     }
-    Ok(url.to_string())
+    Ok(url)
 }
 
-fn host_header_for(base_url: &str) -> Result<String, CliError> {
+/// `Host` header value (including any non-default port) for a base URL.
+pub(crate) fn host_header_for(base_url: &str) -> Result<String, CliError> {
     let url = url::Url::parse(base_url)
         .map_err(|error| CliError::runtime("invalid_base_url", error.to_string()))?;
     let host = url
@@ -1155,7 +1163,9 @@ fn host_header_for(base_url: &str) -> Result<String, CliError> {
     })
 }
 
-fn map_transport_error(error: reqwest::Error) -> CliError {
+/// Safe, fixed-message transport failure. Never formats the request, its
+/// `Authorization` header, or the bearer into the message.
+pub(crate) fn map_transport_error(error: reqwest::Error) -> CliError {
     if error.is_timeout() {
         CliError::runtime("http_timeout", "HTTP request timed out")
     } else if error.is_connect() {
@@ -1251,6 +1261,33 @@ mod tests {
     use super::*;
     use crate::catalog::{catalog, parse_input_arg};
     use serde_json::json;
+
+    #[test]
+    fn host_header_keeps_only_explicit_ports_and_rejects_bad_base_urls() {
+        assert_eq!(
+            host_header_for("http://127.0.0.1:8080").unwrap(),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(
+            host_header_for("https://example.test/").unwrap(),
+            "example.test"
+        );
+        assert_eq!(host_header_for("http://[::1]:3000").unwrap(), "[::1]:3000");
+        for bad in ["not a url", "file:///tmp/profile"] {
+            assert_eq!(host_header_for(bad).unwrap_err().code(), "invalid_base_url");
+        }
+    }
+
+    #[test]
+    fn request_url_joins_path_and_escapes_query_pairs() {
+        let url = build_url(
+            "http://127.0.0.1:8080/",
+            "/api/v1/tasks",
+            &[("q".to_owned(), "a b&c".to_owned())],
+        )
+        .unwrap();
+        assert_eq!(url.as_str(), "http://127.0.0.1:8080/api/v1/tasks?q=a+b%26c");
+    }
 
     #[test]
     fn connect_timeout_is_not_a_definitive_pre_dispatch_failure() {

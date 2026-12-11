@@ -101,6 +101,20 @@ mod tests {
         assert!(read(profile.path()).is_err());
     }
 
+    #[test]
+    fn malformed_or_non_file_drafts_are_errors_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        for bad in ["not json", ""] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(read(dir.path()).is_err(), "{bad:?}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(read(dir.path()).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_symlinked_draft_is_never_followed() {

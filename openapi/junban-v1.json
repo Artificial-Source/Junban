@@ -15814,12 +15814,22 @@
         "type": "object",
         "required": ["input"],
         "properties": {
+          "expected_as_of_date": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The owner's day (YYYY-MM-DD) the person reviewed the details on. If the owner's day has\nchanged by the time the task is saved, the save is refused instead of re-dated."
+          },
           "input": {
             "type": "string"
           },
+          "project_id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "Project for a task whose text names none, such as the project being viewed."
+          },
           "today_default": {
             "type": "boolean",
-            "description": "An otherwise unscheduled task created from Today belongs on the owner's current day."
+            "description": "A task whose text gives no date belongs on the owner's current day, as on Today."
           }
         },
         "additionalProperties": false

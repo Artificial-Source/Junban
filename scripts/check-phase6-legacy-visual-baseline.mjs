@@ -23,7 +23,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 const AUTHORITY_DIR = path.join(
   REPO_ROOT,
-  "goals/rust-rewrite/evidence/phase-6-legacy-visual-baseline",
+  "docs/rust-rewrite/evidence/phase-6-legacy-visual-baseline",
 );
 const EXPECTED_COMMIT = "5e2b2b5adc865f401843c5030285293c5fabccc5";
 const EXPECTED_RATIO = 0.01;

@@ -50,6 +50,13 @@ mod ai_authority;
 #[path = "tests_api/automatic_backups.rs"]
 mod automatic_backups;
 
+#[path = "tests_api/transfer_admission.rs"]
+mod transfer_admission;
+
+#[path = "tests_api/storage_contention.rs"]
+mod storage_contention;
+pub(crate) use storage_contention::*;
+
 #[path = "tests_api/optional_authority.rs"]
 mod optional_authority;
 
@@ -603,6 +610,66 @@ async fn capture_names_the_project_it_could_not_choose_and_saves_nothing() {
         "matches more than one"
     );
     assert!(list_titles(&context, "").await.is_empty());
+}
+
+#[tokio::test]
+async fn capture_uses_the_project_and_day_the_screen_showed() {
+    let context = TestContext::new();
+    let post = |uri: &str, body: Value| {
+        operation_header(authenticated(Method::POST, uri))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let project = context
+        .request(post(
+            "/api/v1/projects",
+            json!({ "name": "Garden", "color": "#112233" }),
+        ))
+        .await;
+    let project_id = json(project).await["event"]["snapshot"]["project"]["id"].clone();
+    let preview = context
+        .request(post(
+            "/api/v1/parse/quick-entry",
+            json!({ "input": "Water the beds", "include_tokens": true }),
+        ))
+        .await;
+    let today = json(preview).await["as_of_date"].clone();
+    let capture = |extra: Value| {
+        let mut body = json!({ "input": "Water the beds", "today_default": true });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        post("/api/v1/tasks/capture", body)
+    };
+
+    let saved = context
+        .request(capture(
+            json!({ "project_id": project_id, "expected_as_of_date": today }),
+        ))
+        .await;
+    assert_eq!(saved.status(), StatusCode::CREATED);
+    let task = json(saved).await["event"]["snapshot"]["task"].clone();
+    assert_eq!(task["project_id"], project_id);
+    assert_eq!(task["due_date"], today);
+
+    let stale = context
+        .request(capture(json!({ "expected_as_of_date": "2000-01-01" })))
+        .await;
+    assert_eq!(stale.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json(stale).await["error"]["fields"]["expected_as_of_date"],
+        "the owner's day has changed since it was reviewed"
+    );
+    let malformed = context
+        .request(capture(json!({ "project_id": "garden" })))
+        .await;
+    assert_eq!(malformed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json(malformed).await["error"]["fields"]["project_id"],
+        "must be a UUID"
+    );
+    assert_eq!(list_titles(&context, "").await, ["Water the beds"]);
 }
 
 #[tokio::test]
@@ -6262,14 +6329,15 @@ async fn ai_response_post_start_admission_failure_is_durable_failed_sse() {
     let identity =
         crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
     let uri = format!("/api/v1/ai/sessions/{session}/responses");
-    let response = context
-        .request(
-            operation_header_key(authenticated(Method::POST, &uri), &operation)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({"message":"No capacity"}).to_string()))
-                .unwrap(),
-        )
-        .await;
+    let response = request_with_full_storage_after_matching_commit(
+        &context,
+        operation_header_key(authenticated(Method::POST, &uri), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"No capacity"}).to_string()))
+            .unwrap(),
+        move |event| event.operation_id == identity.finish_operation_id,
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let envelopes = ai_sse_envelopes(&response_bytes(response).await);
     assert_eq!(envelopes.last().unwrap()["type"], "run_failed");
@@ -6309,6 +6377,31 @@ async fn ai_response_post_start_admission_failure_is_durable_failed_sse() {
         "run_failed"
     );
     assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+    let blocked = OperationId::new();
+    let request = operation_header_key(authenticated(Method::POST, &uri), &blocked.to_string())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"message":"Saved before admission"}).to_string(),
+        ))
+        .unwrap();
+    let response = request_with_full_storage_after_commit(&context, request).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(response).await["error"]["code"],
+        "ai_response_incomplete"
+    );
+    let saved = crate::ai_identity::AiResponseIdentity::derive(blocked);
+    assert_eq!(
+        context
+            .state
+            .service
+            .get_ai_message(saved.user_message_id)
+            .await
+            .unwrap()
+            .content
+            .text,
+        "Saved before admission"
+    );
     drop(guards);
 }
 
@@ -6327,20 +6420,20 @@ async fn ai_response_preflight_boundaries_reconcile_without_provider_egress() {
         let identity =
             crate::ai_identity::AiResponseIdentity::derive(OperationId::parse(&operation).unwrap());
         seed_ai_response_preflight(&context, session_id, identity, stage).await;
-        let response = context
-            .request(
-                operation_header_key(
-                    authenticated(
-                        Method::POST,
-                        &format!("/api/v1/ai/sessions/{session}/responses"),
-                    ),
-                    &operation,
-                )
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({"message":"Recover me"}).to_string()))
-                .unwrap(),
+        let response = request_with_full_storage_after_commit(
+            &context,
+            operation_header_key(
+                authenticated(
+                    Method::POST,
+                    &format!("/api/v1/ai/sessions/{session}/responses"),
+                ),
+                &operation,
             )
-            .await;
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"message":"Recover me"}).to_string()))
+            .unwrap(),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK, "stage {stage}");
         let envelopes = ai_sse_envelopes(&response_bytes(response).await);
         assert_eq!(envelopes.last().unwrap()["type"], "run_cancelled");
@@ -6366,6 +6459,75 @@ async fn ai_response_preflight_boundaries_reconcile_without_provider_egress() {
         );
     }
     assert!(!context.state.ai_runtime().has_runtime());
+    assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
+}
+
+#[tokio::test]
+async fn terminal_ai_response_replays_when_renewing_the_user_receipt_fills_storage() {
+    let context = TestContext::new();
+    let created = mutate_json(
+        &context,
+        Method::POST,
+        "/api/v1/ai/sessions",
+        json!({"title":"Old turn"}),
+        None,
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let session =
+        junban_domain::AiSessionId::parse(json(created).await["session"]["id"].as_str().unwrap())
+            .unwrap();
+    let operation = OperationId::new();
+    let identity = crate::ai_identity::AiResponseIdentity::derive(operation);
+    // A terminal conversation can outlive its user-message receipt. Leave the rows but
+    // seed under another receipt rather than aging the profile or changing its clock.
+    seed_ai_response_preflight(
+        &context,
+        session,
+        crate::ai_identity::AiResponseIdentity {
+            user_message_operation_id: OperationId::new(),
+            ..identity
+        },
+        3,
+    )
+    .await;
+    context
+        .state
+        .service
+        .finish_ai_response(
+            identity.finish_operation_id,
+            junban_app::FinishAiResponseRequest {
+                assistant_message_id: identity.assistant_message_id,
+                session_id: session,
+                turn_id: identity.turn_id,
+                run_id: identity.run_id,
+                generation: 1,
+                message_status: junban_domain::AiMessageStatus::Completed,
+                content: junban_domain::AiMessageContent::text("Original answer").unwrap(),
+                run_phase: junban_domain::AiRunPhase::Completed,
+                dispatch_operation_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let response = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(
+            authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/sessions/{session}/responses"),
+            ),
+            &operation.to_string(),
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"message":"Recover me"}).to_string()))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let events = ai_sse_envelopes(&response_bytes(response).await);
+    assert_eq!(events[1]["payload"]["text"], "Original answer");
+    assert_eq!(events.last().unwrap()["type"], "run_completed");
     assert_eq!(context.state.ai_provider_client_construct_calls(), 0);
 }
 
@@ -6886,14 +7048,14 @@ async fn ai_completed_replay_is_exact_after_restart_without_runtime_or_provider_
     let operation = Uuid::now_v7().to_string();
     let uri = format!("/api/v1/ai/sessions/{session_id}/responses");
     let body = json!({"message":"Persist this"}).to_string();
-    let response = context
-        .request(
-            operation_header_key(authenticated(Method::POST, &uri), &operation)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(body.clone()))
-                .unwrap(),
-        )
-        .await;
+    let response = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(authenticated(Method::POST, &uri), &operation)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.clone()))
+            .unwrap(),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let completed = ai_sse_envelopes(&response_bytes(response).await);
     assert_eq!(completed.last().unwrap()["type"], "run_completed");
@@ -7258,7 +7420,7 @@ async fn ai_operator_config_credentials_and_loopback_discovery_are_lazy_and_reda
         )
         .await;
     assert_eq!(replay.status(), StatusCode::OK);
-    assert_eq!(json(replay).await["credential"]["id"], credential_id);
+    assert_eq!(json(replay).await, credential);
 
     let connection =
         rusqlite::Connection::open(context.directory.join("profile").join("junban.sqlite3"))
@@ -7332,6 +7494,23 @@ async fn ai_operator_config_credentials_and_loopback_discovery_are_lazy_and_reda
         .await;
     assert_eq!(cleared.status(), StatusCode::OK);
     assert!(json(cleared).await["credential"].is_null());
+
+    let retired = context
+        .request(
+            operation_header_key(
+                authenticated(Method::PUT, "/api/v1/ai/credentials/ai_provider"),
+                &credential_operation,
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(credential_body.to_string()))
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(retired.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(retired).await["error"]["code"],
+        "credential_unavailable"
+    );
 
     let deleted = context
         .request(
@@ -8413,14 +8592,14 @@ async fn malformed_and_oversize_ai_credentials_never_publish_secret() {
 async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
     let context = TestContext::new();
 
-    let created = context
-        .request(
-            operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({"title":"Alpha"}).to_string()))
-                .unwrap(),
-        )
-        .await;
+    let created = request_with_full_storage_after_commit(
+        &context,
+        operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"title":"Alpha"}).to_string()))
+            .unwrap(),
+    )
+    .await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let created_body = json(created).await;
     let session_id = created_body["session"]["id"].as_str().unwrap().to_owned();
@@ -8464,17 +8643,17 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
     assert_eq!(second_body["session"]["id"], retry_id);
     assert_eq!(second_body["event"], first_body["event"]);
 
-    let renamed = context
-        .request(
-            operation_header(authenticated(
-                Method::PATCH,
-                &format!("/api/v1/ai/sessions/{session_id}"),
-            ))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"title":"Alpha renamed"}).to_string()))
-            .unwrap(),
-        )
-        .await;
+    let renamed = request_with_full_storage_after_commit(
+        &context,
+        operation_header(authenticated(
+            Method::PATCH,
+            &format!("/api/v1/ai/sessions/{session_id}"),
+        ))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"title":"Alpha renamed"}).to_string()))
+        .unwrap(),
+    )
+    .await;
     assert_eq!(renamed.status(), StatusCode::OK);
     assert_eq!(json(renamed).await["session"]["title"], "Alpha renamed");
 
@@ -8561,33 +8740,50 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
             .is_empty()
     );
 
-    let cleared = context
-        .request(
-            operation_header(authenticated(
-                Method::POST,
-                &format!("/api/v1/ai/sessions/{session_id}/clear"),
-            ))
-            .body(Body::empty())
-            .unwrap(),
+    context
+        .state
+        .service
+        .upsert_ai_message(
+            OperationId::parse(&Uuid::new_v4().to_string()).unwrap(),
+            junban_app::UpsertAiMessageRequest {
+                message_id: junban_domain::AiMessageId::new(),
+                session_id: junban_domain::AiSessionId::parse(&session_id).unwrap(),
+                turn_id: junban_domain::AiTurnId::new(),
+                role: junban_domain::AiMessageRole::User,
+                status: junban_domain::AiMessageStatus::Completed,
+                content: junban_domain::AiMessageContent::text("clear me").unwrap(),
+            },
         )
-        .await;
+        .await
+        .unwrap();
+    let cleared = request_with_full_storage_after_commit(
+        &context,
+        operation_header(authenticated(
+            Method::POST,
+            &format!("/api/v1/ai/sessions/{session_id}/clear"),
+        ))
+        .body(Body::empty())
+        .unwrap(),
+    )
+    .await;
     assert_eq!(cleared.status(), StatusCode::OK);
     let cleared_body = json(cleared).await;
     assert_eq!(cleared_body["session"]["message_count"], 0);
+    assert_eq!(cleared_body["session"]["content_bytes"], 0);
+    assert!(cleared_body["session"]["last_message_at"].is_null());
     assert!(cleared_body["event"]["snapshot"].is_null());
 
     let memory_op = Uuid::now_v7().to_string();
-    let memory_created = context
-        .request(
-            operation_header_key(
-                authenticated(Method::POST, "/api/v1/ai/memories"),
-                &memory_op,
-            )
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"content":"remember this"}).to_string()))
-            .unwrap(),
+    let create_memory = || {
+        operation_header_key(
+            authenticated(Method::POST, "/api/v1/ai/memories"),
+            &memory_op,
         )
-        .await;
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"content":"remember this"}).to_string()))
+        .unwrap()
+    };
+    let memory_created = request_with_full_storage_after_commit(&context, create_memory()).await;
     assert_eq!(memory_created.status(), StatusCode::CREATED);
     let memory_body = json(memory_created).await;
     let memory_id = memory_body["memory"]["id"].as_str().unwrap().to_owned();
@@ -8595,38 +8791,29 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
     assert!(memory_body["event"]["snapshot"].is_null());
     assert!(!memory_body["event"].to_string().contains("remember this"));
 
-    let memory_retry = context
-        .request(
-            operation_header_key(
-                authenticated(Method::POST, "/api/v1/ai/memories"),
-                &memory_op,
-            )
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"content":"remember this"}).to_string()))
-            .unwrap(),
-        )
-        .await;
-    assert_eq!(memory_retry.status(), StatusCode::CREATED);
-    let memory_retry_body = json(memory_retry).await;
-    assert_eq!(memory_retry_body["memory"]["id"], memory_id);
-    assert_eq!(memory_retry_body["event"], memory_body["event"]);
-
-    let memory_patched = context
-        .request(
-            operation_header(authenticated(
-                Method::PATCH,
-                &format!("/api/v1/ai/memories/{memory_id}"),
-            ))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"content":"updated memory"}).to_string()))
-            .unwrap(),
-        )
-        .await;
+    let memory_patched = request_with_full_storage_after_commit(
+        &context,
+        operation_header(authenticated(
+            Method::PATCH,
+            &format!("/api/v1/ai/memories/{memory_id}"),
+        ))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"content":"updated memory"}).to_string()))
+        .unwrap(),
+    )
+    .await;
     assert_eq!(memory_patched.status(), StatusCode::OK);
     assert_eq!(
         json(memory_patched).await["memory"]["content"],
         "updated memory"
     );
+
+    let memory_retry = context.request(create_memory()).await;
+    assert_eq!(memory_retry.status(), StatusCode::CREATED);
+    let retried = json(memory_retry).await;
+    assert_eq!(retried["memory"]["id"], memory_id);
+    assert_eq!(retried["memory"]["content"], "updated memory");
+    assert_eq!(retried["event"], memory_body["event"]);
 
     // Seed more memories for paging and cross-kind cursor rejection.
     for index in 0..2 {
@@ -8718,6 +8905,8 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
         json(deleted_memory).await["event"]["event_type"],
         "ai.memory.deleted"
     );
+    let deleted_retry = context.request(create_memory()).await;
+    assert_eq!(deleted_retry.status(), StatusCode::NOT_FOUND);
 
     let deleted_session = context
         .request(
@@ -8745,11 +8934,10 @@ async fn ai_session_and_memory_operator_crud_cursors_clear_and_exact_retry() {
 }
 
 #[tokio::test]
-async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
+async fn ai_session_create_and_rename_serialize_with_delete() {
     // P6-API-001: committed create/rename must not race a concurrent delete into a false 404.
     let context = TestContext::new();
 
-    // --- create holds ai_reconfigure through post-commit fetch ---
     context.state.test_hooks.ai_reconfigure.arm();
     let app = context.app.clone();
     let create_request = operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
@@ -8790,7 +8978,7 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
             .get_ai_session(junban_domain::AiSessionId::parse(&session_id).unwrap())
             .await
             .is_ok(),
-        "delete must not interleave between create commit and canonical fetch"
+        "delete must wait until create releases its permit"
     );
 
     context.state.test_hooks.ai_reconfigure.release();
@@ -8811,7 +8999,6 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
             .is_err()
     );
 
-    // --- rename holds the same permit through post-commit fetch ---
     let seeded = context
         .request(
             operation_header(authenticated(Method::POST, "/api/v1/ai/sessions"))
@@ -8857,7 +9044,7 @@ async fn ai_session_create_and_rename_serialize_through_canonical_fetch() {
             .get_ai_session(junban_domain::AiSessionId::parse(&rename_id).unwrap())
             .await
             .is_ok(),
-        "delete must not interleave between rename commit and canonical fetch"
+        "delete must wait until rename releases its permit"
     );
 
     context.state.test_hooks.ai_reconfigure.release();
@@ -9320,6 +9507,78 @@ async fn install_command_plugin(context: &TestContext) -> junban_app::InstalledP
         .unwrap()
 }
 
+#[cfg(feature = "plugin-sdk")]
+#[tokio::test]
+async fn plugin_route_contention_preserves_install_disable_and_uninstall_receipts() {
+    let context = TestContext::new();
+    let (_, entry) = get_json(
+        &context,
+        "/api/v1/plugins/registry/automation?version=0.1.0",
+    )
+    .await;
+    let install_key = new_id();
+    let install = || {
+        operation_header_key(authenticated(Method::POST, "/api/v1/plugins/registry/automation/install"), &install_key)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"version":entry["version"], "expected_package_sha256": entry["package_sha256"], "replace_existing":false}).to_string())).unwrap()
+    };
+    let partial = request_with_full_storage_after_commit(&context, install()).await;
+    assert_eq!(partial.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let partial = json(partial).await;
+    assert_eq!(partial["error"]["code"], "plugin_runtime_unavailable");
+    assert!(
+        partial["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("was saved")
+    );
+    let replay = context.request(install()).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(json(replay).await["event"]["operation_id"], install_key);
+
+    let id = junban_plugin_sdk::PluginId::parse("automation").unwrap();
+    context
+        .state
+        .service
+        .set_plugin_desired_enabled(OperationId::new(), id.clone(), true, Timestamp::now())
+        .await
+        .unwrap();
+    for (method, path, event) in [
+        (
+            Method::POST,
+            "/api/v1/plugins/automation/disable",
+            EventType::PLUGIN_DISABLED,
+        ),
+        (
+            Method::DELETE,
+            "/api/v1/plugins/automation",
+            EventType::PLUGIN_UNINSTALLED,
+        ),
+    ] {
+        let key = new_id();
+        let request = || {
+            operation_header_key(authenticated(method.clone(), path), &key)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let removed = request_with_full_storage_after_matching_commit(
+            &context,
+            request(),
+            move |committed| committed.event_type.as_str() == event,
+        )
+        .await;
+        assert_eq!(removed.status(), StatusCode::OK);
+        let receipt = json(removed).await;
+        assert_eq!(receipt["event"]["event_type"], event);
+        assert_eq!(receipt["event"]["operation_id"], key);
+        assert_eq!(json(context.request(request()).await).await, receipt);
+    }
+    assert!(matches!(
+        context.state.service.get_installed_plugin(id).await,
+        Err(AppError::NotFound)
+    ));
+}
+
 #[cfg(all(feature = "plugin-sdk", unix))]
 fn install_test_plugin_host_sibling() {
     let current = env::current_exe().expect("server test executable");
@@ -9415,7 +9674,7 @@ async fn install_enabled_pomodoro_plugin(context: &TestContext) -> u64 {
 async fn plugin_worker_retries_a_due_plugin_without_an_unrelated_event() {
     let context = TestContext::new();
     install_enabled_pomodoro_plugin(&context).await;
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
     // Reopen-shaped persisted state: a prior activation failed and its
     // deadline elapsed with no clients and no more task mutations.
     let due = Timestamp::now()
@@ -9434,7 +9693,7 @@ async fn plugin_worker_retries_a_due_plugin_without_an_unrelated_event() {
     let retry = context
         .state
         .plugin_runtime
-        .next_reconcile_retry_at()
+        .next_reconcile_retry_at(None)
         .await
         .unwrap();
     assert_eq!(retry, Some(due));
@@ -9449,7 +9708,7 @@ async fn plugin_worker_retries_a_due_plugin_without_an_unrelated_event() {
     let (_, plugin) = get_json(&context, "/api/v1/plugins/pomodoro").await;
     assert_eq!(plugin["runtime_state"], "active");
     assert!(plugin["next_retry_at"].is_null());
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
 }
 
 #[cfg(all(feature = "plugin-sdk", unix))]
@@ -9685,7 +9944,7 @@ async fn core_requests_run_while_plugin_startup_is_pending() {
     assert!(!startup.is_finished());
     drop(gate);
     startup.await.unwrap();
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
 }
 
 #[cfg(feature = "plugin-sdk")]
@@ -9697,7 +9956,7 @@ async fn dormant_plugin_startup_owns_no_event_worker_and_shutdown_remains_empty(
     assert!(!context.state.plugin_event_worker_is_running());
     assert_eq!(context.state.plugin_event_worker_starts(), 0);
 
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
     assert!(!context.state.plugin_event_worker_is_running());
 }
 
@@ -9768,7 +10027,7 @@ async fn first_enable_route_lazily_starts_one_durable_event_worker() {
     assert!(context.state.plugin_event_worker_is_running());
     assert_eq!(context.state.plugin_event_worker_starts(), starts);
 
-    context.state.shutdown_plugin_runtime().await;
+    context.state.shutdown_plugin_runtime().await.unwrap();
     assert!(!context.state.plugin_event_worker_is_running());
     assert_eq!(context.state.plugin_event_worker_starts(), starts);
 }
@@ -10480,7 +10739,7 @@ async fn durable_dispatch_finish_wins_queued_cancel_and_emits_one_exact_bounded_
         )
         .await
         .unwrap();
-    let session_id = junban_domain::AiSessionId::parse(&session.event.primary.unwrap().id).unwrap();
+    let session_id = session.resource.unwrap().id;
     let turn_id = junban_domain::AiTurnId::new();
     let assistant_message_id = junban_domain::AiMessageId::new();
     let run_id = junban_domain::AiRunId::new();
@@ -11202,6 +11461,15 @@ async fn ai_response_executes_read_tool_and_continues_with_exact_registry() {
 
 #[tokio::test]
 async fn ai_mutation_approval_dispatches_detached_and_terminalizes_exactly_once() {
+    assert_approval_under_contention(false).await;
+}
+
+#[tokio::test]
+async fn ai_approval_saved_before_dispatch_reports_partial_completion() {
+    assert_approval_under_contention(true).await;
+}
+
+async fn assert_approval_under_contention(block_after_approval: bool) {
     use tokio::net::TcpListener;
 
     let context = TestContext::new();
@@ -11271,19 +11539,41 @@ async fn ai_mutation_approval_dispatches_detached_and_terminalizes_exactly_once(
     let action_hash = proposal["payload"]["action_hash"].as_str().unwrap();
     let decision_operation = Uuid::now_v7().to_string();
     let decision_body = json!({"action_hash":action_hash}).to_string();
-    let approved = context
-        .request(
-            operation_header_key(
-                authenticated(
-                    Method::POST,
-                    &format!("/api/v1/ai/approvals/{approval_id}/approve"),
-                ),
-                &decision_operation,
-            )
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(decision_body.clone()))
-            .unwrap(),
-        )
+    let request = operation_header_key(
+        authenticated(
+            Method::POST,
+            &format!("/api/v1/ai/approvals/{approval_id}/approve"),
+        ),
+        &decision_operation,
+    )
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(decision_body.clone()))
+    .unwrap();
+    let approval_key = junban_domain::AiApprovalId::parse(approval_id).unwrap();
+    if block_after_approval {
+        let partial = request_with_full_storage_after_commit(&context, request).await;
+        assert_eq!(partial.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            json(partial).await["error"]["code"],
+            "ai_approval_incomplete"
+        );
+        let durable = context
+            .state
+            .service
+            .get_ai_approval(approval_key)
+            .await
+            .unwrap();
+        assert_eq!(durable.status, junban_domain::AiApprovalStatus::Approved);
+        assert!(durable.operation_id.is_none(), "dispatch was not consumed");
+        fixture.await.unwrap();
+        return;
+    }
+    let finish =
+        crate::ai_identity::AiApprovalDecisionIdentity::derive(approval_key).finish_operation_id;
+    let approved =
+        request_with_full_storage_after_matching_commit(&context, request, move |event| {
+            event.operation_id == finish
+        })
         .await;
     assert_eq!(approved.status(), StatusCode::OK);
     let approved_json = json(approved).await;
@@ -11696,22 +11986,24 @@ async fn rejected_ai_mutation_returns_stable_result_and_continues_provider_loop(
     let action_hash = proposal["payload"]["action_hash"].as_str().unwrap();
     let reject_operation = Uuid::new_v4().to_string();
     let reject_body = json!({"action_hash":action_hash}).to_string();
-    let rejected = context
-        .request(
-            operation_header_key(
-                authenticated(
-                    Method::POST,
-                    &format!("/api/v1/ai/approvals/{approval_id}/reject"),
-                ),
-                &reject_operation,
-            )
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(reject_body.clone()))
-            .unwrap(),
+    let rejected = request_with_full_storage_after_commit(
+        &context,
+        operation_header_key(
+            authenticated(
+                Method::POST,
+                &format!("/api/v1/ai/approvals/{approval_id}/reject"),
+            ),
+            &reject_operation,
         )
-        .await;
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(reject_body.clone()))
+        .unwrap(),
+    )
+    .await;
     assert_eq!(rejected.status(), StatusCode::OK);
     let rejected_json = json(rejected).await;
+    assert_eq!(rejected_json["approval"]["status"], "rejected");
+    assert_eq!(rejected_json["run"]["state"], "running");
     assert_eq!(rejected_json["result"]["data"]["code"], "tool_rejected");
     streamed.extend_from_slice(&body.collect().await.unwrap().to_bytes());
     let envelopes = ai_sse_envelopes(&streamed);

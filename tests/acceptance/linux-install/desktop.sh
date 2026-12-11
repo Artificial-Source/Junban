@@ -20,9 +20,9 @@ bwrap --die-with-parent --unshare-user --uid 0 --gid 0 --unshare-pid --unshare-i
     --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --ro-bind "$work/apt.conf" /tmp/apt.conf \
     --ro-bind "$deb" /tmp/Junban.deb --ro-bind "$repo" /tmp/checkout --chdir /tmp/checkout \
     --setenv TMPDIR /tmp --setenv APT_CONFIG /tmp/apt.conf --setenv DEBIAN_FRONTEND noninteractive -- /bin/sh -ec '
-        ./install.sh --desktop /tmp/Junban.deb
+        ./scripts/linux-install/install.sh --desktop /tmp/Junban.deb
         dpkg-query -W -f="\${Status}\n" junban | grep -Fx "install ok installed"
         test -x /mnt/usr/bin/junban-desktop
-        printf "y\n" | ./uninstall.sh --desktop
+        printf "y\n" | ./scripts/linux-install/uninstall.sh --desktop
         test ! -e /mnt/usr/bin/junban-desktop
     '

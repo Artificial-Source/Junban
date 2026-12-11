@@ -163,21 +163,6 @@ export type SettingDeclaration = {
   schema: SettingSchema;
 };
 
-export type PluginGrant = {
-  packageGeneration: number;
-  permissionHash: string;
-  permission: PluginPermission;
-  grantedAt: string;
-};
-
-export type PublisherTrust = {
-  keyId: string;
-  publicKeyBase64: string;
-  status: string;
-  trustedAt: string;
-  revokedAt: string | null;
-};
-
 export type PluginMutationResult = {
   eventType: string;
   revision: number;

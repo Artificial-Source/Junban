@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { X } from "lucide-react";
 import { primaryButtonClass } from "../views/settings/settingsHelpers";
 import { getSettings, hasStoredToken, setDesktopToken } from "../api/client";
+import { BUSY_NOT_SAVED, isBusy } from "../hooks/useMutations";
 import { applyAppearance } from "../themes/manager";
 import { desktop, isDesktop } from "./bridge";
 import { captureSubmission, type CaptureSubmission } from "./captureSubmission";
@@ -125,7 +126,11 @@ export function CaptureWindow() {
       }
       await hide();
     } catch (err) {
-      const message = err instanceof Error ? err.message : "The task could not be saved.";
+      const message = isBusy(err)
+        ? BUSY_NOT_SAVED
+        : err instanceof Error
+          ? err.message
+          : "The task could not be saved.";
       const locked = attempt.current?.mustRetry() ?? false;
       setError({
         locked,

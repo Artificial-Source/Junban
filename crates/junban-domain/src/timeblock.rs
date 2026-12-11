@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     EntityName, HexColor, ProjectId, RecurrenceRule, TaskId, TimeBlockId, TimeSlotId, TimeZoneName,
-    ValidationError,
+    ValidationError, planning::validate_inclusive_date_range,
 };
 
 /// Maximum tasks linked to one time slot.
@@ -343,28 +343,7 @@ impl OrderedSlotMembership {
 
 /// Validate an inclusive civil date range for timeblocking reads.
 pub fn validate_timeblock_date_range(from: Date, to: Date) -> Result<(), ValidationError> {
-    if to < from {
-        return Err(ValidationError::Invalid {
-            field: "range",
-            reason: "to must be on or after from",
-        });
-    }
-    let span_days = from
-        .until(to)
-        .map_err(|_| ValidationError::Invalid {
-            field: "range",
-            reason: "date range is not representable",
-        })?
-        .get_days();
-    let inclusive = i64::from(span_days).saturating_add(1);
-    if inclusive > MAX_TIMEBLOCK_RANGE_DAYS {
-        return Err(ValidationError::TooMany {
-            field: "range_days",
-            count: usize::try_from(inclusive).unwrap_or(usize::MAX),
-            max: usize::try_from(MAX_TIMEBLOCK_RANGE_DAYS).unwrap_or(usize::MAX),
-        });
-    }
-    Ok(())
+    validate_inclusive_date_range(from, to, MAX_TIMEBLOCK_RANGE_DAYS)
 }
 
 /// Prior complete civil days examined by automatic replan: `[today - lookback, yesterday]`.
@@ -512,6 +491,26 @@ mod tests {
             })
         ));
         assert!(validate_timeblock_date_range(over, from).is_err());
+    }
+
+    #[test]
+    fn range_errors_name_the_field_and_the_timeblock_bound() {
+        let from = date(2026, 3, 1);
+        assert_eq!(
+            validate_timeblock_date_range(from.checked_add(1.day()).unwrap(), from),
+            Err(ValidationError::Invalid {
+                field: "range",
+                reason: "to must be on or after from",
+            })
+        );
+        assert_eq!(
+            validate_timeblock_date_range(from, from.checked_add(42.days()).unwrap()),
+            Err(ValidationError::TooMany {
+                field: "range_days",
+                count: 43,
+                max: 42,
+            })
+        );
     }
 
     #[test]

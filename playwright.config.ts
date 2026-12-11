@@ -1,5 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// Keep staged expectations out of both the source tree and the failure artifacts.
+const immutableScreenshotPath =
+  "target/playwright-snapshots/{projectName}/{testFilePath}/{arg}{-platform}{ext}";
+
 /** Production scenarios use dist; visual and offline fixture scenarios opt into target/qa-web. */
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -71,6 +75,7 @@ export default defineConfig({
     {
       name: "visual-phase-6",
       testMatch: /visual-phase-6\.spec\.ts/,
+      expect: { toHaveScreenshot: { pathTemplate: immutableScreenshotPath } },
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1440, height: 900 },
@@ -81,6 +86,7 @@ export default defineConfig({
     {
       name: "visual-phase-7",
       testMatch: /visual-phase-7\.spec\.ts/,
+      expect: { toHaveScreenshot: { pathTemplate: immutableScreenshotPath } },
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1280, height: 900 },

@@ -754,9 +754,18 @@ pub async fn create_task(
 #[serde(deny_unknown_fields)]
 pub struct CaptureTaskRequest {
     pub input: String,
-    /// An otherwise unscheduled task created from Today belongs on the owner's current day.
+    /// A task whose text gives no date belongs on the owner's current day, as on Today.
     #[serde(default)]
     pub today_default: bool,
+    /// Project for a task whose text names none, such as the project being viewed.
+    #[schema(value_type = Option<String>, format = Uuid, nullable = true)]
+    #[serde(default)]
+    pub project_id: Option<String>,
+    /// The owner's day (YYYY-MM-DD) the person reviewed the details on. If the owner's day has
+    /// changed by the time the task is saved, the save is refused instead of re-dated.
+    #[schema(value_type = Option<String>, format = Date, nullable = true)]
+    #[serde(default)]
+    pub expected_as_of_date: Option<Date>,
 }
 
 #[utoipa::path(
@@ -782,9 +791,19 @@ pub async fn capture_task(
 ) -> Result<(StatusCode, Json<MutationResponse>), ApiError> {
     let op = operation_id(&headers, &request_id)?;
     let payload = extract_json(payload, &request_id)?;
+    let project_id = payload
+        .project_id
+        .map(|id| ProjectId::parse(&id))
+        .transpose()
+        .map_err(|e| validation_error(e, &request_id))?;
+    let defaults = junban_app::CaptureDefaults {
+        today_default: payload.today_default,
+        project_id,
+        expected_as_of_date: payload.expected_as_of_date,
+    };
     let receipt = state
         .service
-        .capture_task(op, payload.input, payload.today_default)
+        .capture_task(op, payload.input, defaults)
         .await
         .map_err(|e| ApiError::from_app(e, &request_id))?;
     Ok((StatusCode::CREATED, Json(receipt.into())))
@@ -3878,9 +3897,8 @@ async fn prepare_backup_response(
         ));
     }
     let permit = staged_artifact_permit(state, request_id).await?;
-    let staged = state
-        .service
-        .create_backup()
+    let (staged, permit) = state
+        .create_staged_backup(permit)
         .await
         .map_err(|error| ApiError::from_app(error, request_id))?;
     let download = StagedDownload::open(staged, permit).await.map_err(|_| {

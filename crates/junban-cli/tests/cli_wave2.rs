@@ -353,6 +353,67 @@ fn replan_delete_requires_confirmation_but_move_does_not() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[tokio::test]
+async fn busy_refusal_only_describes_the_attempt_that_was_refused() {
+    let root = unique_temp("busy-replay");
+    let credential = root.join("agent.token");
+    fs::write(&credential, "fixture-bearer\n").unwrap();
+    let (listener, url) = fake_listener();
+    let server = tokio::spawn(async move {
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        accept_health(&listener).await;
+        let mut keys = Vec::new();
+        for code in ["storage_unavailable", "storage_busy", "storage_busy"] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_http_request(&mut socket).await;
+            let key = String::from_utf8_lossy(&request)
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("idempotency-key"))
+                .expect("a mutation must carry its operation ID")
+                .1
+                .trim()
+                .to_owned();
+            keys.push(key);
+            let body =
+                json!({"error": {"code": code, "message": code, "retryable": true}}).to_string();
+            write_chunked_json(
+                &mut socket,
+                "503 Service Unavailable",
+                &body,
+                body.len(),
+                false,
+            )
+            .await;
+        }
+        keys
+    });
+    let mut session = junban_cli::Session::connect(junban_cli::TargetOptions {
+        server: Some(url),
+        credential_file: Some(credential),
+        profile_dir: root.join("unused-profile"),
+    })
+    .await
+    .unwrap();
+    for expected in ["storage_unavailable", "storage_busy"] {
+        let error = session
+            .call_tool("create_task", json!({"title": "Pick up bread"}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), expected);
+    }
+    let keys = server.await.unwrap();
+    assert_eq!(
+        keys[0], keys[1],
+        "reconciliation must keep the operation ID"
+    );
+    assert_ne!(
+        keys[1], keys[2],
+        "a new submission is a different operation"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn chunked_catalog_success_and_error_bodies_enforce_exact_limits() {
     let root = unique_temp("chunked-catalog");

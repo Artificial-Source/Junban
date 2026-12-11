@@ -63,23 +63,9 @@ pub fn require_confirm(flag: bool, expected: &str) -> Result<(), CliError> {
     }
 }
 
-pub fn object_from_pairs(pairs: impl IntoIterator<Item = (String, Value)>) -> Value {
-    let mut map = Map::new();
-    for (key, value) in pairs {
-        map.insert(key, value);
-    }
-    Value::Object(map)
-}
-
 pub fn insert_opt_str(map: &mut Map<String, Value>, key: &str, value: Option<String>) {
     if let Some(value) = value {
         map.insert(key.to_owned(), Value::String(value));
-    }
-}
-
-pub fn insert_opt_bool(map: &mut Map<String, Value>, key: &str, value: Option<bool>) {
-    if let Some(value) = value {
-        map.insert(key.to_owned(), Value::Bool(value));
     }
 }
 

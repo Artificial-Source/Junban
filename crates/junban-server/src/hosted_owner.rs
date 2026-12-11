@@ -271,6 +271,7 @@ impl HostedOwner {
                     state.begin_ai_shutdown();
                     shutdown.cancel();
                     state.wait_for_restore().await;
+                    state.join_manual_backup().await;
                     // A disconnected admin request may still own its blocking write.
                     // Keep discovery and the profile lock through that publication.
                     drop(state.admin_writer.lock().await);
@@ -295,7 +296,9 @@ impl HostedOwner {
                         {
                             tracing::warn!("optional plugin startup task ended unexpectedly");
                         }
-                        state.shutdown_plugin_runtime().await;
+                        if state.shutdown_plugin_runtime().await.is_err() {
+                            tracing::warn!("plugin graph did not shut down cleanly");
+                        }
                     }
                     if let Some(participant) = automatic_backups {
                         participant.stop().await;

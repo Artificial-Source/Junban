@@ -120,9 +120,6 @@ export type LocalVoiceResponse =
       readonly message: string;
     };
 
-export type LocalVoiceRequestType = LocalVoiceRequest["type"];
-export type LocalVoiceResponseType = LocalVoiceResponse["type"];
-
 const REQUEST_TYPES = new Set<string>(["ping", "load", "transcribe", "synthesize", "dispose"]);
 const RESPONSE_TYPES = new Set<string>([
   "pong",

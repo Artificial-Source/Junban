@@ -20,9 +20,7 @@ use crate::bounds::{MAX_PROVIDER_ERROR_BODY_BYTES, MAX_PROVIDER_RESPONSE_BYTES};
 use crate::cancel::RunCancel;
 use crate::error::{ProviderError, extract_vendor_code};
 use crate::ids::ProviderKind;
-use crate::normalize::{
-    FrameNormalizer, NormalizedProviderFrame, normalize_openai_compatible_data,
-};
+use crate::normalize::{FrameNormalizer, NormalizedProviderFrame};
 use crate::retry::parse_retry_after;
 use crate::sse::SseDecoder;
 use crate::stream::NormalizedStreamEvent;
@@ -424,10 +422,4 @@ impl ScrubSecretOpt for ProviderError {
             _ => self,
         }
     }
-}
-
-/// Compatibility helper retained for Wave 0 tests that call the pure normalizer.
-#[allow(dead_code)]
-fn normalize_one(data: &str) -> Result<NormalizedProviderFrame, ProviderError> {
-    normalize_openai_compatible_data(data)
 }

@@ -308,6 +308,20 @@ pub(super) async fn restore_automatic_backup(
                 &request_id,
             ));
         }
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            return Err(validation_error(
+                junban_domain::ValidationError::Invalid {
+                    field: "backup",
+                    reason: "invalid or unsupported backup artifact",
+                },
+                &request_id,
+            ));
+        }
         Err(_) => return Err(automatic_backup_unreadable(&request_id)),
     };
     run_restore(state, upload, permits, request_id).await
@@ -356,17 +370,36 @@ async fn restore_owned_profile(
         .prepare_restore(upload)
         .await
         .map_err(|error| ApiError::from_app(error, request_id))?;
+    #[cfg(test)]
+    {
+        let checkpoint = state.test_hooks.restore_validated.lock().unwrap().take();
+        if let Some(checkpoint) = checkpoint {
+            checkpoint.reached.notify_one();
+            checkpoint.release.notified().await;
+        }
+    }
+    // Reserve capacity, not the worker itself: already-admitted work can finish during
+    // the drain, and the replacement is not sent unless all cutover preconditions pass.
+    let cutover = state
+        .service
+        .reserve_restore(candidate)
+        .await
+        .map_err(|error| ApiError::from_app(error, request_id))?;
 
     let gate = state.maintenance();
     if gate.recovery_mode() {
         // The normal owner and SQLite worker remain lock-retaining after a catastrophic
         // rollback. Reuse only their validated restore primitive; every other application
         // route remains closed by maintenance_guard until this process restarts.
-        return match state.service.restore_backup(candidate).await {
+        return match cutover.await {
             Ok(()) => Ok(Json(RestoreResponse {
                 restart_required: true,
             })),
-            Err(error) => Err(restore_failure_after_quiescence(gate, error, request_id)),
+            Err(error) => Err(restore_failure_after_quiescence(
+                gate,
+                error.into(),
+                request_id,
+            )),
         };
     }
     if !gate.enter_maintenance() {
@@ -396,7 +429,13 @@ async fn restore_owned_profile(
     }
 
     #[cfg(feature = "plugin-sdk")]
-    state.shutdown_plugin_runtime().await;
+    state.shutdown_plugin_runtime().await.map_err(|_| ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "maintenance_plugin_unavailable",
+        "restore stopped before replacing the workspace because plugins could not shut down cleanly; restart Junban before trying again",
+        false,
+        request_id,
+    ))?;
 
     if !state
         .quiesce_streams(deadline.saturating_duration_since(tokio::time::Instant::now()))
@@ -425,11 +464,15 @@ async fn restore_owned_profile(
     }
 
     state.stop_reminder_coordinator().await;
-    match state.service.restore_backup(candidate).await {
+    match cutover.await {
         Ok(()) => Ok(Json(RestoreResponse {
             restart_required: true,
         })),
-        Err(error) => Err(restore_failure_after_quiescence(gate, error, request_id)),
+        Err(error) => Err(restore_failure_after_quiescence(
+            gate,
+            error.into(),
+            request_id,
+        )),
     }
 }
 

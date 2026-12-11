@@ -66,7 +66,7 @@ function AutomaticBackupRow({
       <ConfirmDialog
         open={confirmingDelete}
         title="Delete automatic backups?"
-        message={`Delete the ${kept} automatic ${kept === 1 ? "backup" : "backups"} kept ${where}? Your tasks aren’t affected, and backups you downloaded stay where you saved them.`}
+        message={`Delete the ${kept} automatic ${kept === 1 ? "backup" : "backups"} kept ${where}? Your tasks aren’t affected, and backups you downloaded stay where you saved them.${status?.enabled ? " Junban will wait until tomorrow to make another automatic backup." : ""}`}
         confirmLabel="Delete backups"
         cancelLabel="Cancel"
         danger

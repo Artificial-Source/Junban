@@ -4976,6 +4976,33 @@ async fn planning_daily_and_end_of_day_use_injected_dates() {
 }
 
 #[tokio::test]
+async fn planning_daily_capacity_enforces_advertised_bounds() {
+    let context = TestContext::new();
+    for minutes in [59, 1441] {
+        let (status, body) = get_json(
+            &context,
+            &format!("/api/v1/planning/daily?capacity_minutes={minutes}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"]["code"], "validation_error");
+        assert_eq!(
+            body["error"]["fields"]["capacity_minutes"],
+            "must be between 60 and 1440"
+        );
+    }
+    for minutes in [60, 1440] {
+        let (status, body) = get_json(
+            &context,
+            &format!("/api/v1/planning/daily?capacity_minutes={minutes}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["capacity_minutes"], minutes);
+    }
+}
+
+#[tokio::test]
 async fn planning_weekly_sunday_and_monday_windows() {
     let context = TestContext::new();
     // Anchor: Wednesday 2026-03-11. Sunday week -> prior 2026-03-01..03-07.

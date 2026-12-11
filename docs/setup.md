@@ -88,6 +88,8 @@ On desktop, **Settings → Hosted → Database** shows the actual location. The 
 
 The source example uses `./data` instead. An unexpectedly empty workspace often means a different folder. Do not start two copies on the same data or delete a lock to get around a busy error.
 
+If desktop startup offers **Retry**, fix the reported problem and try again in the same process. If it offers **Restart Junban** instead, Junban cannot safely reuse the current session. Restart closes the old windows and opens a fresh copy with the same data; **Quit** closes Junban without reopening it. If the windows still cannot close, Junban reports the problem and keeps the current workspace open.
+
 Before upgrading or uninstalling, [make and check a complete backup](backup-restore.md), put it somewhere private outside the installation, and **Quit Junban**. Remove the desktop app with your Linux package manager, Mac Applications → Trash, or Windows Settings → Apps → Installed apps. Keep your user data. If removing a source checkout, first move your stopped profile out of it. Reopen with a compatible version and the same profile. Don't downgrade a live database in place.
 
 If an upgrade fails, preserve the original and the error's backup path. Junban saves a verified SQLite copy in `backups/pre-migration/` before a schema change; that file is **not** a `.junban-backup`. If backup reports a dependency cycle, keep the `pre-relation-repair-*.sqlite3` original. Inspect `list_relations` and choose the specific edge to remove with `remove_relation`; do not delete the tasks.

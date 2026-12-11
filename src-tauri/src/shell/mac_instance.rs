@@ -158,15 +158,17 @@ impl Primary {
             std::thread::sleep(Duration::from_millis(40));
         }
     }
-    pub fn listen(self, app: &AppHandle) {
+    pub fn listen(self, app: &AppHandle) -> io::Result<()> {
+        let listener = tauri::async_runtime::block_on(async {
+            tokio::net::UnixListener::from_std(self.listener)
+        })?;
         // Tauri clears resources on exit. Drop removes the socket while the
         // election lock is held. A crash releases the kernel lock without unlinking it.
         app.resources_table().add(self.guard);
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            let listener =
-                tokio::net::UnixListener::from_std(self.listener).expect("bound Unix listener");
-            while let Ok((mut peer, _)) = listener.accept().await {
+            loop {
+                let (mut peer, _) = super::accept::with_backoff(|| listener.accept()).await;
                 if !peer.peer_cred().is_ok_and(|cred| cred.uid() == uid()) {
                     continue;
                 }
@@ -190,6 +192,7 @@ impl Primary {
                 let _ = peer.write_u8(u8::from(accept)).await;
             }
         });
+        Ok(())
     }
 }
 #[cfg(test)]

@@ -1,4 +1,6 @@
 //! The Tauri process owns one hosted workspace; windows never own a server.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod accept;
 mod clipboard;
 mod controls;
 mod downloads;
@@ -31,7 +33,8 @@ use tokio::sync::{
 const ACTIVE: u8 = 0;
 const STOPPING: u8 = 1;
 const RESTART_ONLY: u8 = 2;
-const EXIT: u8 = 3;
+// STOPPING and RESTART_ONLY can both be set if quit races startup rollback.
+const EXIT: u8 = 4;
 const PLUGIN_WARNING: &str = "Plugins cannot run from this installation. Reinstall Junban in a trusted location. Your tasks and backups remain available.";
 struct Session {
     owner: HostedOwner,
@@ -45,6 +48,7 @@ struct Session {
 struct Desktop {
     session: std::sync::Arc<Mutex<Option<Session>>>,
     phase: AtomicU8,
+    boot_error: StdMutex<String>,
     binary: std::io::Result<PathBuf>,
     installation_blocked: tokio::sync::watch::Receiver<bool>,
     has_tray: std::sync::atomic::AtomicBool,
@@ -60,6 +64,9 @@ struct Desktop {
 impl Desktop {
     fn running(&self) -> bool {
         self.phase.load(Ordering::Acquire) == ACTIVE
+    }
+    fn restart_only(&self) -> bool {
+        self.phase.load(Ordering::Acquire) & RESTART_ONLY != 0
     }
     fn reachable(&self, launch: Launch) -> Launch {
         if launch == Launch::Hidden && !self.has_tray.load(Ordering::Acquire) {
@@ -176,7 +183,15 @@ async fn open(app: &AppHandle, launch: Launch) -> Result<(), String> {
     if let Err(e) = views::grant(app, session)
         .and_then(|()| views::open(app, session, desktop.reachable(launch)))
     {
-        destroy_privileged(app).await?;
+        if let Err(cleanup) = destroy_privileged(app).await {
+            // A surviving webview can still navigate to the old loopback port.
+            // Keep its owner, but never admit commands or reuse this session.
+            desktop.phase.fetch_or(RESTART_ONLY, Ordering::AcqRel);
+            eprintln!("Junban startup: {e}; window cleanup: {cleanup}");
+            let message = "Junban could not finish opening your workspace or close its windows. Restart Junban to open it safely.";
+            report(app, message);
+            return Err(message.into());
+        }
         slot.take()
             .expect("started owner")
             .owner
@@ -239,7 +254,7 @@ fn boot_command(window: &WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 async fn retry_start(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     boot_command(&window)?;
-    if app.state::<Desktop>().phase.load(Ordering::Acquire) == RESTART_ONLY {
+    if app.state::<Desktop>().restart_only() {
         return transition(&app, Next::Restart).await;
     }
     open(&app, Launch::Main).await?;
@@ -274,6 +289,14 @@ fn show_main_if_unreachable(app: &AppHandle) {
         activate(app, Launch::Main);
     }
 }
+// Only compiled into the explicitly instrumented Linux WebKit regression binary.
+#[cfg(junban_startup_faults)]
+fn startup_fault() -> std::io::Result<()> {
+    if std::env::var_os("JUNBAN_TEST_STARTUP_FAULT").is_some_and(|p| Path::new(&p).is_file()) {
+        return Err(std::io::Error::other("injected workspace window failure"));
+    }
+    Ok(())
+}
 async fn destroy_privileged(app: &AppHandle) -> Result<(), String> {
     let desktop = app.state::<Desktop>();
     let views = ["main", "capture"]
@@ -283,6 +306,8 @@ async fn destroy_privileged(app: &AppHandle) -> Result<(), String> {
     if views.is_empty() {
         return Ok(());
     }
+    #[cfg(junban_startup_faults)]
+    startup_fault().map_err(err)?;
     let (tx, rx) = oneshot::channel();
     *desktop.destruction.lock().expect("destruction lock") = Some(tx);
     for w in views {
@@ -325,11 +350,11 @@ fn visible_successor(binary: &Path) -> Command {
 }
 async fn transition(app: &AppHandle, next: Next) -> Result<(), String> {
     let desktop = app.state::<Desktop>();
-    let previous = desktop
+    desktop
         .phase
         .try_update(Ordering::AcqRel, Ordering::Acquire, |p| {
             (p == ACTIVE || (p == RESTART_ONLY && !matches!(next, Next::Install(..))))
-                .then_some(STOPPING)
+                .then_some(p | STOPPING)
         })
         .map_err(|_| "Junban is already restarting or stopping")?;
     let mut slot = desktop.session.lock().await;
@@ -342,7 +367,8 @@ async fn transition(app: &AppHandle, next: Next) -> Result<(), String> {
         destroy_privileged(app).await
     };
     if let Err(e) = close.await {
-        desktop.phase.store(previous, Ordering::Release);
+        // Rollback may have set RESTART_ONLY while quit waited for the lock.
+        desktop.phase.fetch_and(!STOPPING, Ordering::AcqRel);
         report(app, &e);
         return Err(e);
     }
@@ -391,9 +417,7 @@ async fn finish_transition(
     #[cfg(not(any(windows, target_os = "macos")))]
     release_singleton(app).await?;
     visible_successor(binary).spawn().map_err(|error| {
-        format!(
-            "Could not open installed Junban: {error}. Retry to restart, or open Junban manually."
-        )
+        format!("Could not open installed Junban: {error}. Restart Junban or open it manually.")
     })?;
     Ok(())
 }
@@ -491,6 +515,7 @@ pub fn run() {
             app.manage(Desktop {
                 session: Default::default(),
                 phase: AtomicU8::new(ACTIVE),
+                boot_error: Default::default(),
                 // Junban ships a deb on Linux, never an AppImage. The image
                 // the OS started, not a launcher's APPIMAGE environment, owns
                 // our trust check, login registration, and restart target.
@@ -509,7 +534,7 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             tray::host::watch(app.handle());
             #[cfg(target_os = "macos")]
-            primary.listen(app.handle());
+            primary.listen(app.handle())?;
             activate(app.handle(), *launch);
             Ok(())
         })

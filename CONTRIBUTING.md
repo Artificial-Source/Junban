@@ -49,6 +49,8 @@ cargo doc --no-deps
 
 The Markdown check doesn't validate anchors, external websites or command output. Exercise the changed instructions too. Before proposing a change, give the reviewer the exact command, observation and remaining untested surface; consult [the plan](docs/rust-rewrite/execplan.md) for required evidence.
 
+Pull requests always run the four required checks, Linux plugin tests and Linux desktop package. Changes to the native shell, plugin host or packaging paths also run the Windows and macOS tests and packages. Add the `full-ci` label to request those runners for any other change; no new push is needed. The [platform workflow](.github/workflows/desktop.yml) also runs all platforms on pushes to `main`, nightly and on manual dispatch.
+
 ## Debugging and logs
 
 - **Wrong tasks or `profile_busy`:** check the actual database location in Settings → Hosted; a relative source profile and the normal desktop profile are different. Identify the owner and quit it normally if necessary. Do not delete the lock or open a second writer. For migration errors retain the path to the verified original; see [recovery](docs/backup-restore.md).

@@ -15,11 +15,17 @@ import { ConnectionScreen } from "./ui/components/ConnectionScreen";
 import { desktop, isDesktop } from "./ui/desktop/bridge";
 import { DesktopStatusProvider } from "./ui/desktop/DesktopStatus";
 import { DesktopWindowFrame } from "./ui/desktop/DesktopWindowFrame";
+import { dismissStartupPlaceholder } from "./ui/desktop/startupPlaceholder";
 
 export default function App({ children }: { children?: ReactNode }) {
   const [auth, setAuth] = useState({ connected: false, rejected: false, generation: 0 });
   const native = isDesktop();
   const [attempt, setAttempt] = useState(0);
+
+  // The placeholder would hide the failure message and its Retry button.
+  useEffect(() => {
+    if (auth.rejected) dismissStartupPlaceholder();
+  }, [auth.rejected]);
 
   // Initialize the theme and accept connection links on first load or same-page navigation.
   useEffect(() => {

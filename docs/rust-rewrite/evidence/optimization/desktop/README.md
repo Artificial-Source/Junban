@@ -82,3 +82,7 @@ The composed branch needs its **own** final same-session base/candidate measurem
 ## Per-stage startup
 
 [Startup stages](startup-stages.md) stamps spawn → owner record, mapped frame and first task with event-driven and native probes (the 50 ms polling above could not resolve better than about 100 ms), and attributes four proposed startup changes one at a time. None measurably helps.
+
+## Startup placeholder
+
+A themed window and a static placeholder while the workspace loads: first themed pixel about 130 ms sooner, the placeholder on screen at about 0.5 s instead of the sidebar at 1.0–2.5 s, nothing else moved. Owner approved on 11 December; see [startup-placeholder.md](startup-placeholder.md).

@@ -1,0 +1,294 @@
+--- a/scripts/desktop-qa/linux.py
++++ b/scripts/desktop-qa/linux.py
+@@ -24,6 +24,7 @@
+ SEED = 'Baseline apricot'
+ WORK = 'Measured persimmon'
+ SETTLE = 10
++PIXEL_MS = 5
+ 
+ 
+ def require(value, message):
+@@ -120,6 +121,38 @@
+     require(guard.wait(timeout=15) == 0, 'Quit returned nonzero')
+ 
+ 
++# Page colours per saved theme: --color-surface (the main area) and --color-surface-secondary (sidebar and backdrop).
++THEME_COLOURS = dict(light=((255, 255, 255), (245, 245, 247)), dark=((10, 10, 10), (20, 20, 20)),
++                     nord=((46, 52, 64), (59, 66, 82)))
++
++
++def pixel_probes(windows, pid):
++    """themed_pixel: the sidebar column shows the theme's backdrop; layout_pixel: that and the main area in its own surface.
++
++    Both read one shared sample, taken at most every PIXEL_MS, so the probe stays cheap beside the other stamps.
++    """
++    surface, backdrop = THEME_COLOURS[os.environ.get('JUNBAN_PERSONA_THEME', 'light')]
++    state = dict(window=None, at=0.0, seen=(False, False))
++
++    def sample():
++        now = time.monotonic()
++        if now - state['at'] < PIXEL_MS / 1000:
++            return state['seen']
++        state['at'] = now
++        window = state['window'] or windows.find(pid, 'Junban')
++        size = windows.size(window) if window else None
++        if not size or size[0] < 400 or size[1] < 300:
++            state['seen'] = (False, False)
++        else:
++            state['window'] = window
++            width, height = size
++            state['seen'] = (windows.pixel(window, 6, height // 2) == backdrop,
++                             windows.pixel(window, width - 40, height - 40) == surface)
++        return state['seen']
++
++    return dict(themed_pixel=lambda: sample()[0], layout_pixel=lambda: all(sample()))
++
++
+ def startup(display, receipt, data):
+     """Stamp the owner's runtime record, the mapped main frame and the first seeded row as each happens."""
+     pid = receipt['pid']
+@@ -136,7 +169,7 @@
+ 
+     try:
+         values, stamps, backed_up = stages.observe(
+-            receipt['spawn_ns'], dict(owner_record=lambda: runtime(data, pid), frame_mapped=frame),
++            receipt['spawn_ns'], dict(owner_record=lambda: runtime(data, pid), frame_mapped=frame, **pixel_probes(windows, pid)),
+             listen=ui.announced('first_row', label, display.row_visible if seat_mode else ui.on_screen),
+             backstop=dict(first_row=lambda: display.visible_row(SEED)))
+     finally:
+@@ -174,6 +207,15 @@
+                                            'with a 250 ms walk as backstop only after the other two stages hold',
+                                   settle_seconds=SETTLE, attribution='exclusive child subreaper; all live descendants including adopted helpers; retries unstable PID/starttime inventory',
+                                   units='smaps_rollup Pss kB × 1024; bytes', capture='never requested; no capture window permitted')
++        persona = os.environ.get('JUNBAN_PERSONA_THEME', 'light')
++        if persona != 'light':
++            import sqlite3
++            (db,) = list((seed / 'data/junban').glob('*.sqlite*')) or list((seed / 'data/junban').rglob('*.db'))
++            with sqlite3.connect(db) as conn:
++                row = conn.execute("SELECT value_json FROM app_settings WHERE key='settings_json'").fetchone()
++                settings = json.loads(row[0])
++                settings['appearance']['theme'] = persona
++                conn.execute("UPDATE app_settings SET value_json=? WHERE key='settings_json'", (json.dumps(settings),))
+         if args.seed_cli:
+             report['protocol'].update(dataset=[SEED, WORK], workload='read-only workspace with two CLI-seeded tasks',
+                                       checkpoints='observe seeded row, wait ten seconds, observe second row',
+@@ -211,7 +253,8 @@
+                     sample['post_checkpoint_maps'] = mapping.at_settled(sample['settled'])
+                 print(f"sample {number}: render {sample['render']['bytes']} settled {sample['settled']['bytes']} bytes; "
+                       f"owner {stamps['owner_record']/1e6:.1f} frame {stamps['frame_mapped']/1e6:.1f} "
+-                      f"row {stamps['first_row']/1e6:.1f} ms", flush=True)
++                      f"row {stamps['first_row']/1e6:.1f} ms; themed {stamps['themed_pixel']/1e6:.1f} "
++                      f"layout {stamps['layout_pixel']/1e6:.1f}", flush=True)
+                 quit_app(guard)
+             # A daily launch reopens a profile that already has WebKit caches and state.
+             with launch(args.binary, profile=profile) as (guard, receipt):
+@@ -219,7 +262,8 @@
+                 stamps = record['stages_ns']
+                 sample['warm'] = dict(**receipt, **record, render=accounting.snapshot(guard.pid, receipt['pid']))
+                 print(f"sample {number} warm: owner {stamps['owner_record']/1e6:.1f} "
+-                      f"frame {stamps['frame_mapped']/1e6:.1f} row {stamps['first_row']/1e6:.1f} ms", flush=True)
++                      f"frame {stamps['frame_mapped']/1e6:.1f} row {stamps['first_row']/1e6:.1f} ms; "
++                      f"themed {stamps['themed_pixel']/1e6:.1f} layout {stamps['layout_pixel']/1e6:.1f}", flush=True)
+                 quit_app(guard)
+             shutil.rmtree(profile)
+         if args.mode == 'measure':
+--- a/scripts/desktop-qa/access.py
++++ b/scripts/desktop-qa/access.py
+@@ -49,6 +49,22 @@
+             and 0 <= rect.y + rect.height // 2 < 1000 and node.get_state_set().contains(Atspi.StateType.SHOWING))
+ 
+ 
++def within(root, label, limit=300):
++    """The first descendant of `root` named `label`, looking at no more than `limit` nodes."""
++    queue, seen = [root], 0
++    while queue and seen < limit:
++        node = queue.pop(0)
++        for i in range(node.get_child_count()):
++            child = node.get_child_at_index(i)
++            seen += 1
++            if child is None:
++                continue
++            if child.get_name() == label:
++                return child
++            queue.append(child)
++    return None
++
++
+ def announced(stage, label, visible=on_screen):
+     """An event source for stages.observe: stamp `stage` when AT-SPI announces the control `label` as visible."""
+     kinds = ('object:children-changed:add', 'object:state-changed:showing')
+@@ -56,9 +72,18 @@
+     def listen(mark):
+         def heard(event):
+             try:
+-                node = event.any_data if event.type.startswith('object:children-changed') else event.source
+-                if isinstance(node, Atspi.Accessible) and node.get_name() == label and visible(node):
+-                    mark(stage, node)
++                added = event.type.startswith('object:children-changed')
++                node = event.any_data if added else event.source
++                if not isinstance(node, Atspi.Accessible):
++                    return
++                if node.get_name() == label:
++                    if visible(node):
++                        mark(stage, node)
++                elif added:
++                    # A row can arrive inside a larger subtree, announced only by its root.
++                    found = within(node, label)
++                    if found is not None and visible(found):
++                        mark(stage, found)
+             except GLib.Error:
+                 pass  # The node went away while it was read; a later event or the backstop sees it.
+         listener = Atspi.EventListener.new(heard)
+--- a/scripts/desktop-qa/xwindows.py
++++ b/scripts/desktop-qa/xwindows.py
+@@ -1,7 +1,7 @@
+ """Native X11 window lookup for startup stamps: a few round trips, no subprocess."""
+ import ctypes
+ import os
+-from ctypes import POINTER, byref, c_char_p, c_int, c_long, c_ulong, c_void_p
++from ctypes import POINTER, byref, c_char_p, c_int, c_long, c_uint, c_ulong, c_void_p
+ 
+ x11 = ctypes.CDLL('libX11.so.6')
+ x11.XOpenDisplay.restype = c_void_p
+@@ -32,6 +32,20 @@
+ x11.XGetWindowAttributes.argtypes = [c_void_p, c_ulong, POINTER(Attributes)]
+ 
+ 
++class Image(ctypes.Structure):
++    _fields_ = [('width', c_int), ('height', c_int), ('xoffset', c_int), ('format', c_int), ('data', c_void_p),
++                ('byte_order', c_int), ('bitmap_unit', c_int), ('bitmap_bit_order', c_int), ('bitmap_pad', c_int),
++                ('depth', c_int), ('bytes_per_line', c_int), ('bits_per_pixel', c_int), ('red_mask', c_ulong),
++                ('green_mask', c_ulong), ('blue_mask', c_ulong)]
++
++
++x11.XGetImage.restype = POINTER(Image)
++x11.XGetImage.argtypes = [c_void_p, c_ulong, c_int, c_int, c_uint, c_uint, c_ulong, c_int]
++x11.XDestroyImage.argtypes = [POINTER(Image)]
++ALL_PLANES = c_ulong(~0).value
++Z_PIXMAP = 2
++
++
+ class Windows:
+     """One connection to the private display; use from a single thread."""
+ 
+@@ -76,3 +90,20 @@
+             if x11.XGetWindowAttributes(self.display, window, byref(attributes)) and attributes.map_state == IS_VIEWABLE:
+                 return window
+         return None
++
++    def size(self, window):
++        attributes = Attributes()
++        if not x11.XGetWindowAttributes(self.display, window, byref(attributes)):
++            return None
++        return attributes.width, attributes.height
++
++    def pixel(self, window, x, y):
++        """(r, g, b) of one pixel of the window as the X server holds it now, else None."""
++        image = x11.XGetImage(self.display, window, x, y, 1, 1, ALL_PLANES, Z_PIXMAP)
++        if not image:
++            return None
++        try:
++            value = ctypes.cast(image.contents.data, POINTER(ctypes.c_uint32))[0]
++            return (value >> 16) & 255, (value >> 8) & 255, value & 255
++        finally:
++            x11.XDestroyImage(image)
+--- /dev/null
++++ b/scripts/desktop-qa/capture.py
+@@ -0,0 +1,97 @@
++"""capture.py <installed-binary> <outdir> <theme>: record every distinct frame of the main window during a cold and a warm launch."""
++import json
++import shutil
++import sys
++import tempfile
++import time
++from ctypes import string_at
++from pathlib import Path
++
++import numpy as np
++from PIL import Image
++
++import access as ui
++import linux
++import xwindows
++
++
++def grab(windows, window):
++    size = windows.size(window)
++    if not size:
++        return None
++    width, height = size
++    image = xwindows.x11.XGetImage(windows.display, window, 0, 0, width, height, xwindows.ALL_PLANES, xwindows.Z_PIXMAP)
++    if not image:
++        return None
++    try:
++        return width, height, string_at(image.contents.data, image.contents.bytes_per_line * height)
++    finally:
++        xwindows.x11.XDestroyImage(image)
++
++
++def record(binary, profile, seconds):
++    frames = []
++    with linux.launch(binary, profile=profile) as (guard, receipt):
++        windows = xwindows.Windows()
++        window, last, seen = None, None, []
++        end = time.monotonic() + seconds
++        try:
++            while time.monotonic() < end:
++                window = window or windows.find(receipt['pid'], 'Junban')
++                shot = grab(windows, window) if window else None
++                if window and not seen:
++                    seen.append(1)
++                    print('window found at', (time.monotonic_ns() - receipt['spawn_ns']) / 1e6, 'ms', windows.size(window), flush=True)
++                if shot and shot != last and shot[0] > 400:
++                    frames.append((time.monotonic_ns() - receipt['spawn_ns'], *shot))
++                    last = shot
++                time.sleep(0.004)
++        finally:
++            windows.close()
++        linux.quit_app(guard)
++    return frames
++
++
++def save(frames, directory, label):
++    directory.mkdir(parents=True, exist_ok=True)
++    index = []
++    for n, (ns, width, height, data) in enumerate(frames):
++        pixels = np.frombuffer(data, dtype=np.uint8).reshape(height, -1, 4)[:, :width, :3][:, :, ::-1]
++        name = f'{label}-{n:02d}-{ns // 1_000_000:04d}ms.png'
++        Image.fromarray(np.ascontiguousarray(pixels)).save(directory / name, optimize=True)
++        index.append(dict(file=name, ms=ns / 1e6, width=width, height=height))
++    (directory / f'{label}.json').write_text(json.dumps(index, indent=1))
++
++
++def seed(binary, destination):
++    """Create one seeded closed profile (run in the 1x session: the accessibility driver cannot type at 2x)."""
++    with tempfile.TemporaryDirectory() as tmp:
++        profile = Path(tmp) / 'seed'
++        with linux.launch(binary, profile=profile) as (guard, receipt):
++            ui.until('seed main', lambda: ui.main_window(receipt['pid']))
++            ui.task(linux.SEED)
++            linux.quit_app(guard)
++        shutil.copytree(profile / 'data/junban', destination)
++
++
++def main(binary, out, theme, seeded):
++    binary, out = Path(binary).resolve(), Path(out)
++    with tempfile.TemporaryDirectory() as tmp:
++        profile = Path(tmp) / 'run'
++        shutil.copytree(seeded, profile / 'data/junban')
++        if theme != 'light':
++            import sqlite3
++            (db,) = list((profile / 'data/junban').glob('*.sqlite*'))
++            with sqlite3.connect(db) as conn:
++                settings = json.loads(conn.execute("SELECT value_json FROM app_settings WHERE key='settings_json'").fetchone()[0])
++                settings['appearance']['theme'] = theme
++                conn.execute("UPDATE app_settings SET value_json=? WHERE key='settings_json'", (json.dumps(settings),))
++        save(record(binary, profile, 8.0), out, 'cold')
++        save(record(binary, profile, 5.0), out, 'warm')
++
++
++if __name__ == '__main__':
++    if sys.argv[1] == 'seed':
++        seed(Path(sys.argv[2]).resolve(), Path(sys.argv[3]))
++    else:
++        main(*sys.argv[2:6])

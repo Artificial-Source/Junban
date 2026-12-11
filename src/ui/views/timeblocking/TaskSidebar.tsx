@@ -1,10 +1,19 @@
 /**
  * Pending-task sidebar for scheduling onto the timeline or into slots.
  */
-import { AlertCircle, Calendar, ChevronDown, ChevronRight, Clock, Inbox } from "lucide-react";
+import {
+  AlertCircle,
+  Calendar,
+  CalendarPlus,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Inbox,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import type { TaskDto } from "../../api/client";
 import { calendarDayKey, todayKey } from "../../lib/dates";
+import { prioritySuffix } from "../../lib/priorityLabel";
 
 interface TaskSidebarProps {
   tasks: TaskDto[];
@@ -76,11 +85,32 @@ function SidebarTask({
         {task.priority && task.priority <= 3 && (
           <div className={`w-2 h-2 rounded-full flex-shrink-0 ${PRIORITY_DOT[task.priority]}`} />
         )}
-        <span className="text-sm text-on-surface truncate flex-1">{task.title}</span>
+        {/* Activating the title bubbles to the card's click handler, so keyboard and pointer share one path. */}
+        <button
+          type="button"
+          aria-label={`${task.title}${prioritySuffix(task.priority)}`}
+          className="min-w-0 flex-1 truncate rounded-sm text-left text-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        >
+          {task.title}
+        </button>
         {isScheduled && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-accent-action/15 text-accent-foreground flex-shrink-0">
+          <span className="text-[0.625rem] px-1.5 py-0.5 rounded-full bg-accent-action/15 text-accent-foreground flex-shrink-0">
             scheduled
           </span>
+        )}
+        {onScheduleTask && (
+          <button
+            type="button"
+            aria-label={`Add ${task.title} to the schedule`}
+            title="Add to the schedule"
+            className="-my-0.5 flex size-6 shrink-0 items-center justify-center rounded text-on-surface-muted hover:bg-surface-tertiary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            onClick={(event) => {
+              event.stopPropagation();
+              onScheduleTask(task.id);
+            }}
+          >
+            <CalendarPlus size={14} aria-hidden="true" />
+          </button>
         )}
       </div>
       {(task.due_date || task.estimated_minutes) && (
@@ -93,18 +123,6 @@ function SidebarTask({
           )}
           {task.estimated_minutes != null && <span>{task.estimated_minutes}m</span>}
         </div>
-      )}
-      {onScheduleTask && (
-        <button
-          type="button"
-          className="sr-only"
-          onClick={(event) => {
-            event.stopPropagation();
-            onScheduleTask(task.id);
-          }}
-        >
-          Add {task.title} to the schedule
-        </button>
       )}
     </div>
   );
@@ -136,9 +154,14 @@ function TaskGroup({
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
         className="flex w-full items-center gap-1.5 px-1 py-1 text-xs font-medium text-on-surface-secondary hover:text-on-surface"
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {open ? (
+          <ChevronDown size={12} aria-hidden="true" />
+        ) : (
+          <ChevronRight size={12} aria-hidden="true" />
+        )}
         {icon}
         <span className={accentClass}>{label}</span>
         <span className="ml-auto text-on-surface-muted">{tasks.length}</span>
@@ -182,7 +205,7 @@ export function TaskSidebar({
         <TaskGroup
           label="Overdue"
           icon={<AlertCircle size={12} className="text-error" />}
-          accentClass="text-[#c62838] dark:text-error"
+          accentClass="text-error"
           tasks={groups.overdue}
           scheduledTaskIds={scheduledTaskIds}
           onSelectTask={onSelectTask}

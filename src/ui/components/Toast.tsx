@@ -1,6 +1,7 @@
 /**
  * Toast notifications with live-region semantics.
- * Auto-dismiss after a configurable timeout; manual dismiss always available.
+ * Auto-dismiss after a configurable timeout, except errors; manual dismiss always available.
+ * An identical toast refreshes the one on screen instead of stacking, and at most MAX_TOASTS show.
  * Optional action (e.g. Smart Nudge Dismiss) uses the inverted legacy surface.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -17,17 +18,30 @@ export interface ToastEntry {
   id: string;
   kind: ToastKind;
   message: string;
+  /** How many times this exact toast was raised while it was on screen. */
+  count: number;
   undoOperationId?: string | null;
   /** Optional primary action (e.g. Dismiss for nudges). */
   action?: ToastAction | null;
   /** Optional href rendered as a link beside the message. */
   href?: string | null;
   hrefLabel?: string | null;
-  /** Auto-dismiss ms; null disables auto-dismiss. Default 4000. */
+  /**
+   * Auto-dismiss ms; null disables auto-dismiss. Default 4000, 8000 while Undo is offered, and
+   * null for errors.
+   */
   durationMs?: number | null;
   /** Inverted surface used by Smart Nudge / legacy action toasts. */
   inverted?: boolean;
 }
+
+const DEFAULT_DURATION_MS = 4000;
+// Undo has to be read and reached before it goes; touch devices have no Ctrl+Z to fall back on.
+const UNDO_DURATION_MS = 8000;
+/** Advice that is only true for a moment ("wait for the workspace to connect") is not an error to keep. */
+export const GUIDANCE_DURATION_MS = 6000;
+/** A stack taller than this covers the page, and the older entries have been seen. */
+export const MAX_TOASTS = 3;
 
 let nextToastId = 0;
 
@@ -40,12 +54,29 @@ export type ShowToastOptions = {
   inverted?: boolean;
 };
 
+function sameToast(a: ToastEntry, kind: ToastKind, message: string, options: ShowToastOptions) {
+  return (
+    a.kind === kind &&
+    a.message === message &&
+    (a.undoOperationId ?? null) === (options.undoOperationId ?? null) &&
+    (a.href ?? null) === (options.href ?? null) &&
+    (a.action?.label ?? null) === (options.action?.label ?? null)
+  );
+}
+
 export function useToasts() {
   const [toasts, setToasts] = useState<ToastEntry[]>([]);
-
-  const dismiss = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  // `show` must hand back the id of the toast that ends up on screen, so it reads the list directly.
+  const current = useRef<ToastEntry[]>([]);
+  const commit = useCallback((next: ToastEntry[]) => {
+    current.current = next;
+    setToasts(next);
   }, []);
+
+  const dismiss = useCallback(
+    (id: string) => commit(current.current.filter((t) => t.id !== id)),
+    [commit],
+  );
 
   const show = useCallback(
     (kind: ToastKind, message: string, options?: string | null | ShowToastOptions) => {
@@ -53,24 +84,26 @@ export function useToasts() {
         typeof options === "string" || options === null || options === undefined
           ? { undoOperationId: options }
           : options;
-      const id = `toast-${++nextToastId}`;
-      setToasts((prev) => [
-        ...prev,
-        {
-          id,
-          kind,
-          message,
-          undoOperationId: normalized.undoOperationId,
-          action: normalized.action,
-          href: normalized.href,
-          hrefLabel: normalized.hrefLabel,
-          durationMs: normalized.durationMs,
-          inverted: normalized.inverted,
-        },
-      ]);
-      return id;
+      const existing = current.current.find((t) => sameToast(t, kind, message, normalized));
+      const entry: ToastEntry = {
+        id: existing?.id ?? `toast-${++nextToastId}`,
+        kind,
+        message,
+        count: (existing?.count ?? 0) + 1,
+        undoOperationId: normalized.undoOperationId,
+        action: normalized.action,
+        href: normalized.href,
+        hrefLabel: normalized.hrefLabel,
+        durationMs: normalized.durationMs,
+        inverted: normalized.inverted,
+      };
+      const next = existing
+        ? current.current.map((t) => (t === existing ? entry : t))
+        : [...current.current, entry];
+      commit(next.slice(-MAX_TOASTS));
+      return entry.id;
     },
-    [],
+    [commit],
   );
 
   return { toasts, show, dismiss };
@@ -123,10 +156,25 @@ function ToastItem({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const paused = hovered || focused;
-  const remaining = useRef(toast.durationMs === undefined ? 4000 : toast.durationMs);
+  // An error stays until dismissed: nobody should lose the reason something failed to a timer.
+  const lifetime =
+    toast.durationMs !== undefined
+      ? toast.durationMs
+      : toast.kind === "error"
+        ? null
+        : toast.undoOperationId
+          ? UNDO_DURATION_MS
+          : DEFAULT_DURATION_MS;
+  const remaining = useRef(lifetime);
+  const raised = useRef(toast.count);
   const inverted = Boolean(toast.inverted || toast.action);
 
   useEffect(() => {
+    // Raised again while visible: the same message gets its full time back.
+    if (raised.current !== toast.count) {
+      raised.current = toast.count;
+      remaining.current = lifetime;
+    }
     if (remaining.current === null || paused) return;
     const started = performance.now();
     const timer = setTimeout(() => onDismiss(toast.id), remaining.current);
@@ -134,7 +182,7 @@ function ToastItem({
       clearTimeout(timer);
       remaining.current = Math.max(0, (remaining.current ?? 0) - (performance.now() - started));
     };
-  }, [toast.id, paused, onDismiss]);
+  }, [toast.id, toast.count, lifetime, paused, onDismiss]);
 
   const Icon =
     toast.kind === "success" ? CheckCircle2 : toast.kind === "error" ? AlertCircle : Info;
@@ -165,6 +213,9 @@ function ToastItem({
         className={`min-w-0 flex-1 wrap-break-word text-sm ${inverted ? "text-surface" : "text-on-surface"}`}
       >
         {toast.message}
+        {toast.count > 1 && (
+          <span className="ml-1.5 text-xs tabular-nums opacity-70">×{toast.count}</span>
+        )}
       </span>
       {toast.href && (
         <a

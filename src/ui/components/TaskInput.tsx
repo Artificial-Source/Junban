@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus } from "lucide-react";
+import { ApiError } from "../api/client";
 import type { ProjectDto } from "../api/types";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useFormDraft } from "../context/FormDrafts";
@@ -10,6 +11,7 @@ import { useQuickEntryPreview } from "../hooks/useQuickEntryPreview";
 import { useTaskMutations, type PreparedCapture } from "../hooks/useTaskMutations";
 import { formatMutationError, UNCONFIRMED_SAVE, useSaveRecovery } from "../hooks/useMutations";
 import type { AppRoute } from "../hooks/useRouting";
+import { QUICK_ENTRY_EXAMPLES } from "../lib/quickEntryExamples";
 import { GettingStarted } from "./GettingStarted";
 import {
   keepQuickEntryWords,
@@ -43,7 +45,14 @@ const emptyCapture = {
   error: null as string | null,
 };
 
-const examples = ["Return library books tomorrow p2", "Water herbs every:weekly"];
+const REVIEW_HINT = "Check the details, then press Enter or Add task again.";
+
+function captureError(error: unknown) {
+  // The owner refuses to date a task on a day other than the one the details were shown for.
+  return error instanceof ApiError && error.fields?.expected_as_of_date
+    ? `The date changed before this was saved. ${REVIEW_HINT}`
+    : formatMutationError(error);
+}
 
 export function TaskInput({
   origin = null,
@@ -78,6 +87,8 @@ export function TaskInput({
   const { value, operationId, prepared, adding, error } = draft;
   const unconfirmed = prepared ? operationId : null;
   const [composing, setComposing] = useState(false);
+  // The text whose details the user was asked to review instead of saving on the first Enter.
+  const [reviewText, setReviewText] = useState<string | null>(null);
   const setError = (message: string | null) => setDraft((d) => ({ ...d, error: message }));
   const inputRef = useRef<HTMLInputElement>(null);
   const textRef = useRef(value);
@@ -112,6 +123,7 @@ export function TaskInput({
       : draft.checkFirst
         ? "Couldn’t confirm the save. Check your list before adding again."
         : (previewError ?? catalogError));
+  const hint = !message && reviewText === value ? REVIEW_HINT : null;
 
   useEffect(() => {
     if (active && (autoFocusTrigger ?? 0) > 0) inputRef.current?.focus();
@@ -186,7 +198,7 @@ export function TaskInput({
       } else if (result.status === "rejected") {
         setDraft((d) =>
           d.prepared === change
-            ? { ...emptyCapture, value: d.value, error: formatMutationError(result.error) }
+            ? { ...emptyCapture, value: d.value, error: captureError(result.error) }
             : d,
         );
       } else {
@@ -213,6 +225,7 @@ export function TaskInput({
     if (unconfirmed && !canRetry) return;
     submitting.current = true;
     setError(null);
+    setReviewText(null);
     const requestedVersion = version.current;
     const text = textRef.current;
     try {
@@ -220,8 +233,8 @@ export function TaskInput({
       if (!change) {
         // The draft may have remained open past midnight without a list refresh.
         const scheduled = current?.parsed.due_date || current?.parsed.deadline;
-        const result =
-          todayDefault || scheduled ? await read(text, true) : (current ?? (await read(text)));
+        const fresh = todayDefault || !!scheduled;
+        const result = fresh ? await read(text, true) : (current ?? (await read(text)));
         if (
           !result ||
           requestedVersion !== version.current ||
@@ -247,6 +260,7 @@ export function TaskInput({
             parsed.deadline !== current.parsed.deadline)
         ) {
           // The first gesture may fetch a preview, but must not save unreviewed metadata.
+          setReviewText(text);
           return;
         }
         const invalid = quickEntryCatalogError(parsed, projects, tags, !!catalog);
@@ -260,10 +274,11 @@ export function TaskInput({
           return;
         }
         change = prepareCapture(
-          parsed,
           {
+            input: text,
+            ...(todayDefault ? { today_default: true } : {}),
             ...(projectDefault ? { project_id: projectDefault.id } : {}),
-            ...(!parsed.due_date && effectiveDue ? { due_date: effectiveDue } : {}),
+            ...(fresh && parsed.as_of_date ? { expected_as_of_date: parsed.as_of_date } : {}),
           },
           origin,
           asOf,
@@ -349,7 +364,7 @@ export function TaskInput({
                   event.preventDefault();
               }}
               readOnly={disabled || adding || !!unconfirmed}
-              aria-describedby={message ? `${id}-message` : undefined}
+              aria-describedby={message ? `${id}-message` : hint ? `${id}-hint` : undefined}
               aria-invalid={previewError || catalogError ? true : undefined}
               placeholder="What needs doing?"
               className="w-full min-h-[44px] rounded-lg border border-border bg-surface py-2.5 ps-10 pe-3 text-on-surface placeholder-on-surface-muted focus:outline-none focus:ring-2 focus:ring-focus"
@@ -387,6 +402,14 @@ export function TaskInput({
             }}
           />
         )}
+        {/* Rendered before it has text so screen readers announce the hint when it appears. */}
+        <div role="status" aria-live="polite">
+          {hint && (
+            <p id={`${id}-hint`} className="mt-2 text-xs text-on-surface-secondary">
+              {hint}
+            </p>
+          )}
+        </div>
         {message && (
           <p
             id={`${id}-message`}
@@ -413,7 +436,7 @@ export function TaskInput({
         )}
         {showExamples && (
           <div className="mt-2 flex flex-wrap gap-2">
-            {examples.map((example) => (
+            {QUICK_ENTRY_EXAMPLES.map((example) => (
               <button
                 key={example}
                 type="button"

@@ -5,6 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ProjectDto, TaskDto, TimeBlockDto, TimeSlotDto } from "../../api/client";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
+import { colorName } from "../../lib/colorNames";
 import { formatRecurrenceLabel, RECURRENCE_PRESETS } from "../../lib/recurrence";
 import {
   DEFAULT_BLOCK_DURATION_MINUTES,
@@ -60,6 +61,9 @@ const COLOR_OPTIONS = [
   "#3b82f6",
   "#ef4444",
 ];
+
+const TITLE_REQUIRED = "Title is required.";
+const END_BEFORE_START = "End time must be after start time on the same day.";
 
 export function blockToEditorValues(block: TimeBlockDto): BlockEditorValues {
   return {
@@ -141,6 +145,9 @@ export function BlockEditorDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
   const titleId = useId();
+  const errorId = useId();
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const endInputRef = useRef<HTMLInputElement>(null);
   const [values, setValues] = useState<BlockEditorValues | null>(initial);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -184,17 +191,21 @@ export function BlockEditorDialog({
   const update = <K extends keyof BlockEditorValues>(key: K, value: BlockEditorValues[K]) => {
     setValues((current) => (current ? { ...current, [key]: value } : current));
   };
+  const titleInvalid = localError === TITLE_REQUIRED;
+  const endInvalid = localError === END_BEFORE_START;
 
   const submit = async () => {
     setLocalError(null);
     if (!values.title.trim()) {
-      setLocalError("Title is required.");
+      setLocalError(TITLE_REQUIRED);
+      titleInputRef.current?.focus();
       return;
     }
     const startMin = civilTimeToMinutes(values.start);
     const endMin = civilTimeToMinutes(values.end);
     if (startMin === null || endMin === null || endMin <= startMin) {
-      setLocalError("End time must be after start time on the same day.");
+      setLocalError(END_BEFORE_START);
+      endInputRef.current?.focus();
       return;
     }
     const ok = await onSave({
@@ -237,9 +248,13 @@ export function BlockEditorDialog({
           <label className="block text-xs text-on-surface-secondary">
             Title
             <input
+              ref={titleInputRef}
               type="text"
               value={values.title}
               onChange={(event) => update("title", event.target.value)}
+              aria-required="true"
+              aria-invalid={titleInvalid || undefined}
+              aria-describedby={titleInvalid ? errorId : undefined}
               className="mt-1 w-full rounded-md border border-border bg-surface px-2 py-1.5 text-sm text-on-surface"
               data-testid="editor-title"
             />
@@ -269,9 +284,12 @@ export function BlockEditorDialog({
             <label className="block text-xs text-on-surface-secondary">
               End
               <input
+                ref={endInputRef}
                 type="time"
                 value={normalizeCivilTime(values.end)}
                 onChange={(event) => update("end", event.target.value)}
+                aria-invalid={endInvalid || undefined}
+                aria-describedby={endInvalid ? errorId : undefined}
                 className="mt-1 w-full rounded-md border border-border bg-surface px-2 py-1.5 text-sm"
                 data-testid="editor-end"
               />
@@ -285,7 +303,7 @@ export function BlockEditorDialog({
                 <button
                   key={color}
                   type="button"
-                  aria-label={`Color ${color}`}
+                  aria-label={`Color ${colorName(color)}`}
                   aria-pressed={values.color === color}
                   className={`h-6 w-6 rounded-full border ${
                     values.color === color ? "ring-2 ring-focus ring-offset-1" : "border-border"
@@ -378,7 +396,7 @@ export function BlockEditorDialog({
               ))}
             </select>
             {values.recurrenceRule && (
-              <span className="mt-1 block text-[11px] text-on-surface-muted">
+              <span className="mt-1 block text-[0.6875rem] text-on-surface-muted">
                 {formatRecurrenceLabel(values.recurrenceRule)}
               </span>
             )}
@@ -386,6 +404,7 @@ export function BlockEditorDialog({
 
           {(localError || error) && (
             <div
+              id={errorId}
               role="alert"
               className="rounded-md border border-error/30 bg-error/5 p-2 text-sm text-error"
             >

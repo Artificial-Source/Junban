@@ -8,10 +8,10 @@ use std::fmt;
 use jiff::Timestamp;
 use junban_domain::{
     AI_CONTEXT_MEMORIES_MAX, AI_MEMORY_PAGE_MAX, AI_MESSAGE_PAGE_MAX, AI_SECRET_BYTES_MAX,
-    AI_SESSION_PAGE_MAX, AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId,
-    AiMessage, AiMessageContent, AiMessageId, AiMessageRole, AiMessageStatus,
-    AiResponseRewriteKind, AiRunId, AiRunState, AiSecretKind, AiSession, AiSessionId, AiTurnId,
-    OperationId, TaskId, ValidationError,
+    AI_SESSION_PAGE_MAX, AiApprovalId, AiApprovalStatus, AiMemory, AiMemoryId, AiMessage,
+    AiMessageContent, AiMessageId, AiMessageRole, AiMessageStatus, AiResponseRewriteKind, AiRunId,
+    AiRunState, AiSecretKind, AiSecretMetadata, AiSession, AiSessionId, AiSettings, AiTurnId,
+    OperationId, TaskId, ValidationError, VoiceSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +98,14 @@ pub struct AiMemoryListPage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiMessageListPage {
     pub messages: Vec<AiMessage>,
+}
+
+/// Private resource state returned alongside (never inside) the durable event and receipt.
+#[derive(Debug)]
+pub struct AiResourceMutation<T> {
+    pub mutation: CommittedMutation,
+    /// Absent only when replaying a receipt after the resource was deleted.
+    pub resource: Option<T>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,9 +237,47 @@ pub struct SetAiApprovalStatusRequest {
     pub assistant_content: Option<AiMessageContent>,
 }
 
+/// A decision write whose caller needs the authoritative approval, run and transcript together.
+#[derive(Debug)]
+pub enum AiApprovalWrite {
+    SetStatus(SetAiApprovalStatusRequest),
+    FinishDispatch(FinishAiResponseRequest),
+}
+
+#[derive(Debug)]
+pub struct AiApprovalSnapshot {
+    pub approval: junban_domain::AiToolApproval,
+    pub run: AiRunState,
+    pub message: AiMessage,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpsertAiRunStateRequest {
     pub state: AiRunState,
+}
+
+#[derive(Debug)]
+pub enum AiChatTurnMode {
+    VerifyUserReceipt,
+    Start,
+    RecoverPartial { cancel_operation_id: OperationId },
+}
+
+/// Reserve the ordinary chat receipts, or reconcile an inactive run without provider I/O.
+#[derive(Debug)]
+pub enum AiChatSetup {
+    UserTurn {
+        user_message_id: AiMessageId,
+        user_operation_id: OperationId,
+        assistant_operation_id: OperationId,
+        run_operation_id: OperationId,
+        message: String,
+        focused_task_id: Option<TaskId>,
+        mode: AiChatTurnMode,
+    },
+    CancelInactive {
+        operation_id: OperationId,
+    },
 }
 
 /// Deterministic identities and caller input for one assistant-only daily reservation.
@@ -260,13 +306,31 @@ pub struct RewriteAiResponseRequest {
     pub generation: u64,
 }
 
-/// Durable response seed returned by daily reservation and suffix rewrite transactions.
+/// Durable messages and run returned by a response setup or recovery command.
 #[derive(Debug, Clone)]
 pub struct PreparedAiResponse {
     pub mutation: CommittedMutation,
     pub user_message: Option<AiMessage>,
     pub assistant_message: AiMessage,
     pub run: AiRunState,
+}
+
+/// The durable state needed to stream a new response or replay a recovered one.
+#[derive(Debug)]
+pub struct AiResponseSnapshot {
+    pub assistant_message: AiMessage,
+    pub run: AiRunState,
+    pub newly_committed: bool,
+}
+
+impl From<PreparedAiResponse> for AiResponseSnapshot {
+    fn from(value: PreparedAiResponse) -> Self {
+        Self {
+            assistant_message: value.assistant_message,
+            run: value.run,
+            newly_committed: value.mutation.newly_committed,
+        }
+    }
 }
 
 /// Atomically cancel one reserved assistant response and its exact durable run.
@@ -321,7 +385,15 @@ pub struct ClearAiCredentialRequest {
 #[derive(Debug, Clone)]
 pub struct AiCredentialBindResult {
     pub mutation: CommittedMutation,
-    pub credential_id: Option<AiCredentialId>,
+    pub credential: Option<AiSecretMetadata>,
+}
+
+/// Configuration and presence-only credential information observed by the settings writer.
+#[derive(Debug)]
+pub struct AiConfigSnapshot {
+    pub ai: AiSettings,
+    pub voice: VoiceSettings,
+    pub metadata: Vec<AiSecretMetadata>,
 }
 
 fn validate_ai_page_limit(

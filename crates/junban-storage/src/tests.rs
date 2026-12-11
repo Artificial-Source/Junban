@@ -4,9 +4,9 @@ use std::{fs, path::PathBuf};
 
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use junban_app::{
-    BulkAction, EventCatchUp, MoveTarget, OrderAnchor, ProjectDraft, ReorderScope, Repository,
-    RepositoryError, SectionDraft, TagDraft, TaskListAsOf, TaskPatch, TemplateApply, TemplateDraft,
-    TemporalContext,
+    BulkAction, CaptureDefaults, EventCatchUp, MoveTarget, OrderAnchor, ProjectDraft, ReorderScope,
+    Repository, RepositoryError, SectionDraft, TagDraft, TaskListAsOf, TaskPatch, TemplateApply,
+    TemplateDraft, TemporalContext,
 };
 use junban_domain::{
     CommentBody, CommentId, DEFAULT_REMINDER_LEASE_SECS, EntityName, EstimatedMinutes, HexColor,
@@ -19,6 +19,7 @@ use junban_domain::{
 use uuid::Uuid;
 
 use super::*;
+use std::sync::{Arc, Mutex};
 
 struct TestDir(PathBuf);
 
@@ -36,6 +37,13 @@ impl Drop for TestDir {
 
 fn operation() -> OperationId {
     OperationId::parse(&Uuid::new_v4().to_string()).unwrap()
+}
+
+fn on_today() -> CaptureDefaults {
+    CaptureDefaults {
+        today_default: true,
+        ..CaptureDefaults::default()
+    }
 }
 
 fn now() -> Timestamp {
@@ -105,7 +113,7 @@ async fn capture_replays_original_task_and_tag_after_midnight_and_can_undo() {
         .to_zoned_datetime(TimeZone::UTC);
     let input = "Review proposal #followup today";
     let first = repo
-        .capture_task(op, input.into(), false, before)
+        .capture_task(op, input.into(), CaptureDefaults::default(), before)
         .await
         .unwrap();
     let tag = first.task().unwrap().tag_ids[0];
@@ -121,7 +129,7 @@ async fn capture_replays_original_task_and_tag_after_midnight_and_can_undo() {
     .await
     .unwrap();
     let replay = repo
-        .capture_task(op, input.into(), false, after.clone())
+        .capture_task(op, input.into(), CaptureDefaults::default(), after.clone())
         .await
         .unwrap();
     assert_eq!(first, replay);
@@ -129,9 +137,14 @@ async fn capture_replays_original_task_and_tag_after_midnight_and_can_undo() {
     assert_eq!(task.due_date.unwrap().to_string(), "2026-07-28");
     assert_eq!(repo.list_catalog().await.unwrap().tags.len(), 1);
     assert_eq!(
-        repo.capture_task(op, "Different".into(), false, after.clone())
-            .await
-            .unwrap_err(),
+        repo.capture_task(
+            op,
+            "Different".into(),
+            CaptureDefaults::default(),
+            after.clone()
+        )
+        .await
+        .unwrap_err(),
         RepositoryError::IdempotencyMismatch
     );
     repo.undo(op, operation(), after.timestamp()).await.unwrap();
@@ -157,14 +170,14 @@ async fn rejected_capture_does_not_leave_a_tag_or_poison_the_receipt() {
     let op = operation();
     let input = "Add indexes #storage";
     assert!(
-        repo.capture_task(op, input.into(), true, clock.clone())
+        repo.capture_task(op, input.into(), on_today(), clock.clone())
             .await
             .is_err()
     );
     assert!(repo.list_catalog().await.unwrap().tags.is_empty());
     db.execute_batch("DROP TRIGGER reject_task").unwrap();
     let saved = repo
-        .capture_task(op, input.into(), true, clock.clone())
+        .capture_task(op, input.into(), on_today(), clock.clone())
         .await
         .unwrap();
     assert_eq!(saved.task().unwrap().due_date, Some(clock.date()));
@@ -185,7 +198,14 @@ async fn capture_matches_one_project_ignoring_case_and_rejects_a_shared_or_missi
             .unwrap();
         ids.push(id);
     }
-    let capture = |input: &str| repo.capture_task(operation(), input.into(), false, clock.clone());
+    let capture = |input: &str| {
+        repo.capture_task(
+            operation(),
+            input.into(),
+            CaptureDefaults::default(),
+            clock.clone(),
+        )
+    };
 
     let saved = capture("Lire +éCOLE").await.unwrap();
     assert_eq!(saved.task().unwrap().project_id, Some(ids[0]));
@@ -205,6 +225,150 @@ async fn capture_matches_one_project_ignoring_case_and_rejects_a_shared_or_missi
         })
     );
     assert!(repo.list_catalog().await.unwrap().tags.is_empty());
+}
+
+#[tokio::test]
+async fn capture_fills_only_what_the_text_leaves_out() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let clock = now().to_zoned_datetime(TimeZone::UTC);
+    let mut ids = Vec::new();
+    for name in ["Home", "Work"] {
+        let id = ProjectId::new();
+        repo.create_project(operation(), id, project_draft(name), now())
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let viewing_home = CaptureDefaults {
+        project_id: Some(ids[0]),
+        ..on_today()
+    };
+    let capture =
+        |input: &str| repo.capture_task(operation(), input.into(), viewing_home, clock.clone());
+
+    // Someday is a flag, not a date: Today's box still puts the task on today.
+    let plain = capture("Water plants someday").await.unwrap();
+    let plain = plain.task().unwrap();
+    assert_eq!(plain.due_date, Some(clock.date()));
+    assert!(plain.someday);
+    assert_eq!(plain.project_id, Some(ids[0]));
+
+    let named = capture("Plan launch +work tomorrow").await.unwrap();
+    let named = named.task().unwrap();
+    assert_eq!(named.due_date, Some(clock.date().tomorrow().unwrap()));
+    assert_eq!(named.project_id, Some(ids[1]));
+}
+
+#[tokio::test]
+async fn capture_refuses_a_day_nobody_reviewed_but_still_replays_a_saved_one() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let reviewed = now().to_zoned_datetime(TimeZone::UTC);
+    let next_day = "2026-07-29T00:00:01Z"
+        .parse::<Timestamp>()
+        .unwrap()
+        .to_zoned_datetime(TimeZone::UTC);
+    let defaults = CaptureDefaults {
+        expected_as_of_date: Some(reviewed.date()),
+        ..on_today()
+    };
+    let input = "Call the dentist";
+    let op = operation();
+    let saved = repo
+        .capture_task(op, input.into(), defaults, reviewed)
+        .await
+        .unwrap();
+    assert_eq!(
+        repo.capture_task(op, input.into(), defaults, next_day.clone())
+            .await
+            .unwrap(),
+        saved
+    );
+    assert_eq!(
+        repo.capture_task(operation(), input.into(), defaults, next_day.clone())
+            .await,
+        Err(RepositoryError::Validation(ValidationError::Invalid {
+            field: "expected_as_of_date",
+            reason: "the owner's day has changed since it was reviewed",
+        }))
+    );
+    assert_eq!(
+        view_titles(&repo, TaskViewPreset::Today, next_day.date()).await,
+        [input]
+    );
+}
+
+#[tokio::test]
+async fn final_sigma_project_name_resolves_for_capture_filter_and_import() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let clock = now().to_zoned_datetime(TimeZone::UTC);
+    let capture = || {
+        repo.capture_task(
+            operation(),
+            "Plan +ΟΣ".into(),
+            CaptureDefaults::default(),
+            clock.clone(),
+        )
+    };
+
+    let later = ProjectId::new();
+    let mut project = project_draft(" ΟΣ ");
+    project.sort_order = SortOrder::new(2);
+    repo.create_project(operation(), later, project, now())
+        .await
+        .unwrap();
+    assert_eq!(
+        capture().await.unwrap().task().unwrap().project_id,
+        Some(later)
+    );
+
+    // This independently created project appears first in the sidebar, not first by insertion.
+    let first = ProjectId::new();
+    repo.create_project(operation(), first, project_draft("ΟΣ"), now())
+        .await
+        .unwrap();
+    assert_eq!(
+        capture().await.unwrap_err(),
+        RepositoryError::Validation(ValidationError::AmbiguousName {
+            field: "project",
+            name: "ΟΣ".into(),
+        })
+    );
+
+    let content = r#"{"tasks":[{"title":"Imported","project":"ος"}]}"#;
+    let imported = repo
+        .apply_import(
+            operation(),
+            TransferApply {
+                format: TransferFormat::Json,
+                fingerprint: junban_domain::content_fingerprint(content),
+                content: content.into(),
+                project_name_mapping: vec![],
+                tag_name_mapping: vec![],
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let imported = repo
+        .get_task(imported.event.affected.task_ids[0])
+        .await
+        .unwrap();
+    assert_eq!(imported.project_id, Some(first));
+    assert_eq!(repo.list_catalog().await.unwrap().projects.len(), 2);
+
+    let mut query = TaskQuery::new();
+    query.filter.project_name = Some(EntityName::new(" ΟΣ ").unwrap());
+    let page = repo
+        .list_tasks(query, list_as_of(clock.date()))
+        .await
+        .unwrap();
+    assert_eq!(page.tasks, [imported]);
 }
 
 #[tokio::test]
@@ -706,7 +870,6 @@ async fn restoring_an_empty_snapshot_retires_later_tasks_and_their_receipts() {
             .unwrap();
         let before_restore = repo.get_sync_state().await.unwrap();
         let candidate = repo.prepare_restore(backup).await.unwrap();
-        let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
         repo.restore_backup(candidate).await.unwrap();
         before_restore
     };
@@ -768,6 +931,101 @@ async fn restart_preserves_tasks_receipts_events_and_deleted_replays() {
             .unwrap(),
         deleted
     );
+}
+
+#[tokio::test]
+async fn a_burst_larger_than_the_worker_queue_waits_instead_of_failing() {
+    use std::task::{Context, Poll, Waker};
+
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let mut context = Context::from_waker(Waker::noop());
+    // Hold the single SQLite worker so the whole burst lines up behind it.
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let mut blocker = repository.block_worker(entered, released);
+    assert!(blocker.as_mut().poll(&mut context).is_pending());
+    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let mut burst = (0..WORKER_QUEUE_CAPACITY * 2)
+        .map(|i| {
+            repository.create_task(
+                operation(),
+                TaskId::new(),
+                draft(&format!("Burst {i}")),
+                now(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for call in &mut burst {
+        assert!(matches!(call.as_mut().poll(&mut context), Poll::Pending));
+    }
+    release.send(()).unwrap();
+    blocker.await.unwrap();
+    for call in burst {
+        call.await.unwrap();
+    }
+    let page = repository
+        .list_tasks(
+            TaskQuery::new().with_limit(100).unwrap(),
+            list_as_of_str("2026-07-28"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.tasks.len(), WORKER_QUEUE_CAPACITY * 2);
+}
+
+#[tokio::test]
+async fn a_full_queue_bounds_the_wait_and_plugin_callbacks_never_wait() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let mut blocker = repository.block_worker(entered, released);
+    assert!(blocker.as_mut().poll(&mut context).is_pending());
+    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Fill every queue slot behind the blocked worker.
+    let mut queued = (0..WORKER_QUEUE_CAPACITY)
+        .map(|i| {
+            repository.create_task(
+                operation(),
+                TaskId::new(),
+                draft(&format!("Held {i}")),
+                now(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for call in &mut queued {
+        assert!(call.as_mut().poll(&mut context).is_pending());
+    }
+
+    let started = std::time::Instant::now();
+    let refused = repository
+        .create_task(operation(), TaskId::new(), draft("Refused"), now())
+        .await;
+    assert!(started.elapsed() >= QUEUE_WAIT);
+    assert!(matches!(refused, Err(RepositoryError::Busy)));
+
+    // Plugin callbacks have their own deadlines, so they must not wait at all.
+    let started = std::time::Instant::now();
+    let refused = crate::without_queue_wait(repository.create_task(
+        operation(),
+        TaskId::new(),
+        draft("Refused fast"),
+        now(),
+    ))
+    .await;
+    assert!(started.elapsed() < QUEUE_WAIT / 4);
+    assert!(matches!(refused, Err(RepositoryError::Busy)));
+
+    release.send(()).unwrap();
+    blocker.await.unwrap();
+    for call in queued {
+        call.await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -1262,25 +1520,73 @@ async fn p2_api_003_task_view_presets_match_the_complete_truth_table() {
     assert!(titles.contains(&"Recent completed".to_owned()));
 }
 
+/// A completed task whose stored completion instant is `completed_at`.
+async fn completed(repo: &SqliteRepository, title: &str, completed_at: &str) -> TaskId {
+    let id = create_draft(repo, draft(title)).await;
+    repo.complete_task(operation(), id, now(), temporal())
+        .await
+        .unwrap();
+    repo.execute_batch(format!(
+        "UPDATE tasks SET completed_at='{completed_at}' WHERE id='{id}'"
+    ))
+    .await
+    .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn today_counts_tasks_completed_on_the_owners_local_day() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repository = owner.repository();
+    let as_of_date = "2026-07-29".parse().unwrap();
+
+    // UTC-06 local 2026-07-29 is [2026-07-29T06:00:00Z, 2026-07-30T06:00:00Z).
+    completed(&repository, "UTC morning", "2026-07-29T00:30:00Z").await;
+    completed(
+        &repository,
+        "Last second of yesterday",
+        "2026-07-29T05:59:59.9Z",
+    )
+    .await;
+    completed(&repository, "Local midnight", "2026-07-29T06:00:00Z").await;
+    completed(&repository, "Local evening", "2026-07-30T05:59:59.9Z").await;
+    completed(&repository, "Next local midnight", "2026-07-30T06:00:00Z").await;
+    let mut still_due = draft("Still due");
+    still_due.due_date = Some(as_of_date);
+    create_draft(&repository, still_due).await;
+
+    let mut today = TaskQuery::new().with_limit(100).unwrap();
+    today.view = Some(TaskViewPreset::Today);
+    let west =
+        TaskListAsOf::for_local_date(as_of_date, &TimeZone::fixed(jiff::tz::offset(-6))).unwrap();
+    let page = repository.list_tasks(today.clone(), west).await.unwrap();
+    // Completed tasks stay out of the pending list; only the count reports them.
+    assert_eq!(page.tasks.len(), 1);
+    assert_eq!(page.completed_today, Some(2));
+
+    // The same instants belong to a different day for an owner on UTC.
+    let page = repository
+        .list_tasks(today, list_as_of(as_of_date))
+        .await
+        .unwrap();
+    assert_eq!(page.completed_today, Some(3));
+
+    let mut inbox = TaskQuery::new().with_limit(100).unwrap();
+    inbox.view = Some(TaskViewPreset::Inbox);
+    let page = repository
+        .list_tasks(inbox, list_as_of(as_of_date))
+        .await
+        .unwrap();
+    assert_eq!(page.completed_today, None);
+}
+
 #[tokio::test]
 async fn inbox_recent_completed_uses_exact_local_day_utc_bounds() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let repository = owner.repository();
     let as_of_date = "2026-07-29".parse().unwrap();
-
-    async fn completed(repo: &SqliteRepository, title: &str, completed_at: &str) -> TaskId {
-        let id = create_draft(repo, draft(title)).await;
-        repo.complete_task(operation(), id, now(), temporal())
-            .await
-            .unwrap();
-        repo.execute_batch(format!(
-            "UPDATE tasks SET completed_at='{completed_at}' WHERE id='{id}'"
-        ))
-        .await
-        .unwrap();
-        id
-    }
 
     async fn inbox_completed_titles(repo: &SqliteRepository, as_of: TaskListAsOf) -> Vec<String> {
         let mut query = TaskQuery::new().with_limit(100).unwrap();
@@ -2352,7 +2658,47 @@ fn anonymous_principal_can_read_control_but_not_private_artifact_or_profile_chil
     let inherited = profile.join("inherited");
     fs::write(&inherited, b"inert").unwrap();
     assert_eq!(
-        anonymous_read_error(&control, &File::open(inherited).unwrap()).raw_os_error(),
+        anonymous_read_error(&control, &File::open(&inherited).unwrap()).raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+
+    // An operator may have granted another principal access to an existing backup
+    // folder. Prove the grant works, then ensure keeping a backup repairs the
+    // directory's inheritable ACL, not just the published file's own ACL.
+    let backups = profile.join(AUTOMATIC_BACKUPS_DIR);
+    create_private_directory(&backups).unwrap();
+    assert!(
+        std::process::Command::new("icacls.exe")
+            .arg(&backups)
+            .args(["/grant", "*S-1-5-7:(OI)(CI)M"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let broad = backups.join("broad-control");
+    fs::write(&broad, b"inert").unwrap();
+    assert_eq!(
+        anonymous_read_error(
+            &File::open(broad).unwrap(),
+            &File::open(&inherited).unwrap()
+        )
+        .raw_os_error(),
+        Some(ERROR_ACCESS_DENIED.cast_signed())
+    );
+    let staged_dir = profile.join(backup_ops::BACKUPS_DIR);
+    ensure_private_dir(&staged_dir).unwrap();
+    let path = staged_dir.join("staged");
+    drop(create_owner_private_file(&path).unwrap());
+    keep_automatic_backup(
+        &profile,
+        junban_app::StagedFile::new(path, 0),
+        jiff::civil::date(2026, 8, 1),
+    )
+    .unwrap();
+    let child = backups.join("inherited-after-keep");
+    fs::write(&child, b"private").unwrap();
+    assert_eq!(
+        anonymous_read_error(&control, &File::open(child).unwrap()).raw_os_error(),
         Some(ERROR_ACCESS_DENIED.cast_signed())
     );
 }
@@ -7469,6 +7815,313 @@ async fn get_projects_by_ids_is_bounded_and_exact() {
     ));
 }
 
+/// Fills a profile with `count` of every catalog entity. Templates alternate between tagged
+/// and untagged, and every sort rank ties so row order falls back to the id tiebreak.
+async fn seed_catalog(repo: &SqliteRepository, count: usize) -> Vec<ProjectId> {
+    let mut project_ids = Vec::new();
+    for index in 0..count {
+        let id = ProjectId::new();
+        repo.create_project(
+            operation(),
+            id,
+            ProjectDraft {
+                name: EntityName::new(format!("Project {index}")).unwrap(),
+                color: HexColor::new("#3b82f6").unwrap(),
+                icon: None,
+                parent_id: None,
+                favorite: false,
+                archived: false,
+                view: Default::default(),
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+        project_ids.push(id);
+        repo.create_section(
+            operation(),
+            junban_domain::SectionId::new(),
+            SectionDraft {
+                project_id: project_ids[0],
+                name: EntityName::new(format!("Section {index}")).unwrap(),
+                collapsed: false,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+        repo.create_tag(
+            operation(),
+            TagId::new(),
+            TagDraft {
+                name: TagName::new(format!("Tag-{}", count - index)).unwrap(),
+                color: HexColor::new("#3b82f6").unwrap(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+        repo.create_saved_filter(
+            operation(),
+            junban_domain::SavedFilterId::new(),
+            junban_app::SavedFilterDraft {
+                name: EntityName::new(format!("Filter {index}")).unwrap(),
+                query: junban_domain::FilterQuery::new("priority:1").unwrap(),
+                color: None,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    // Templates come last because their tag names must already exist.
+    for index in 0..count {
+        let tag_names = if index % 2 == 0 {
+            // Requested out of name order; reads come back in name order.
+            vec![
+                TagName::new(format!("Tag-{}", count - index)).unwrap(),
+                TagName::new(format!("Tag-{}", index + 1)).unwrap(),
+            ]
+        } else {
+            Vec::new()
+        };
+        repo.create_template(
+            operation(),
+            junban_domain::TemplateId::new(),
+            TemplateDraft {
+                name: EntityName::new(format!("Template {index}")).unwrap(),
+                title: TaskTitle::new("Fix").unwrap(),
+                description: MarkdownText::empty(),
+                priority: None,
+                tag_names,
+                project_id: None,
+                recurrence_rule: None,
+                sort_order: SortOrder::default(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    project_ids
+}
+
+/// A second connection to the seeded profile that records every statement SQLite starts.
+fn counting_connection(
+    profile: &std::path::Path,
+) -> (rusqlite::Connection, Arc<Mutex<Vec<String>>>) {
+    let mut connection = rusqlite::Connection::open(profile.join("junban.sqlite3")).unwrap();
+    let statements = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&statements);
+    connection
+        .trace_v2(
+            rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(move |event: rusqlite::trace::TraceEvent<'_>| {
+                if let rusqlite::trace::TraceEvent::Stmt(_, sql) = event {
+                    sink.lock().unwrap().push(sql.to_owned());
+                }
+            }),
+        )
+        .unwrap();
+    (connection, statements)
+}
+
+fn select_count(statements: &Mutex<Vec<String>>) -> usize {
+    let mut statements = statements.lock().unwrap();
+    let count = statements
+        .iter()
+        .filter(|sql| sql.trim_start().starts_with("SELECT"))
+        .count();
+    statements.clear();
+    count
+}
+
+#[tokio::test]
+async fn catalog_reads_issue_a_fixed_number_of_queries() {
+    // Counts include the global revision read that every call except tag-name lookup makes.
+    let mut observed = Vec::new();
+    for count in [3, 14] {
+        let directory = TestDir::new();
+        let owner = ProfileOwner::open(&directory.0).unwrap();
+        let repo = owner.repository();
+        let project_ids = seed_catalog(&repo, count).await;
+        drop(repo);
+        drop(owner);
+
+        let (connection, statements) = counting_connection(&directory.0);
+        let catalog = crate::catalog_ops::list_catalog(&connection).unwrap();
+        assert_eq!(catalog.templates.len(), count);
+        let full = select_count(&statements);
+        crate::catalog_ops::list_projects_bounded(&connection, 2).unwrap();
+        let projects = select_count(&statements);
+        crate::catalog_ops::list_tags_bounded(&connection, 2).unwrap();
+        let tags = select_count(&statements);
+        crate::catalog_ops::get_projects_by_ids(&connection, &project_ids).unwrap();
+        let by_ids = select_count(&statements);
+        let names = catalog
+            .tags
+            .iter()
+            .map(|tag| tag.name.clone())
+            .collect::<Vec<_>>();
+        crate::catalog_ops::resolve_tags_by_names(&connection, &names).unwrap();
+        let by_names = select_count(&statements);
+        observed.push((full, projects, tags, by_ids, by_names));
+    }
+    // Full catalog: revision, five ordered lists, template tag names, project progress.
+    // Bounded pages and project lookup: revision plus one read. Tag names: one read.
+    assert_eq!(observed, vec![(8, 2, 2, 2, 1); 2]);
+}
+
+#[tokio::test]
+async fn catalog_bulk_reads_match_single_loads() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    seed_catalog(&repo, 6).await;
+    drop(repo);
+    drop(owner);
+    let connection = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+
+    let catalog = crate::catalog_ops::list_catalog(&connection).unwrap();
+    assert_eq!(catalog.projects.len(), 6);
+    for project in &catalog.projects {
+        assert_eq!(
+            &crate::rows::load_project(&connection, project.id).unwrap(),
+            project
+        );
+    }
+    for section in &catalog.sections {
+        assert_eq!(
+            &crate::rows::load_section(&connection, section.id).unwrap(),
+            section
+        );
+    }
+    for tag in &catalog.tags {
+        assert_eq!(&crate::rows::load_tag(&connection, tag.id).unwrap(), tag);
+    }
+    for template in &catalog.templates {
+        assert_eq!(
+            &crate::rows::load_template(&connection, template.id).unwrap(),
+            template
+        );
+    }
+    for filter in &catalog.saved_filters {
+        assert_eq!(
+            &crate::rows::load_saved_filter(&connection, filter.id).unwrap(),
+            filter
+        );
+    }
+    // Tied ranks fall back to the id; tags order by lowercase name.
+    assert!(
+        catalog
+            .projects
+            .windows(2)
+            .all(|pair| pair[0].id.to_string() < pair[1].id.to_string())
+    );
+    let tag_names = catalog
+        .tags
+        .iter()
+        .map(|tag| tag.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        tag_names,
+        ["Tag-1", "Tag-2", "Tag-3", "Tag-4", "Tag-5", "Tag-6"]
+    );
+    // Untagged templates stay in the snapshot, and tagged ones list names in tag order.
+    let tagged = catalog
+        .templates
+        .iter()
+        .filter(|t| !t.tag_names.is_empty())
+        .count();
+    assert_eq!((tagged, catalog.templates.len()), (3, 6));
+    for template in &catalog.templates {
+        let names = template
+            .tag_names
+            .iter()
+            .map(|name| name.as_str().to_lowercase())
+            .collect::<Vec<_>>();
+        assert!(names.windows(2).all(|pair| pair[0] <= pair[1]), "{names:?}");
+    }
+}
+
+#[tokio::test]
+async fn bounded_catalog_reads_never_decode_the_row_past_the_limit() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    seed_catalog(&repo, 3).await;
+    drop(repo);
+    drop(owner);
+    let connection = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+    let last_project: String = connection
+        .query_row(
+            "SELECT id FROM projects ORDER BY sort_order, id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE projects SET created_at = 'not a time' WHERE id = ?1",
+            [&last_project],
+        )
+        .unwrap();
+
+    let page = crate::catalog_ops::list_projects_bounded(&connection, 2).unwrap();
+    assert_eq!((page.projects.len(), page.truncated), (2, true));
+    assert!(matches!(
+        crate::catalog_ops::list_projects_bounded(&connection, 3),
+        Err(RepositoryError::Storage(_))
+    ));
+}
+
+#[tokio::test]
+async fn resolving_tag_names_keeps_request_order_and_stops_at_the_first_unknown_name() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    seed_catalog(&repo, 3).await;
+    drop(repo);
+    drop(owner);
+    let connection = rusqlite::Connection::open(directory.0.join("junban.sqlite3")).unwrap();
+    let name = |raw: &str| TagName::new(raw).unwrap();
+
+    let resolved = crate::catalog_ops::resolve_tags_by_names(
+        &connection,
+        &[name("tag-3"), name("TAG-1"), name("Tag-3"), name("tag-2")],
+    )
+    .unwrap();
+    let names = resolved
+        .iter()
+        .map(|tag| tag.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Tag-3", "Tag-1", "Tag-2"]);
+    assert!(
+        crate::catalog_ops::resolve_tags_by_names(&connection, &[])
+            .unwrap()
+            .is_empty()
+    );
+
+    // A stored tag that cannot decode only matters once a name asks for it.
+    connection
+        .execute(
+            "UPDATE tags SET created_at = 'not a time' WHERE name_normalized = 'tag-2'",
+            [],
+        )
+        .unwrap();
+    assert!(matches!(
+        crate::catalog_ops::resolve_tags_by_names(&connection, &[name("missing"), name("tag-2")]),
+        Err(RepositoryError::NotFound)
+    ));
+    assert!(matches!(
+        crate::catalog_ops::resolve_tags_by_names(&connection, &[name("tag-2"), name("missing")]),
+        Err(RepositoryError::Storage(_))
+    ));
+}
+
 #[test]
 fn bounded_catalog_sql_is_indexed_and_limited() {
     let directory = TestDir::new();
@@ -7478,63 +8131,52 @@ fn bounded_catalog_sql_is_indexed_and_limited() {
         .unwrap();
     crate::migration::migrate(&mut connection, &directory.0).unwrap();
 
-    let plan = |sql: &str| -> String {
+    let plan = |sql: &str| -> Vec<String> {
         let mut statement = connection
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
             .unwrap();
-        let rows = statement
+        statement
             .query_map([], |row| row.get::<_, String>(3))
             .unwrap()
             .map(|row| row.unwrap())
-            .collect::<Vec<_>>();
-        rows.join(" | ")
+            .collect()
     };
 
-    let projects_plan = plan("SELECT id FROM projects ORDER BY sort_order, id LIMIT 10");
-    assert!(
-        projects_plan.contains("idx_projects_sort") || projects_plan.contains("USING INDEX"),
-        "projects bounded list should use sort index: {projects_plan}"
-    );
-    assert!(
-        !projects_plan.to_ascii_lowercase().contains("scan projects")
-            || projects_plan.contains("INDEX"),
-        "projects bounded list should not plain-scan: {projects_plan}"
-    );
+    // A bounded list must walk an index in its sort order so LIMIT stops early: no full
+    // table scan and no sort of the whole table.
+    for sql in [
+        "SELECT id FROM projects ORDER BY sort_order, id LIMIT 10",
+        "SELECT id FROM tags ORDER BY name_normalized LIMIT 10",
+    ] {
+        let rows = plan(sql);
+        assert!(
+            rows.iter().all(|row| {
+                row.starts_with("SEARCH ")
+                    || (row.starts_with("SCAN ")
+                        && row.contains(" USING ")
+                        && row.contains("INDEX "))
+            }),
+            "{sql} must read through an index: {rows:?}"
+        );
+        assert!(
+            !rows.iter().any(|row| row.contains("TEMP B-TREE")),
+            "{sql} must not sort the whole table: {rows:?}"
+        );
+    }
 
-    let tags_plan = plan("SELECT id FROM tags ORDER BY name_normalized LIMIT 10");
-    // name_normalized has a UNIQUE index; ORDER BY that column should prefer it.
-    assert!(
-        tags_plan.contains("name_normalized")
-            || tags_plan.contains("USING INDEX")
-            || tags_plan.contains("INDEX"),
-        "tags bounded list should use name index: {tags_plan}"
-    );
-
-    let project_id_plan =
-        plan("SELECT id FROM projects WHERE id = '00112233-4455-6677-8899-aabbccddeeff'");
-    assert!(
-        project_id_plan.contains("PRIMARY") || project_id_plan.contains("SEARCH"),
-        "project id lookup must be indexed: {project_id_plan}"
-    );
-
-    let multi_plan = plan(
+    // A lookup by key must search an index for its rows, never scan.
+    for sql in [
+        "SELECT id FROM projects WHERE id = '00112233-4455-6677-8899-aabbccddeeff'",
         "SELECT id FROM projects WHERE id IN ('00112233-4455-6677-8899-aabbccddeeff','aabbccdd-eeff-0011-2233-445566778899') ORDER BY sort_order, id",
-    );
-    assert!(
-        multi_plan.contains("PRIMARY")
-            || multi_plan.contains("SEARCH")
-            || multi_plan.contains("idx_projects_sort")
-            || multi_plan.contains("USING INDEX"),
-        "multi project id lookup must be indexed: {multi_plan}"
-    );
-
-    let tag_name_plan = plan("SELECT id FROM tags WHERE name_normalized = 'focus'");
-    assert!(
-        tag_name_plan.contains("name_normalized")
-            || tag_name_plan.contains("SEARCH")
-            || tag_name_plan.contains("INDEX"),
-        "tag name resolve must be indexed: {tag_name_plan}"
-    );
+        "SELECT id FROM tags WHERE name_normalized = 'focus'",
+    ] {
+        let rows = plan(sql);
+        assert!(
+            rows.iter()
+                .all(|row| row.starts_with("SEARCH ") || row == "USE TEMP B-TREE FOR ORDER BY"),
+            "{sql} must search an index: {rows:?}"
+        );
+    }
 }
 
 #[tokio::test]

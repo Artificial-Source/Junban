@@ -6,11 +6,13 @@ import { useMemo } from "react";
 import { XCircle } from "lucide-react";
 import { EmptyState } from "../components/EmptyState";
 import { TaskPagination } from "../components/TaskList";
+import { TaskMoreButton } from "../components/TaskMoreButton";
 import { useTaskMenu } from "../hooks/useTaskMenu";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useTaskMutations } from "../hooks/useTaskMutations";
 import { calendarDayKey, formatTimestampTime } from "../lib/dates";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface CancelledProps {
   onSelectTask: (id: string) => void;
@@ -74,7 +76,9 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
       <div>
         <div className="flex items-center gap-3 mb-4 md:mb-6">
           <XCircle size={24} className="text-error" />
-          <h1 className="text-xl md:text-2xl font-bold text-on-surface">Cancelled</h1>
+          <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+            Cancelled
+          </h1>
         </div>
         <p className="text-sm text-on-surface-muted" role="status">
           Loading…
@@ -101,7 +105,9 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <XCircle size={24} className="text-error" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Cancelled</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Cancelled
+        </h1>
       </div>
 
       {cancelledTasks.length === 0 ? (
@@ -140,7 +146,7 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
                           onSelectTask(task.id);
                         }
                       }}
-                      className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent-action/30"
+                      className="group flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent-action/30"
                     >
                       <XCircle size={18} className="text-error flex-shrink-0" />
                       <span className="flex-1 text-sm text-on-surface-muted line-through">
@@ -169,6 +175,7 @@ export function Cancelled({ onSelectTask }: CancelledProps) {
                       >
                         Restore
                       </button>
+                      <TaskMoreButton task={task} revealOnRowHover />
                     </div>
                   );
                 })}

@@ -14,9 +14,10 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use http_body_util::BodyExt;
+use jiff::civil::Date;
 use junban_app::{AppError, StagedFile};
 use junban_domain::TaskId;
-use junban_storage::ensure_private_dir;
+use junban_storage::{copy_automatic_backup_for_restore, ensure_private_dir};
 use tokio::io::AsyncWriteExt;
 
 use super::{
@@ -26,7 +27,8 @@ use crate::dto::{
     HealthResponse, MaintenanceStatusResponse, RecoveryStatusResponse, RestoreResponse,
 };
 use crate::error::{ApiError, validation_error};
-use crate::{RecoveryState, RequestId, ServerState};
+use crate::maintenance::RestorePermit;
+use crate::{RecoveryState, RequestId, ServerState, StagedArtifactPermit};
 
 pub(crate) async fn recovery_ui(
     State(state): State<RecoveryState>,
@@ -225,7 +227,7 @@ pub(crate) async fn validate_backup(
         return Err(backup_upload_too_large(&request_id));
     }
 
-    let artifact_permit = staged_artifact_permit(&state, &request_id)?;
+    let artifact_permit = staged_artifact_permit(&state, &request_id).await?;
     let (upload, artifact_permit) =
         stage_restore_upload(&state.profile_dir, body, artifact_permit, &request_id).await?;
     let worker_request_id = request_id.clone();
@@ -261,17 +263,86 @@ pub(super) async fn restore_backup(
     request_id: RequestId,
     body: Body,
 ) -> Result<Json<RestoreResponse>, ApiError> {
-    let artifact_permit = staged_artifact_permit(&state, &request_id)?;
+    let artifact_permit = staged_artifact_permit(&state, &request_id).await?;
     let restore_permit = state
         .try_begin_restore()
         .ok_or_else(|| restore_conflict(&request_id))?;
-    let (upload, (artifact_permit, mut restore_permit)) = stage_restore_upload(
+    let (upload, permits) = stage_restore_upload(
         &state.profile_dir,
         body,
         (artifact_permit, restore_permit),
         &request_id,
     )
     .await?;
+    run_restore(state, upload, permits, request_id).await
+}
+
+/// Restore the automatic backup kept for `date`, through the same checks and cutover
+/// as an uploaded backup. The kept file stays; restore works on a private copy.
+pub(super) async fn restore_automatic_backup(
+    state: ServerState,
+    request_id: RequestId,
+    date: Date,
+) -> Result<Json<RestoreResponse>, ApiError> {
+    let artifact_permit = staged_artifact_permit(&state, &request_id).await?;
+    let restore_permit = state
+        .try_begin_restore()
+        .ok_or_else(|| restore_conflict(&request_id))?;
+    let profile_dir = state.profile_dir.clone();
+    // As with an upload, the permits stay with the copy: if the request is cancelled,
+    // the copy is removed before another transfer can start.
+    let (copy, permits) = tokio::task::spawn_blocking(move || {
+        let copy = copy_automatic_backup_for_restore(&profile_dir, date);
+        (copy, (artifact_permit, restore_permit))
+    })
+    .await
+    .map_err(|_| automatic_backup_unreadable(&request_id))?;
+    let upload = match copy {
+        Ok(Some(upload)) => upload,
+        Ok(None) => {
+            return Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "no automatic backup is kept for that day",
+                false,
+                &request_id,
+            ));
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            return Err(validation_error(
+                junban_domain::ValidationError::Invalid {
+                    field: "backup",
+                    reason: "invalid or unsupported backup artifact",
+                },
+                &request_id,
+            ));
+        }
+        Err(_) => return Err(automatic_backup_unreadable(&request_id)),
+    };
+    run_restore(state, upload, permits, request_id).await
+}
+
+fn automatic_backup_unreadable(request_id: &RequestId) -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "storage_error",
+        "could not read the automatic backup",
+        true,
+        request_id,
+    )
+}
+
+async fn run_restore(
+    state: ServerState,
+    upload: StagedFile,
+    (artifact_permit, mut restore_permit): (StagedArtifactPermit, RestorePermit),
+    request_id: RequestId,
+) -> Result<Json<RestoreResponse>, ApiError> {
     let worker_request_id = request_id.clone();
     // Upload cancellation is harmless. Once the owned worker starts, the response
     // future is only a waiter; it cannot release either permit or skip cutover.
@@ -299,17 +370,36 @@ async fn restore_owned_profile(
         .prepare_restore(upload)
         .await
         .map_err(|error| ApiError::from_app(error, request_id))?;
+    #[cfg(test)]
+    {
+        let checkpoint = state.test_hooks.restore_validated.lock().unwrap().take();
+        if let Some(checkpoint) = checkpoint {
+            checkpoint.reached.notify_one();
+            checkpoint.release.notified().await;
+        }
+    }
+    // Reserve capacity, not the worker itself: already-admitted work can finish during
+    // the drain, and the replacement is not sent unless all cutover preconditions pass.
+    let cutover = state
+        .service
+        .reserve_restore(candidate)
+        .await
+        .map_err(|error| ApiError::from_app(error, request_id))?;
 
     let gate = state.maintenance();
     if gate.recovery_mode() {
         // The normal owner and SQLite worker remain lock-retaining after a catastrophic
         // rollback. Reuse only their validated restore primitive; every other application
         // route remains closed by maintenance_guard until this process restarts.
-        return match state.service.restore_backup(candidate).await {
+        return match cutover.await {
             Ok(()) => Ok(Json(RestoreResponse {
                 restart_required: true,
             })),
-            Err(error) => Err(restore_failure_after_quiescence(gate, error, request_id)),
+            Err(error) => Err(restore_failure_after_quiescence(
+                gate,
+                error.into(),
+                request_id,
+            )),
         };
     }
     if !gate.enter_maintenance() {
@@ -339,7 +429,13 @@ async fn restore_owned_profile(
     }
 
     #[cfg(feature = "plugin-sdk")]
-    state.shutdown_plugin_runtime().await;
+    state.shutdown_plugin_runtime().await.map_err(|_| ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "maintenance_plugin_unavailable",
+        "restore stopped before replacing the workspace because plugins could not shut down cleanly; restart Junban before trying again",
+        false,
+        request_id,
+    ))?;
 
     if !state
         .quiesce_streams(deadline.saturating_duration_since(tokio::time::Instant::now()))
@@ -368,11 +464,15 @@ async fn restore_owned_profile(
     }
 
     state.stop_reminder_coordinator().await;
-    match state.service.restore_backup(candidate).await {
+    match cutover.await {
         Ok(()) => Ok(Json(RestoreResponse {
             restart_required: true,
         })),
-        Err(error) => Err(restore_failure_after_quiescence(gate, error, request_id)),
+        Err(error) => Err(restore_failure_after_quiescence(
+            gate,
+            error.into(),
+            request_id,
+        )),
     }
 }
 

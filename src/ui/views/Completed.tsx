@@ -6,11 +6,13 @@ import { useMemo, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { EmptyState } from "../components/EmptyState";
 import { TaskPagination } from "../components/TaskList";
+import { TaskMoreButton } from "../components/TaskMoreButton";
 import { useTaskMenu } from "../hooks/useTaskMenu";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { formatTimestampTime } from "../lib/dates";
 import { groupCompletedHistory, historyTimestamp } from "./completedHistory";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface CompletedProps {
   onSelectTask: (id: string) => void;
@@ -54,7 +56,9 @@ export function Completed({ onSelectTask }: CompletedProps) {
     <div>
       <div className="flex items-center gap-3 mb-4 md:mb-6">
         <CheckCircle2 size={24} className="text-success" />
-        <h1 className="text-xl md:text-2xl font-bold text-on-surface">Completed</h1>
+        <h1 id={VIEW_HEADING_ID} className="text-xl md:text-2xl font-bold text-on-surface">
+          Completed
+        </h1>
       </div>
 
       <div className="mb-4">
@@ -113,7 +117,7 @@ export function Completed({ onSelectTask }: CompletedProps) {
                           onSelectTask(task.id);
                         }
                       }}
-                      className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent-action/30"
+                      className="group flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent-action/30"
                     >
                       <CheckCircle2 size={18} className="text-success flex-shrink-0" />
                       <span className="flex-1 text-sm text-on-surface-muted line-through">
@@ -133,6 +137,7 @@ export function Completed({ onSelectTask }: CompletedProps) {
                           {formatTime(dateField)}
                         </span>
                       )}
+                      <TaskMoreButton task={task} revealOnRowHover />
                     </div>
                   );
                 })}

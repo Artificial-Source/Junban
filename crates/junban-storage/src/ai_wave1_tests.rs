@@ -377,7 +377,8 @@ fn ai_session_message_memory_are_non_undoable_and_quota_bounded() {
     let session_id = AiSessionId::new();
     let created =
         ai_ops::create_ai_session(&mut connection, op(), session_id, "Planning".into(), now())
-            .unwrap();
+            .unwrap()
+            .mutation;
     assert_eq!(
         created.event.event_type.as_str(),
         EventType::AI_SESSION_CHANGED
@@ -405,7 +406,8 @@ fn ai_session_message_memory_are_non_undoable_and_quota_bounded() {
         "remember the inbox rule".into(),
         now(),
     )
-    .unwrap();
+    .unwrap()
+    .mutation;
     assert_eq!(
         memory.event.event_type.as_str(),
         EventType::AI_MEMORY_CHANGED
@@ -419,7 +421,8 @@ fn ai_session_message_memory_are_non_undoable_and_quota_bounded() {
         "Planning".into(),
         now(),
     )
-    .unwrap();
+    .unwrap()
+    .mutation;
     assert!(!replay.newly_committed);
     assert_eq!(replay.event.revision, created.event.revision);
 
@@ -1075,7 +1078,6 @@ fn approval_consumption_failure_leaves_approval_and_run_unchanged() {
 
 #[tokio::test]
 async fn restore_and_restart_do_not_recover_imported_dispatch_authority() {
-    let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
     let profile = temp_profile();
     let mut connection = open_migrated(&profile);
     let session_id = AiSessionId::new();
@@ -1155,7 +1157,6 @@ async fn restore_and_restart_do_not_recover_imported_dispatch_authority() {
 
 #[tokio::test]
 async fn complete_backup_prepare_restore_accepts_and_sanitizes_all_approval_run_pairs() {
-    let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
     let profile = temp_profile();
     let mut connection = open_migrated(&profile);
     let session_id = AiSessionId::new();
@@ -1325,8 +1326,6 @@ async fn complete_backup_prepare_restore_accepts_and_sanitizes_all_approval_run_
 
 #[tokio::test]
 async fn restore_preflight_rejects_orphan_and_cross_bound_active_approval_authority() {
-    let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
-
     // A pending approval without its exact awaiting run is active orphan authority.
     {
         let profile = temp_profile();
@@ -2163,7 +2162,7 @@ fn secret_binding_retry_replays_before_random_publication() {
     let mut connection = open_migrated(&profile);
     configure_openai(&mut connection, &profile);
     let operation_id = op();
-    let (first, first_id) = settings_ops::bind_ai_credential(
+    let (first, metadata) = settings_ops::bind_ai_credential(
         &mut connection,
         &profile,
         operation_id,
@@ -2173,7 +2172,7 @@ fn secret_binding_retry_replays_before_random_publication() {
         now(),
     )
     .unwrap();
-    let first_id = first_id.unwrap();
+    let metadata = metadata.unwrap();
     let request_json: String = connection
         .query_row(
             "SELECT request_json FROM operation_receipts WHERE operation_id = ?1",
@@ -2181,7 +2180,7 @@ fn secret_binding_retry_replays_before_random_publication() {
             |row| row.get(0),
         )
         .unwrap();
-    assert!(!request_json.contains(&first_id.to_string()));
+    assert!(!request_json.contains(&metadata.id.to_string()));
     assert!(!request_json.contains("response-loss-fixture"));
     let unkeyed = sha256_hex(b"response-loss-fixture");
     assert!(!request_json.contains(&unkeyed));
@@ -2199,7 +2198,7 @@ fn secret_binding_retry_replays_before_random_publication() {
     let mut connection = open_migrated(&profile);
     assert_eq!(revision(&connection), revision_before);
 
-    let (replay, replay_id) = settings_ops::bind_ai_credential(
+    let (replay, replay_metadata) = settings_ops::bind_ai_credential(
         &mut connection,
         &profile,
         operation_id,
@@ -2212,7 +2211,7 @@ fn secret_binding_retry_replays_before_random_publication() {
     assert!(first.newly_committed);
     assert!(!replay.newly_committed);
     assert_eq!(replay.event.revision, first.event.revision);
-    assert_eq!(replay_id, Some(first_id));
+    assert_eq!(replay_metadata, Some(metadata));
     assert_eq!(revision(&connection), revision_before);
     assert_eq!(
         fs::read(profile.join(AI_SECRETS_FILE)).unwrap(),
@@ -2298,7 +2297,7 @@ fn secret_binding_is_receipt_first_and_reconciles_orphans() {
         mutation.event.event_type.as_str(),
         EventType::SETTINGS_UPDATED
     );
-    let first_id = first_id.unwrap();
+    let first_id = first_id.unwrap().id;
     assert_eq!(
         settings_ops::get_settings(&connection)
             .unwrap()
@@ -2322,7 +2321,7 @@ fn secret_binding_is_receipt_first_and_reconciles_orphans() {
         now(),
     )
     .unwrap();
-    let second_id = second_id.unwrap();
+    let second_id = second_id.unwrap().id;
     let store = AiSecretStore::load(&profile).unwrap();
     assert!(store.get_secret(&first_id).unwrap().is_none());
     assert!(store.get_secret(&second_id).unwrap().is_some());
@@ -2398,7 +2397,6 @@ fn secret_binding_is_receipt_first_and_reconciles_orphans() {
 
 #[tokio::test]
 async fn complete_backup_excludes_secrets_and_restore_clears_bindings() {
-    let _serial = crate::backup_ops::RESTORE_FAULT_TEST_LOCK.lock().await;
     let profile = temp_profile();
     let mut connection = open_migrated(&profile);
     configure_openai(&mut connection, &profile);
@@ -2413,7 +2411,7 @@ async fn complete_backup_excludes_secrets_and_restore_clears_bindings() {
         now(),
     )
     .unwrap();
-    let cred = cred.unwrap();
+    let cred = cred.unwrap().id;
     let receipt_request: String = connection
         .query_row(
             "SELECT request_json FROM operation_receipts WHERE operation_id = ?1",
@@ -2542,7 +2540,7 @@ async fn failed_restore_does_not_touch_secret_file() {
         now(),
     )
     .unwrap();
-    let cred = cred.unwrap();
+    let cred = cred.unwrap().id;
     let before = fs::read(profile.join(AI_SECRETS_FILE)).unwrap();
     drop(connection);
 

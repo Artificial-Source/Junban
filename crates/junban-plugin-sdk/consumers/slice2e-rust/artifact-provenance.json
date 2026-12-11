@@ -7,7 +7,7 @@
   "witBindgen": "0.51.0",
   "artifact": "crates/junban-plugin-sdk/consumers/slice2e-rust/slice2e-consumer.wasm",
   "sizeBytes": 153835,
-  "sha256": "1b46b7666a1c3772cc394e36363bda8be32a95deeefbf8293d370404c8d11a4c",
+  "sha256": "4b24371c23537b88a68c7e9b9c3169e70682eabfcb838016476b6a9741ebd546",
   "byteReproducible": true,
   "imports": [
     "junban:plugin/host-http@0.1.0",

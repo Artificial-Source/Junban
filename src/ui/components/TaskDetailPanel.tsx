@@ -17,13 +17,11 @@ import {
   ChevronDown,
   ChevronUp,
   MoreHorizontal,
-  MessageSquare,
-  History,
   Pencil,
   Check,
   Bot,
 } from "lucide-react";
-import type { TaskDto, TagDto, CommentDto, TaskActivityDto, RelationDto } from "../api/client";
+import type { TaskDto, TagDto, RelationDto } from "../api/client";
 import {
   ApiError,
   NetworkError,
@@ -34,8 +32,6 @@ import {
   listTasks,
   listTaskReminders,
   createComment as createCommentApi,
-  patchComment as patchCommentApi,
-  deleteComment as deleteCommentApi,
   generateOperationId,
   taskFromCommittedEvent,
   type ReminderOccurrenceDto,
@@ -49,7 +45,7 @@ import { useComments, useRelations, useTaskActivity } from "../hooks/useTaskDeta
 import { parseRoute } from "../hooks/useRouting";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useFormDraft } from "../context/FormDrafts";
-import { requestNotificationPermissionNonBlocking } from "../hooks/useReminderDelivery";
+import { requestNotificationPermission } from "../hooks/useReminderDelivery";
 import { formatRecurrenceLabel } from "../lib/recurrence";
 import {
   formatMutationError,
@@ -69,6 +65,9 @@ import {
   sameTaskDraft,
   type TaskDraft,
 } from "./taskDraft";
+import { TaskDiscussion } from "./task-detail/TaskDiscussion";
+import { useTaskCandidateSearch } from "./task-detail/useTaskCandidateSearch";
+import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 const MarkdownPreview = lazy(() =>
   import("./MarkdownPreview").then((m) => ({ default: m.MarkdownPreview })),
@@ -111,6 +110,11 @@ const readyToSave = {
   submitted: null,
 };
 const expiredSave = "Couldn’t confirm the save. Check your list before saving again.";
+const STATUS_LABELS: Record<TaskDto["status"], string> = {
+  pending: "To do",
+  completed: "Completed",
+  cancelled: "Cancelled",
+};
 
 function useDetailSave<T>(key: string, onSaved: (receipt: MutationResponse) => void) {
   type State = Omit<typeof readyToSave, "value" | "submitted"> & {
@@ -275,20 +279,13 @@ export function TaskDetailPanel({
   const [error, setError] = useState<string | null>(null);
   const savingEdit = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [activeTab, setActiveTab] = useState<"comments" | "activity">("comments");
   const [newComment, setNewComment] = useState("");
   const [commentEdits, setCommentEdits] = useState<Record<string, string>>({});
   const [parent, setParent] = useState<TaskDto | null>(null);
   const [subtasks, setSubtasks] = useState<TaskDto[]>([]);
-  const [parentSearch, setParentSearch] = useState("");
-  const [parentResults, setParentResults] = useState<TaskDto[]>([]);
-  const [parentSearching, setParentSearching] = useState(false);
   const [showParentSearch, setShowParentSearch] = useState(false);
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const [fixtureAddingSubtask, setFixtureAddingSubtask] = useState(initialFocus === "subtask");
-  const [relSearch, setRelSearch] = useState("");
-  const [relResults, setRelResults] = useState<TaskDto[]>([]);
-  const [relSearching, setRelSearching] = useState(false);
   const [showRelSearch, setShowRelSearch] = useState(false);
   const [relKind, setRelKind] = useState<"blocks" | "blocked_by">("blocks");
   const [relationTitles, setRelationTitles] = useState<Map<string, string>>(new Map());
@@ -449,76 +446,34 @@ export function TaskDetailPanel({
     };
   }, [blocks, blockedBy, task.id, revision]);
 
-  useEffect(() => {
-    if (!showParentSearch || !parentSearch.trim()) {
-      setParentResults([]);
-      return;
-    }
-    let cancelled = false;
-    const handle = window.setTimeout(() => {
-      setParentSearching(true);
-      void listTasks({ search: parentSearch.trim(), limit: 8 })
-        .then((page) => {
-          if (cancelled) return;
-          const graph = [
-            { id: committed.id, parent_id: committed.parent_id },
-            ...subtasks.map((s) => ({ id: s.id, parent_id: s.parent_id })),
-            ...(parent ? [{ id: parent.id, parent_id: parent.parent_id }] : []),
-          ];
-          setParentResults(
-            page.tasks.filter(
-              (candidate) =>
-                candidate.id !== committed.id &&
-                !wouldCreateParentCycle(graph, committed.id, candidate.id),
-            ),
-          );
-        })
-        .catch(() => {
-          if (!cancelled) setParentResults([]);
-        })
-        .finally(() => {
-          if (!cancelled) setParentSearching(false);
-        });
-    }, 200);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(handle);
-    };
-  }, [showParentSearch, parentSearch, committed.id, committed.parent_id, parent, subtasks]);
+  const { id: taskId, parent_id: currentParentId } = committed;
+  const selectParentCandidates = useCallback(
+    (tasks: TaskDto[]) => {
+      const graph = [
+        { id: taskId, parent_id: currentParentId },
+        ...subtasks.map((s) => ({ id: s.id, parent_id: s.parent_id })),
+        ...(parent ? [{ id: parent.id, parent_id: parent.parent_id }] : []),
+      ];
+      return tasks.filter(
+        (candidate) =>
+          candidate.id !== taskId && !wouldCreateParentCycle(graph, taskId, candidate.id),
+      );
+    },
+    [taskId, currentParentId, parent, subtasks],
+  );
+  const parentSearch = useTaskCandidateSearch(showParentSearch, selectParentCandidates);
 
-  useEffect(() => {
-    if (!showRelSearch || !relSearch.trim()) {
-      setRelResults([]);
-      return;
-    }
-    let cancelled = false;
-    const handle = window.setTimeout(() => {
-      setRelSearching(true);
-      void listTasks({ search: relSearch.trim(), limit: 8 })
-        .then((page) => {
-          if (cancelled) return;
-          const blockedIds = new Set([
-            ...blocks.map((r) => r.to_task_id),
-            ...blockedBy.map((r) => r.from_task_id),
-          ]);
-          setRelResults(
-            page.tasks.filter(
-              (candidate) => candidate.id !== committed.id && !blockedIds.has(candidate.id),
-            ),
-          );
-        })
-        .catch(() => {
-          if (!cancelled) setRelResults([]);
-        })
-        .finally(() => {
-          if (!cancelled) setRelSearching(false);
-        });
-    }, 200);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(handle);
-    };
-  }, [showRelSearch, relSearch, committed.id, blocks, blockedBy]);
+  const selectRelationCandidates = useCallback(
+    (tasks: TaskDto[]) => {
+      const blockedIds = new Set([
+        ...blocks.map((r) => r.to_task_id),
+        ...blockedBy.map((r) => r.from_task_id),
+      ]);
+      return tasks.filter((candidate) => candidate.id !== taskId && !blockedIds.has(candidate.id));
+    },
+    [taskId, blocks, blockedBy],
+  );
+  const relationSearch = useTaskCandidateSearch(showRelSearch, selectRelationCandidates);
 
   const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (page || confirmDelete || event.defaultPrevented) return;
@@ -727,8 +682,7 @@ export function TaskDetailPanel({
         return;
       }
       setShowParentSearch(false);
-      setParentSearch("");
-      setParentResults([]);
+      parentSearch.clear();
     } catch {
       setResourceError("Could not update parent.");
     } finally {
@@ -775,8 +729,7 @@ export function TaskDetailPanel({
         setResourceError("Could not add relation.");
         return;
       }
-      setRelSearch("");
-      setRelResults([]);
+      relationSearch.clear();
       setShowRelSearch(false);
       void reloadRelations();
       void reloadActivity();
@@ -875,7 +828,7 @@ export function TaskDetailPanel({
     if (!reminderInput.trim() || reminderSaving.current || unconfirmedReminder) return;
     try {
       const iso = utcInstantFromLocalDateTimeInput(reminderInput.trim(), committed.remind_at);
-      requestNotificationPermissionNonBlocking();
+      void requestNotificationPermission();
       void saveReminder(iso);
     } catch (caught) {
       setReminderError(
@@ -970,7 +923,11 @@ export function TaskDetailPanel({
           }
           onClick={(e) => e.stopPropagation()}
         >
-          {page && <h1 className="sr-only">{committed.title}</h1>}
+          {page && (
+            <h1 id={VIEW_HEADING_ID} className="sr-only">
+              {committed.title}
+            </h1>
+          )}
           <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-2 min-[240px]:px-3 min-[240px]:py-3 md:px-6">
             <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-on-surface-muted">
               <Inbox size={12} className="shrink-0" />
@@ -983,10 +940,10 @@ export function TaskDetailPanel({
                   type="button"
                   onClick={() => onEnterFocusMode(committed.id)}
                   aria-label="Enter Focus Mode"
-                  className="sr-only"
+                  title="Enter Focus Mode"
+                  className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface"
                 >
-                  <Focus size={14} aria-hidden="true" />
-                  Focus
+                  <Focus size={16} aria-hidden="true" />
                 </button>
               )}
               {onAskAi && (
@@ -1027,7 +984,7 @@ export function TaskDetailPanel({
                     onOpenFullPage(committed.id);
                     onClose();
                   }}
-                  aria-label="Open task actions"
+                  aria-label="Open as full page"
                   className="min-h-7 min-w-7 rounded-md p-1.5 text-on-surface-muted transition-colors hover:bg-surface-tertiary hover:text-on-surface max-[239px]:hidden"
                   title="Open as full page"
                 >
@@ -1225,6 +1182,9 @@ export function TaskDetailPanel({
                             }`}
                           >
                             {sub.title}
+                            {sub.status === "completed" && (
+                              <span className="sr-only">, completed</span>
+                            )}
                           </button>
                         ) : (
                           <span
@@ -1235,6 +1195,9 @@ export function TaskDetailPanel({
                             }
                           >
                             {sub.title}
+                            {sub.status === "completed" && (
+                              <span className="sr-only">, completed</span>
+                            )}
                           </span>
                         )}
                       </div>
@@ -1342,25 +1305,25 @@ export function TaskDetailPanel({
                     <input
                       id="parent-search"
                       type="search"
-                      value={parentSearch}
-                      onChange={(e) => setParentSearch(e.target.value)}
+                      value={parentSearch.query}
+                      onChange={(e) => parentSearch.setQuery(e.target.value)}
                       placeholder="Search tasks…"
                       disabled={pending}
                       autoFocus
                       className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
                     />
-                    {parentSearching && (
+                    {parentSearch.searching && (
                       <p className="mt-1 text-xs text-on-surface-muted" role="status">
                         Searching…
                       </p>
                     )}
-                    {parentResults.length > 0 && (
+                    {parentSearch.results.length > 0 && (
                       <ul
                         role="listbox"
                         aria-label="Parent candidates"
                         className="mt-1 max-h-32 overflow-y-auto rounded-md border border-border bg-surface"
                       >
-                        {parentResults.map((candidate) => (
+                        {parentSearch.results.map((candidate) => (
                           <li key={candidate.id}>
                             <button
                               type="button"
@@ -1379,8 +1342,7 @@ export function TaskDetailPanel({
                       type="button"
                       onClick={() => {
                         setShowParentSearch(false);
-                        setParentSearch("");
-                        setParentResults([]);
+                        parentSearch.clear();
                       }}
                       className="mt-1 text-xs text-on-surface-muted hover:text-on-surface"
                     >
@@ -1533,25 +1495,25 @@ export function TaskDetailPanel({
                     <input
                       id="relation-search"
                       type="search"
-                      value={relSearch}
-                      onChange={(e) => setRelSearch(e.target.value)}
+                      value={relationSearch.query}
+                      onChange={(e) => relationSearch.setQuery(e.target.value)}
                       placeholder="Search tasks to link…"
                       disabled={pending}
                       autoFocus
                       className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
                     />
-                    {relSearching && (
+                    {relationSearch.searching && (
                       <p className="text-xs text-on-surface-muted" role="status">
                         Searching…
                       </p>
                     )}
-                    {relResults.length > 0 && (
+                    {relationSearch.results.length > 0 && (
                       <ul
                         role="listbox"
                         aria-label="Relation candidates"
                         className="max-h-32 overflow-y-auto rounded-md border border-border bg-surface"
                       >
-                        {relResults.map((candidate) => (
+                        {relationSearch.results.map((candidate) => (
                           <li key={candidate.id}>
                             <button
                               type="button"
@@ -1570,8 +1532,7 @@ export function TaskDetailPanel({
                       type="button"
                       onClick={() => {
                         setShowRelSearch(false);
-                        setRelSearch("");
-                        setRelResults([]);
+                        relationSearch.clear();
                       }}
                       className="text-xs text-on-surface-muted hover:text-on-surface"
                     >
@@ -1614,112 +1575,20 @@ export function TaskDetailPanel({
                   </button>
                 </div>
               ))}
-              {workflow?.comments_enabled && (
-                <div className="border-t border-border pt-4">
-                  <div
-                    className="mb-3 flex min-w-0 flex-wrap gap-x-4 gap-y-1 border-b border-border"
-                    role="tablist"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("comments")}
-                      aria-selected={activeTab === "comments"}
-                      role="tab"
-                      className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
-                        activeTab === "comments"
-                          ? "border-b-2 border-accent-action text-on-surface"
-                          : "text-on-surface-muted hover:text-on-surface"
-                      }`}
-                    >
-                      <MessageSquare size={14} aria-hidden="true" />
-                      Comments
-                      {comments.length > 0 && (
-                        <span className="ml-0.5 text-xs text-on-surface-muted">
-                          ({comments.length})
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("activity");
-                        void reloadActivity();
-                      }}
-                      aria-selected={activeTab === "activity"}
-                      role="tab"
-                      className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
-                        activeTab === "activity"
-                          ? "border-b-2 border-accent-action text-on-surface"
-                          : "text-on-surface-muted hover:text-on-surface"
-                      }`}
-                    >
-                      <History size={14} aria-hidden="true" />
-                      Activity
-                    </button>
-                  </div>
-
-                  {activeTab === "comments" ? (
-                    <div>
-                      {commentsLoading === "loading" ? (
-                        <p className="text-sm text-on-surface-muted" role="status">
-                          Loading comments…
-                        </p>
-                      ) : comments.length === 0 ? (
-                        <p className="text-sm text-on-surface-muted">No comments yet.</p>
-                      ) : (
-                        <div className="mb-3 space-y-2">
-                          {comments.map((comment) => (
-                            <CommentRow
-                              key={comment.id}
-                              comment={comment}
-                              edit={commentEdits[comment.id]}
-                              setEdit={(value) => setCommentEdit(comment.id, value)}
-                              onReload={reloadCommentsAndActivity}
-                            />
-                          ))}
-                        </div>
-                      )}
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={newComment}
-                          onChange={(e) => setNewComment(e.target.value)}
-                          placeholder="Add a comment…"
-                          disabled={pending}
-                          className="flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-focus"
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") void handleAddComment();
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleAddComment()}
-                          disabled={pending || !newComment.trim()}
-                          aria-label="Add comment"
-                          className="rounded-md bg-accent-action px-3 py-2 text-sm text-on-accent-action disabled:opacity-50"
-                        >
-                          <Plus size={16} />
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div>
-                      {activity.length === 0 ? (
-                        <p className="text-sm text-on-surface-muted">No activity yet.</p>
-                      ) : (
-                        <div className="space-y-1">
-                          {activity.map((entry) => (
-                            <ActivityRow
-                              key={`${entry.revision}-${entry.sequence}`}
-                              entry={entry}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+              <TaskDiscussion
+                enabled={Boolean(workflow?.comments_enabled)}
+                comments={comments}
+                loadingComments={commentsLoading === "loading"}
+                activity={activity}
+                pending={pending}
+                newComment={newComment}
+                setNewComment={setNewComment}
+                commentEdits={commentEdits}
+                setCommentEdit={setCommentEdit}
+                onAddComment={handleAddComment}
+                reloadActivity={reloadActivity}
+                reloadCommentsAndActivity={reloadCommentsAndActivity}
+              />
 
               {conflicts.length > 0 && (
                 <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
@@ -1815,7 +1684,7 @@ export function TaskDetailPanel({
                             onClick={() => updateDraft("due_date", "")}
                             disabled={pending}
                             aria-label="Clear due date"
-                            className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                            className="flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                             title="Clear date"
                           >
                             <X size={12} />
@@ -1861,7 +1730,7 @@ export function TaskDetailPanel({
                               onClick={() => updateDeadline("")}
                               disabled={pending}
                               aria-label="Clear deadline"
-                              className="p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                              className="flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                               title="Clear deadline"
                             >
                               <X size={12} />
@@ -1929,7 +1798,7 @@ export function TaskDetailPanel({
                               disabled={pending}
                               className="rounded-md bg-error/10 px-3 py-1.5 text-xs text-error hover:bg-error/20"
                             >
-                              Cancel
+                              Mark as cancelled
                             </button>
                           </>
                         )}
@@ -1954,8 +1823,8 @@ export function TaskDetailPanel({
                             Restore
                           </button>
                         )}
-                        <span className="rounded-full border border-border/60 bg-surface-secondary px-2.5 py-1 text-[11px] font-medium capitalize text-on-surface-secondary">
-                          {committed.status}
+                        <span className="rounded-full border border-border/60 bg-surface-secondary px-2.5 py-1 text-[0.6875rem] font-medium text-on-surface-secondary">
+                          {STATUS_LABELS[committed.status]}
                         </span>
                       </div>
                     </div>
@@ -2134,7 +2003,7 @@ export function TaskDetailPanel({
                         disabled={savingReminder || Boolean(unconfirmedReminder)}
                         onClick={() => void saveReminder(null)}
                         aria-label="Clear reminder"
-                        className="absolute top-0 right-0 p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                        className="absolute top-0 right-0 flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                         title="Clear reminder"
                       >
                         <X size={12} />
@@ -2183,7 +2052,7 @@ export function TaskDetailPanel({
                         {reminderOccurrences.slice(0, 5).map((row) => (
                           <li
                             key={`${row.remind_at}-${row.state}`}
-                            className="text-[11px] text-on-surface-muted"
+                            className="text-[0.6875rem] text-on-surface-muted"
                           >
                             {new Date(row.remind_at).toLocaleString()} · {row.state}
                           </li>
@@ -2249,7 +2118,7 @@ export function TaskDetailPanel({
                         disabled={pending}
                         onClick={() => updateDraft("recurrence_rule", "")}
                         aria-label="Clear recurrence"
-                        className="absolute top-0 right-0 p-0.5 text-on-surface-muted transition-colors hover:text-on-surface"
+                        className="absolute top-0 right-0 flex size-6 items-center justify-center rounded text-on-surface-muted transition-colors hover:text-on-surface"
                         title="Clear recurrence"
                       >
                         <X size={12} />
@@ -2401,91 +2270,5 @@ function TagSelector({
         </option>
       ))}
     </select>
-  );
-}
-
-function CommentRow({
-  comment,
-  onReload,
-  edit,
-  setEdit,
-}: {
-  comment: CommentDto;
-  onReload: () => void;
-  edit: string | undefined;
-  setEdit: (value?: string) => void;
-}) {
-  return (
-    <div className="rounded-md border border-border/50 p-2">
-      {edit !== undefined ? (
-        <div>
-          <textarea
-            value={edit}
-            onChange={(e) => setEdit(e.target.value)}
-            rows={3}
-            className="w-full rounded border border-border px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-focus"
-          />
-          <div className="mt-1 flex gap-1">
-            <button
-              type="button"
-              onClick={async () => {
-                await patchCommentApi(comment.id, { content: edit.trim() }, generateOperationId());
-                setEdit();
-                void onReload();
-              }}
-              className="rounded bg-accent-action px-2 py-0.5 text-xs text-on-accent-action"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              onClick={() => setEdit()}
-              className="rounded border border-border px-2 py-0.5 text-xs text-on-surface-secondary"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div>
-          <p className="whitespace-pre-wrap text-sm text-on-surface">{comment.content}</p>
-          <div className="mt-1 flex items-center gap-2 text-xs text-on-surface-muted">
-            <span>{new Date(comment.created_at).toLocaleString()}</span>
-            <button
-              type="button"
-              onClick={() => setEdit(comment.content)}
-              className="text-on-surface-muted hover:text-on-surface"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await deleteCommentApi(comment.id, generateOperationId());
-                void onReload();
-              }}
-              className="text-on-surface-muted hover:text-error"
-            >
-              Delete
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ActivityRow({ entry }: { entry: TaskActivityDto }) {
-  return (
-    <div className="border-b border-border/20 py-1 text-xs text-on-surface-muted">
-      <span className="font-medium text-on-surface-secondary">{entry.action}</span>
-      {entry.field && <span> · {entry.field}</span>}
-      {entry.old_value && (
-        <span>
-          : {entry.old_value} → {entry.new_value}
-        </span>
-      )}
-      <span className="ml-2">{new Date(entry.created_at).toLocaleString()}</span>
-    </div>
   );
 }

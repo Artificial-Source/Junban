@@ -181,10 +181,13 @@ pub enum BulkAction {
 /// `as_of_date` is the local civil day used for due/overdue views. The recent-
 /// completion timestamps are the exact UTC half-open window covering that local
 /// day and the previous 13 local days (14 local civil days total), computed from
-/// one zoned clock sample so DST transitions stay correct.
+/// one zoned clock sample so DST transitions stay correct. `day_start` narrows
+/// the same window to the local day itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TaskListAsOf {
     pub as_of_date: Date,
+    /// Inclusive lower UTC bound of the local day; it ends at `recent_completed_until`.
+    pub day_start: Timestamp,
     /// Inclusive lower UTC bound for Inbox recent completions.
     pub recent_completed_from: Timestamp,
     /// Exclusive upper UTC bound for Inbox recent completions.
@@ -214,22 +217,20 @@ impl TaskListAsOf {
                 reason: "date overflow computing recent-completion window",
             }
         })?;
-        let recent_completed_from = first_recent
-            .to_zoned_datetime(time_zone.clone())
-            .map_err(|_| junban_domain::ValidationError::Invalid {
-                field: "as_of_date",
-                reason: "could not resolve local day start to a timestamp",
-            })?
-            .timestamp();
-        let recent_completed_until = next_local_day
-            .to_zoned_datetime(time_zone.clone())
-            .map_err(|_| junban_domain::ValidationError::Invalid {
-                field: "as_of_date",
-                reason: "could not resolve next local day start to a timestamp",
-            })?
-            .timestamp();
+        let local_day_start = |day: Date| {
+            day.to_zoned_datetime(time_zone.clone())
+                .map(|start| start.timestamp())
+                .map_err(|_| junban_domain::ValidationError::Invalid {
+                    field: "as_of_date",
+                    reason: "could not resolve local day start to a timestamp",
+                })
+        };
+        let day_start = local_day_start(as_of_date)?;
+        let recent_completed_from = local_day_start(first_recent)?;
+        let recent_completed_until = local_day_start(next_local_day)?;
         Ok(Self {
             as_of_date,
+            day_start,
             recent_completed_from,
             recent_completed_until,
         })
@@ -273,6 +274,7 @@ mod task_list_as_of_tests {
             as_of.recent_completed_until.to_string(),
             "2026-07-30T06:00:00Z"
         );
+        assert_eq!(as_of.day_start.to_string(), "2026-07-29T06:00:00Z");
         let local_evening: Timestamp = "2026-07-30T00:00:00Z".parse().unwrap();
         assert!(local_evening >= as_of.recent_completed_from);
         assert!(local_evening < as_of.recent_completed_until);
@@ -295,6 +297,7 @@ mod task_list_as_of_tests {
             as_of.recent_completed_until.to_string(),
             "2026-07-29T12:00:00Z"
         );
+        assert_eq!(as_of.day_start.to_string(), "2026-07-28T12:00:00Z");
         let local_morning: Timestamp = "2026-07-28T13:00:00Z".parse().unwrap();
         assert!(local_morning >= as_of.recent_completed_from);
         assert!(local_morning < as_of.recent_completed_until);
@@ -324,6 +327,10 @@ pub struct TaskListPage {
     pub tasks: Vec<Task>,
     pub revision: u64,
     pub as_of_date: Date,
+    /// Tasks completed on the local day `as_of_date`, counted only for the Today view.
+    /// Other filters and paging do not narrow it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_today: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<TaskCursor>,
 }
@@ -423,6 +430,17 @@ pub struct SectionPatch {
 pub struct TagDraft {
     pub name: TagName,
     pub color: HexColor,
+}
+
+/// What the screen a quick entry was typed on adds to its text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CaptureDefaults {
+    /// Put a task whose text gives no date on the owner's current day.
+    pub today_default: bool,
+    /// Project for a task whose text names none, such as the project being viewed.
+    pub project_id: Option<ProjectId>,
+    /// The owner's day the person reviewed. A save on another day is refused, not re-dated.
+    pub expected_as_of_date: Option<Date>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

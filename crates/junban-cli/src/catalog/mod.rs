@@ -23,9 +23,7 @@ use crate::error::CliError;
 
 pub use openapi::OPENAPI_JSON;
 use operations::EXCLUDED_OPERATION_IDS;
-pub use wrappers::{
-    WRAPPER_OUTPUT_PATH, WRAPPER_WRITE_TOKEN, confirm_field_name, validate_wrapper_input,
-};
+pub use wrappers::{WRAPPER_OUTPUT_PATH, WRAPPER_WRITE_TOKEN, validate_wrapper_input};
 
 /// Catalog format version consumed by `tools list` and later MCP `tools/list`.
 pub const CATALOG_VERSION: u32 = 1;
@@ -269,7 +267,7 @@ pub fn build_catalog() -> Result<ToolCatalog, String> {
         let meta = inventory_meta(operation_id)
             .ok_or_else(|| format!("approved operation '{operation_id}' lacks catalog metadata"))?;
 
-        let mut input_schema = openapi::build_input_schema(&doc, operation, meta.wrapper)?;
+        let mut input_schema = openapi::build_input_schema(&doc, operation)?;
         wrappers::apply_wrapper_to_schema(&mut input_schema, meta.wrapper, meta.confirm_value)?;
         if let Some(examples) = input_examples(operation_id) {
             input_schema["examples"] = examples;
@@ -446,7 +444,7 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
     Some(match operation_id {
         // Tasks
         "list_tasks" => read(
-            "List or search tasks. Today includes pending tasks due on or before the owner's civil date (as_of_date). For just one due date, use due_on; use overdue:true for pending tasks due before today. Status accepts pending, completed, cancelled, or a comma-separated combination; omitted adds no filter beyond the view. Resolve exact task IDs from the results. Pass next_cursor as cursor with the same filters and sort until it is absent or null; gather all matching IDs before mutating.",
+            "List or search tasks. Today includes pending tasks due on or before the owner's civil date (as_of_date); its completed_today counts tasks finished on that date. For just one due date, use due_on; use overdue:true for pending tasks due before today. Status accepts pending, completed, cancelled, or a comma-separated combination; omitted adds no filter beyond the view. Resolve exact task IDs from the results. Pass next_cursor as cursor with the same filters and sort until it is absent or null; gather all matching IDs before mutating.",
         ),
         "get_task" => read("Get one task by exact UUID from a prior task read."),
         "create_task" => mutation(
@@ -499,8 +497,9 @@ fn inventory_meta(operation_id: &str) -> Option<InventoryMeta> {
             never_retry: false,
             confirm_value: Some("delete"),
         },
+        // Undoing a creation deletes what was created.
         "undo_operation" => {
-            mutation_no_body("Undo a prior mutation by source operation ID", false, false)
+            mutation_no_body("Undo a prior mutation by source operation ID", true, false)
         }
 
         // Organization / catalog

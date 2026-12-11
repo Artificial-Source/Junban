@@ -21,6 +21,8 @@ export interface TaskQueryState {
   tasks: TaskDto[];
   revision: number;
   asOfDate: string | null;
+  /** Tasks finished on `asOfDate`; the server counts them only for the Today view. */
+  completedToday: number | null;
   nextCursor: string | null;
   loading: boolean;
   loadingMore: boolean;
@@ -212,6 +214,7 @@ export function useTaskQuery(params?: TaskListParams): TaskQueryState & {
             tasks: [...entries.values()],
             revision,
             asOfDate: snapshot.as_of_date,
+            completedToday: snapshot.completed_today ?? null,
             nextCursor: snapshot.next_cursor ?? null,
             loadingMore: false,
             error: null,
@@ -289,7 +292,15 @@ export function useTaskQuery(params?: TaskListParams): TaskQueryState & {
         return;
       }
       const result = applyTaskEventToList(tasks, revision, event);
-      if (result.needsRefresh || !scope.loaded) return requestResync();
+      // A deleted task, or one deleted with it, may be one the server counted as finished today.
+      // Tasks this list holds as pending were not, so removing them leaves the count as it is.
+      const countChanged =
+        scope.state.completedToday !== null &&
+        event.event_type === "task.deleted" &&
+        !(event.affected.task_ids ?? []).every((id) =>
+          tasks.some((task) => task.id === id && task.status === "pending"),
+        );
+      if (result.needsRefresh || countChanged || !scope.loaded) return requestResync();
       publish({ tasks: result.tasks, revision: result.revision });
     },
     [publish, reload, requestResync, scope],
@@ -309,6 +320,7 @@ function emptyView(): TaskQueryState {
     tasks: [],
     revision: 0,
     asOfDate: null,
+    completedToday: null,
     nextCursor: null,
     loading: true,
     loadingMore: false,

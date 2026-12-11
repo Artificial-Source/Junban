@@ -2,6 +2,14 @@
 //! state rather than assuming that writing a preference enabled autostart.
 
 use super::{AppHandle, Desktop, err};
+use std::path::PathBuf;
+
+/// The installed executable, captured so login I/O can run on the blocking pool.
+pub(super) type Binary = Result<PathBuf, String>;
+
+pub(super) fn binary(desktop: &Desktop) -> Binary {
+    desktop.binary.as_ref().cloned().map_err(err)
+}
 
 #[cfg(windows)]
 mod windows;
@@ -11,13 +19,13 @@ pub(super) use windows::{registration, status};
 #[cfg(not(windows))]
 pub(super) fn status(
     app: &AppHandle,
-    desktop: &Desktop,
+    binary: &Binary,
 ) -> Result<(bool, Option<&'static str>), String> {
-    registration(app, desktop, None).map(|enabled| (enabled, None))
+    registration(app, binary, None).map(|enabled| (enabled, None))
 }
 
 #[cfg(target_os = "macos")]
-pub fn registration(app: &AppHandle, _: &Desktop, enabled: Option<bool>) -> Result<bool, String> {
+pub fn registration(app: &AppHandle, _: &Binary, enabled: Option<bool>) -> Result<bool, String> {
     use tauri_plugin_autostart::ManagerExt;
     let os = app.autolaunch();
     if let Some(wanted) = enabled
@@ -30,7 +38,7 @@ pub fn registration(app: &AppHandle, _: &Desktop, enabled: Option<bool>) -> Resu
 #[cfg(target_os = "linux")]
 pub fn registration(
     app: &AppHandle,
-    desktop: &Desktop,
+    binary: &Binary,
     enabled: Option<bool>,
 ) -> Result<bool, String> {
     use tauri::Manager;
@@ -39,7 +47,7 @@ pub fn registration(
         .config_dir()
         .map_err(err)?
         .join("autostart/org.artificialsource.junban.desktop");
-    xdg::registration(&file, desktop.binary.as_ref().map_err(err)?, enabled)
+    xdg::registration(&file, binary.as_deref().map_err(err)?, enabled)
 }
 #[cfg(target_os = "linux")]
 mod xdg {

@@ -23,24 +23,24 @@ use junban_domain::{
 
 use crate::requests::project_tasks;
 use crate::{
-    AiCredentialBindResult, AiMemoryListPage, AiSessionListPage, AnalysisTaskScope, AppError,
-    BindAiCredentialRequest, BulkAction, CalendarTasksPage, CancelAiResponseRequest,
-    CatalogSnapshot, ClearAiCredentialRequest, ClearAiSessionRequest, CollectedTasks, CommentPatch,
-    CommittedEvent, CommittedMutation, CreateAiMemoryRequest, CreateAiSessionRequest,
-    DailyPlanPage, DeleteAiMemoryRequest, DeleteAiSessionRequest, DopamineMenuPage, EatTheFrogPage,
-    EndOfDayPage, EventCatchUp, ExportFormat, FinishAiResponseRequest, LinkAiSessionMemoryRequest,
-    ListAiMemoriesRequest, ListAiMessagesRequest, ListAiSessionsRequest, MoveTarget, NudgesPage,
-    PluginCatalogQuery, PluginProjectQueryPage, PluginQueryError, PluginTagQueryPage,
-    PluginTaskQuery, PluginTaskQueryPage, PreparedAiResponse, ProjectDraft, ProjectPatch,
-    ProposeAiApprovalRequest, RenameAiSessionRequest, ReorderScope, ReplanPastBlocksAction,
-    ReplanPastBlocksPreview, Repository, RepositoryError, ReserveDailyAiResponseRequest,
-    RewriteAiResponseRequest, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch,
-    SelectAiMemoriesRequest, SetAiApprovalStatusRequest, StagedFile, StatsPage, SyncState,
-    TagDraft, TagPatch, TaskJarPage, TaskListAsOf, TaskListPage, TaskPatch, TemplateApply,
-    TemplateDraft, TemplatePatch, TemporalContext, TemporalSettings, TimeBlockPatch,
-    TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor, TimeblockingRangePage,
-    TimeblockingRangeQuery, UpdateAiMemoryRequest, UpsertAiMessageRequest, UpsertAiRunStateRequest,
-    WeeklyReviewPage,
+    AiCredentialBindResult, AiMemoryListPage, AiResourceMutation, AiSessionListPage,
+    AnalysisTaskScope, AppError, BindAiCredentialRequest, BulkAction, CalendarTasksPage,
+    CancelAiResponseRequest, CatalogSnapshot, ClearAiCredentialRequest, ClearAiSessionRequest,
+    CollectedTasks, CommentPatch, CommittedEvent, CommittedMutation, CreateAiMemoryRequest,
+    CreateAiSessionRequest, DailyPlanPage, DeleteAiMemoryRequest, DeleteAiSessionRequest,
+    DopamineMenuPage, EatTheFrogPage, EndOfDayPage, EventCatchUp, ExportFormat,
+    FinishAiResponseRequest, LinkAiSessionMemoryRequest, ListAiMemoriesRequest,
+    ListAiMessagesRequest, ListAiSessionsRequest, MoveTarget, NudgesPage, PluginCatalogQuery,
+    PluginProjectQueryPage, PluginQueryError, PluginTagQueryPage, PluginTaskQuery,
+    PluginTaskQueryPage, PreparedAiResponse, ProjectDraft, ProjectPatch, ProposeAiApprovalRequest,
+    RenameAiSessionRequest, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
+    Repository, RepositoryError, ReserveDailyAiResponseRequest, RewriteAiResponseRequest,
+    SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, SelectAiMemoriesRequest,
+    SetAiApprovalStatusRequest, StagedFile, StatsPage, SyncState, TagDraft, TagPatch, TaskJarPage,
+    TaskListAsOf, TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch,
+    TemporalContext, TemporalSettings, TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch,
+    TimeblockingOwnerCursor, TimeblockingRangePage, TimeblockingRangeQuery, UpdateAiMemoryRequest,
+    UpsertAiMessageRequest, UpsertAiRunStateRequest, WeeklyReviewPage,
 };
 
 /// Cursor page size used when collecting multi-page task reads.
@@ -200,15 +200,10 @@ where
         &self,
         operation_id: OperationId,
         input: String,
-        today_default: bool,
+        defaults: crate::CaptureDefaults,
     ) -> Result<CommittedMutation, AppError> {
         self.repository
-            .capture_task(
-                operation_id,
-                input,
-                today_default,
-                jiff::ZonedDateTime::now(),
-            )
+            .capture_task(operation_id, input, defaults, jiff::ZonedDateTime::now())
             .await
             .map_err(Into::into)
     }
@@ -1405,6 +1400,18 @@ where
             .map_err(AppError::from)
     }
 
+    pub async fn patch_ai_config(
+        &self,
+        operation_id: OperationId,
+        patch: SettingsPatch,
+    ) -> Result<crate::AiConfigSnapshot, AppError> {
+        patch.validate()?;
+        self.repository
+            .patch_ai_config(operation_id, patch, Timestamp::now())
+            .await
+            .map_err(AppError::from)
+    }
+
     /// Parse transfer content into a fingerprint-bound import preview.
     pub async fn preview_import(
         &self,
@@ -1457,6 +1464,17 @@ where
             .map_err(AppError::from)
     }
 
+    /// Reserve the final cutover before the owner stops normal traffic or optional runtimes.
+    pub async fn reserve_restore(
+        &self,
+        candidate: StagedFile,
+    ) -> Result<crate::ReservedRestore<'_>, AppError> {
+        self.repository
+            .reserve_restore(candidate)
+            .await
+            .map_err(AppError::from)
+    }
+
     /// Cut over to a previously validated and epoch-rotated candidate.
     pub async fn restore_backup(&self, candidate: StagedFile) -> Result<(), AppError> {
         self.repository
@@ -1471,7 +1489,7 @@ where
         &self,
         operation_id: OperationId,
         request: CreateAiSessionRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiSession>, AppError> {
         // Fresh ID per attempt; excluded from receipt request bytes so exact retries
         // replay the original committed resource even when this throwaway differs.
         self.repository
@@ -1489,7 +1507,7 @@ where
         &self,
         operation_id: OperationId,
         request: RenameAiSessionRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiSession>, AppError> {
         self.repository
             .rename_ai_session(
                 operation_id,
@@ -1516,7 +1534,7 @@ where
         &self,
         operation_id: OperationId,
         request: ClearAiSessionRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiSession>, AppError> {
         self.repository
             .clear_ai_session(operation_id, request.session_id, Timestamp::now())
             .await
@@ -1583,7 +1601,7 @@ where
         &self,
         operation_id: OperationId,
         request: CreateAiMemoryRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiMemory>, AppError> {
         // Fresh ID per attempt; excluded from receipt request bytes so exact retries
         // replay the original committed resource even when this throwaway differs.
         self.repository
@@ -1601,7 +1619,7 @@ where
         &self,
         operation_id: OperationId,
         request: UpdateAiMemoryRequest,
-    ) -> Result<CommittedMutation, AppError> {
+    ) -> Result<AiResourceMutation<AiMemory>, AppError> {
         self.repository
             .update_ai_memory(
                 operation_id,
@@ -1709,6 +1727,17 @@ where
             .map_err(AppError::from)
     }
 
+    pub async fn write_ai_approval(
+        &self,
+        operation_id: OperationId,
+        write: crate::AiApprovalWrite,
+    ) -> Result<crate::AiApprovalSnapshot, AppError> {
+        self.repository
+            .write_ai_approval(operation_id, write, Timestamp::now())
+            .await
+            .map_err(AppError::from)
+    }
+
     pub async fn get_ai_approval(
         &self,
         approval_id: AiApprovalId,
@@ -1768,6 +1797,17 @@ where
     pub async fn ensure_ai_response_current(&self, run_id: AiRunId) -> Result<(), AppError> {
         self.repository
             .ensure_ai_response_current(run_id)
+            .await
+            .map_err(AppError::from)
+    }
+
+    pub async fn prepare_ai_chat(
+        &self,
+        run: AiRunState,
+        setup: crate::AiChatSetup,
+    ) -> Result<crate::AiResponseSnapshot, AppError> {
+        self.repository
+            .prepare_ai_chat(run, setup, Timestamp::now())
             .await
             .map_err(AppError::from)
     }
@@ -2872,7 +2912,7 @@ mod tests {
             &self,
             _: OperationId,
             _: String,
-            _: bool,
+            _: crate::CaptureDefaults,
             _: jiff::ZonedDateTime,
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("capture")
@@ -2998,6 +3038,7 @@ mod tests {
                     tasks: Vec::new(),
                     revision: 0,
                     as_of_date: "2026-07-28".parse().unwrap(),
+                    completed_today: None,
                     next_cursor: None,
                 }))
             })
@@ -3025,6 +3066,7 @@ mod tests {
                     tasks: Vec::new(),
                     revision: 0,
                     as_of_date: "2026-07-28".parse().unwrap(),
+                    completed_today: None,
                     next_cursor: None,
                 }))
             })
@@ -3554,6 +3596,24 @@ mod tests {
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("patch_settings")
         }
+        fn patch_ai_config(
+            &self,
+            _: OperationId,
+            patch: SettingsPatch,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, crate::AiConfigSnapshot> {
+            self.calls.lock().unwrap().push("patch_ai_config");
+            Box::pin(async move {
+                let settings = AppSettings::default_settings()
+                    .apply_patch(&patch)
+                    .map_err(RepositoryError::Validation)?;
+                Ok(crate::AiConfigSnapshot {
+                    ai: settings.ai,
+                    voice: settings.voice,
+                    metadata: Vec::new(),
+                })
+            })
+        }
         fn preview_import(
             &self,
             _: TransferFormat,
@@ -3598,22 +3658,31 @@ mod tests {
                 ))
             })
         }
-        fn restore_backup(&self, _: StagedFile) -> crate::RepositoryFuture<'_, ()> {
-            self.calls.lock().unwrap().push("restore_backup");
+        fn reserve_restore(
+            &self,
+            _: StagedFile,
+        ) -> crate::RepositoryFuture<'_, crate::ReservedRestore<'_>> {
+            self.calls.lock().unwrap().push("reserve_restore");
             Box::pin(async {
                 Err(RepositoryError::Storage(
-                    "restore_backup unused in unit fake".into(),
+                    "reserve_restore unused in unit fake".into(),
                 ))
             })
         }
         fn create_ai_session(
             &self,
             _: OperationId,
-            _: AiSessionId,
-            _: String,
-            _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("create_ai_session")
+            id: AiSessionId,
+            title: String,
+            now: Timestamp,
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiSession>> {
+            let result = self.response("create_ai_session");
+            Box::pin(async move {
+                Ok(AiResourceMutation {
+                    mutation: result.await?,
+                    resource: Some(AiSession::new(id, title, now).unwrap()),
+                })
+            })
         }
         fn rename_ai_session(
             &self,
@@ -3621,8 +3690,8 @@ mod tests {
             _: AiSessionId,
             _: String,
             _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("rename_ai_session")
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiSession>> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn delete_ai_session(
             &self,
@@ -3637,8 +3706,8 @@ mod tests {
             _: OperationId,
             _: AiSessionId,
             _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("clear_ai_session")
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiSession>> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn get_ai_session(&self, _: AiSessionId) -> crate::RepositoryFuture<'_, AiSession> {
             self.calls.lock().unwrap().push("get_ai_session");
@@ -3693,8 +3762,8 @@ mod tests {
             _: AiMemoryId,
             _: String,
             _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("create_ai_memory")
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiMemory>> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn update_ai_memory(
             &self,
@@ -3702,8 +3771,8 @@ mod tests {
             _: AiMemoryId,
             _: String,
             _: Timestamp,
-        ) -> crate::RepositoryFuture<'_, CommittedMutation> {
-            self.response("update_ai_memory")
+        ) -> crate::RepositoryFuture<'_, AiResourceMutation<AiMemory>> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn delete_ai_memory(
             &self,
@@ -3776,6 +3845,15 @@ mod tests {
         ) -> crate::RepositoryFuture<'_, CommittedMutation> {
             self.response("set_ai_approval_status")
         }
+        fn write_ai_approval(
+            &self,
+            _: OperationId,
+            _: crate::AiApprovalWrite,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, crate::AiApprovalSnapshot> {
+            self.calls.lock().unwrap().push("write_ai_approval");
+            Box::pin(async { Err(RepositoryError::NotFound) })
+        }
         fn get_ai_approval(&self, _: AiApprovalId) -> crate::RepositoryFuture<'_, AiToolApproval> {
             self.calls.lock().unwrap().push("get_ai_approval");
             Box::pin(async { Err(RepositoryError::NotFound) })
@@ -3820,6 +3898,14 @@ mod tests {
                 .unwrap()
                 .push("ensure_ai_response_current");
             Box::pin(async { Ok(()) })
+        }
+        fn prepare_ai_chat(
+            &self,
+            _: AiRunState,
+            _: crate::AiChatSetup,
+            _: Timestamp,
+        ) -> crate::RepositoryFuture<'_, crate::AiResponseSnapshot> {
+            Box::pin(async { Err(RepositoryError::NotFound) })
         }
         fn reserve_daily_ai_response(
             &self,
@@ -3894,7 +3980,7 @@ mod tests {
             Box::pin(async move {
                 mutation.map(|mutation| AiCredentialBindResult {
                     mutation,
-                    credential_id: None,
+                    credential: None,
                 })
             })
         }
@@ -4322,6 +4408,7 @@ mod tests {
             tasks,
             revision,
             as_of_date: "2026-07-28".parse().unwrap(),
+            completed_today: None,
             next_cursor,
         }
     }
@@ -4383,7 +4470,7 @@ mod tests {
             "2026-07-28".parse().unwrap(),
             DailyCapacityMinutes::DEFAULT,
             &TimeZone::UTC,
-            &[],
+            &[NudgeRuleKind::Overdue, NudgeRuleKind::ApproachingDeadline],
             None,
         );
         let repository = Arc::new(FakeRepository::with_list_pages(vec![list_page(
@@ -4659,7 +4746,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(first.newly_committed);
+        assert!(first.mutation.newly_committed);
         assert!(sink.0.lock().unwrap().is_empty());
 
         *repository.result.lock().unwrap() = Ok(mutation_with_flag(false));
@@ -4672,7 +4759,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(!replay.newly_committed);
+        assert!(!replay.mutation.newly_committed);
         assert!(sink.0.lock().unwrap().is_empty());
         assert_eq!(
             repository.calls.lock().unwrap().as_slice(),

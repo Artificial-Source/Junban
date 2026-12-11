@@ -4,6 +4,7 @@ import type { ProjectDto, PatchProjectRequest } from "../api/client";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useCatalogMutations } from "../hooks/useCatalogMutations";
 import { useFocusTrap } from "../hooks/useFocusTrap";
+import { colorName } from "../lib/colorNames";
 
 const colors = [
   "#8a2be2",
@@ -162,7 +163,7 @@ export function ProjectEditor({ project, onClose }: { project?: ProjectDto; onCl
                   <button
                     key={c}
                     type="button"
-                    aria-label={`Color ${c}`}
+                    aria-label={`Color ${colorName(c)}`}
                     aria-pressed={color === c}
                     onClick={() => setColor(c)}
                     style={{ backgroundColor: c }}

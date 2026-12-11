@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use crate::helpers::{validate_task_refs, validation};
 use crate::ops_types::{Inverse, post_from_tasks, undo_pair};
 use crate::rows::{
-    TASK_COLUMNS, field_activity, insert_new_task, load_project, load_tag, normalize_tag_name,
-    revision_to_i64, storage_error, task_from_row,
+    ProjectNameLookup, TASK_COLUMNS, field_activity, insert_new_task, load_project, load_tag,
+    normalize_tag_name, project_id_named, revision_to_i64, storage_error, task_from_row,
 };
 use crate::tx::{MutationEffect, canonical_json, mutate};
 use crate::{ensure_private_dir, set_private_file_permissions};
@@ -749,8 +749,8 @@ fn ensure_project_named(
     name: &str,
     now: Timestamp,
 ) -> Result<(ProjectId, bool), RepositoryError> {
-    if let Some(id) = crate::rows::project_ids_named(tx, name)?.first() {
-        return Ok((*id, false));
+    if let Some(id) = project_id_named(tx, name, ProjectNameLookup::First)? {
+        return Ok((id, false));
     }
     let entity_name = EntityName::new(name.to_owned()).map_err(validation)?;
     let color = HexColor::new(IMPORT_DEFAULT_COLOR.to_owned()).map_err(validation)?;
@@ -1229,7 +1229,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn transfer_paged_native_exports_reimport_lossless_text_and_tags() {
+    async fn transfer_paged_native_exports_reimport_lossless_text_tags_and_fields() {
         let (_dir, _owner, repo) = repository();
         let now = Timestamp::from_second(1_700_000_000).unwrap();
         let seed: Vec<_> = (0..=EXPORT_PAGE_SIZE)
@@ -1239,7 +1239,12 @@ mod tests {
                     EXPORT_PAGE_SIZE => &["Home, work", "Keep; together", "Quotes \" and \\"],
                     _ => &[],
                 };
-                serde_json::json!({"title": format!("Seed {index:03}"), "tags": tags})
+                let mut entry =
+                    serde_json::json!({"title": format!("Seed {index:03}"), "tags": tags});
+                if index == EXPORT_PAGE_SIZE {
+                    entry["project"] = "Garden, north \"bed\"".into();
+                }
+                entry
             })
             .collect();
         let seeded = repo
@@ -1259,6 +1264,8 @@ mod tests {
             junban_app::TaskPatch {
                 title: Some(TaskTitle::new(title).unwrap()),
                 description: Some(junban_domain::MarkdownText::new(description).unwrap()),
+                priority: Some(Some(junban_domain::Priority::new(3).unwrap())),
+                due_date: Some(Some("2026-08-01".parse().unwrap())),
                 ..Default::default()
             },
             now,
@@ -1280,18 +1287,17 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(applied.event.affected.task_ids.len(), EXPORT_PAGE_SIZE + 1);
-            let task = target
-                .get_task(*applied.event.affected.task_ids.last().unwrap())
-                .await
-                .unwrap();
-            assert_eq!(task.title.as_str(), title);
+            // The project moves its task within the export order, so find tasks by title.
+            let mut by_title = BTreeMap::new();
+            for id in &applied.event.affected.task_ids {
+                let task = target.get_task(*id).await.unwrap();
+                by_title.insert(task.title.as_str().to_owned(), task);
+            }
+            let task = &by_title[title];
             assert_eq!(task.description.as_str(), description);
             let catalog = target.list_catalog().await.unwrap();
-            let ids = &applied.event.affected.task_ids;
-            let first = target.get_task(ids[0]).await.unwrap();
-            assert_eq!(first.title.as_str(), "Seed 000");
-            let second = target.get_task(ids[1]).await.unwrap();
-            assert!(second.tag_ids.is_empty());
+            let first = &by_title["Seed 000"];
+            assert!(by_title["Seed 001"].tag_ids.is_empty());
             let names: BTreeSet<_> = catalog
                 .tags
                 .iter()
@@ -1300,6 +1306,15 @@ mod tests {
                 .collect();
             match format {
                 TransferFormat::Csv | TransferFormat::Json => {
+                    assert_eq!(task.priority.map(|priority| priority.get()), Some(3));
+                    assert_eq!(task.due_date, Some("2026-08-01".parse().unwrap()));
+                    let project = catalog
+                        .projects
+                        .iter()
+                        .find(|project| Some(project.id) == task.project_id)
+                        .unwrap();
+                    assert_eq!(project.name.as_str(), "Garden, north \"bed\"");
+                    assert_eq!(first.project_id, None);
                     let first_tag = catalog
                         .tags
                         .iter()

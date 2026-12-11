@@ -398,7 +398,7 @@ export function VoiceTab() {
               onChange={(event) => setVoiceDraft({ grace_period_ms: Number(event.target.value) })}
               className="w-full accent-accent-action"
             />
-            <div className="flex justify-between text-[10px] text-on-surface-muted">
+            <div className="flex justify-between text-[0.625rem] text-on-surface-muted">
               <span>{(GRACE_PERIOD_MS_MIN / 1000).toFixed(1)}s</span>
               <span>{(GRACE_PERIOD_MS_MAX / 1000).toFixed(1)}s</span>
             </div>

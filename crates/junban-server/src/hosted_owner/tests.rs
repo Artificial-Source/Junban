@@ -450,6 +450,53 @@ async fn recovery_desktop_restores_without_operator_input_and_reopens_the_restor
 }
 
 #[tokio::test]
+async fn shutdown_joins_a_manual_backup_after_its_client_disconnects() {
+    let root = Profile::new();
+    let owner = HostedOwner::start(root.config()).await.unwrap();
+    let state = owner.normal.as_ref().unwrap();
+    let data = state.profile_dir.clone();
+    // Observe the join without retaining the service or the profile lock ourselves.
+    let transfers = std::sync::Arc::clone(&state.transfers);
+    let (pinned, reached) = tokio::sync::oneshot::channel();
+    let (release, resume) = mpsc::channel();
+    junban_storage::pause_next_backup(&data, pinned, resume);
+    let addr = owner.address;
+    let token = fs::read_to_string(data.join("access-token")).unwrap();
+    let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+    socket
+        .write_all(
+            format!(
+                "GET /api/v1/backup HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {}\r\n\r\n",
+                token.trim()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), reached)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(socket);
+    assert!(transfers.manual_backup_job.lock().unwrap().is_some());
+    let shutdown = tokio::spawn(owner.shutdown());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while transfers.manual_backup_job.lock().unwrap().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("owner must reach the backup join");
+    assert!(!shutdown.is_finished());
+    assert!(data.join(crate::RUNTIME_FILE).is_file());
+    release.send(()).unwrap();
+    shutdown.await.unwrap().unwrap();
+    assert!(!data.join(crate::RUNTIME_FILE).exists());
+    ProfileOwner::open(&data).expect("shutdown released the profile");
+    assert_eq!(fs::read_dir(data.join("backups")).unwrap().count(), 0);
+}
+
+#[tokio::test]
 async fn shutdown_cancels_progressing_restore_upload_and_releases_profile() {
     let root = Profile::new();
     let config = root.config();

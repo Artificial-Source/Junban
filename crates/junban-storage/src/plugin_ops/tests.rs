@@ -70,6 +70,7 @@ use junban_plugin_sdk::{
 use rusqlite::{Connection, params};
 use std::collections::HashSet;
 use std::fs;
+#[cfg(unix)]
 use std::fs::File;
 use std::io::{Read as _, Seek as _};
 use std::path::PathBuf;
@@ -4897,16 +4898,16 @@ async fn bounded_worker_queue_retains_only_metadata_for_concurrent_maximum_packa
     #[cfg(target_os = "linux")]
     assert!(resident_kib().saturating_sub(resident_before) < 64 * 1_024);
 
-    let rejected = stage_sparse_package(package_len);
-    let rejected_path = rejected.path().to_path_buf();
-    let mut rejected_future = repo.publish_plugin_package(rejected);
+    // A full queue makes the next caller wait; abandoning it deletes its stage.
+    let waiting = stage_sparse_package(package_len);
+    let waiting_path = waiting.path().to_path_buf();
+    let mut waiting_future = repo.publish_plugin_package(waiting);
     assert!(matches!(
-        rejected_future.as_mut().poll(&mut context),
-        Poll::Ready(Err(RepositoryError::Storage(message)))
-            if message == "database worker queue is full"
+        waiting_future.as_mut().poll(&mut context),
+        Poll::Pending
     ));
-    drop(rejected_future);
-    assert!(!rejected_path.exists());
+    drop(waiting_future);
+    assert!(!waiting_path.exists());
 
     queued.drain(..crate::WORKER_QUEUE_CAPACITY / 2);
     release_sender.send(()).unwrap();
@@ -5102,4 +5103,57 @@ fn package_store_rejects_links_executables_and_corrupt_overwrites() {
         Err(crate::PackageStoreError::AuthorityMismatch)
     ));
     assert_eq!(fs::read(&destination).unwrap(), b"different bytes");
+}
+
+#[test]
+fn plugin_kv_keys_follow_the_shared_rule_in_patches_replacements_and_stored_rows() {
+    let long = "k".repeat(129);
+    let wide = "é".repeat(65);
+    for key in [
+        "",
+        long.as_str(),
+        wide.as_str(),
+        "control\nkey",
+        "bidi\u{2067}key",
+    ] {
+        let entry = || vec![(key.to_owned(), Vec::new())];
+        let patch =
+            |set: Vec<(String, Vec<u8>)>, delete: Vec<String>| PluginKvPatch { set, delete };
+        assert_eq!(
+            super::validate_kv_patch(&patch(entry(), Vec::new())),
+            Err(RepositoryError::OperationTooLarge),
+            "{key:?}"
+        );
+        assert_eq!(
+            super::validate_kv_patch(&patch(Vec::new(), vec![key.to_owned()])),
+            Err(RepositoryError::Conflict),
+            "{key:?}"
+        );
+        assert_eq!(
+            super::validate_kv_replacement(&entry()),
+            Err(RepositoryError::OperationTooLarge),
+            "{key:?}"
+        );
+    }
+    let longest = "k".repeat(128);
+    let widest = "é".repeat(64);
+    assert!(super::validate_kv_replacement(&[(longest, Vec::new())]).is_ok());
+    assert!(super::validate_kv_replacement(&[(widest, Vec::new())]).is_ok());
+
+    let profile = TestProfile::new();
+    let mut connection = profile.connection();
+    let store = PluginPackageStore::open(&profile.path).unwrap();
+    let now = Timestamp::constant(1_800_000_050, 0);
+    let plugin = install_fixture(&mut connection, &store, now);
+    connection
+        .execute(
+            "INSERT INTO plugin_kv(plugin_id, key, value, updated_at)
+             VALUES (?1, 'control' || char(10) || 'key', X'', ?2)",
+            params![plugin.plugin_id.as_str(), now.to_string()],
+        )
+        .unwrap();
+    assert_eq!(
+        list_plugin_kv(&connection, plugin.plugin_id),
+        Err(RepositoryError::Storage("invalid plugin KV key".to_owned()))
+    );
 }

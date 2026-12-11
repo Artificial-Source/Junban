@@ -1,7 +1,13 @@
 import { act, createElement, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, NetworkError, type MutationResponse, type TaskDto } from "../api/client";
+import {
+  ApiError,
+  NetworkError,
+  type MutationResponse,
+  type TaskDto,
+  type TaskListResponse,
+} from "../api/client";
 import type { CommentDto } from "../api/types";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { TaskContextMenu } from "./TaskContextMenu";
@@ -26,6 +32,19 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   descriptor?.set?.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/** Type into a task search and let exactly its 200 ms debounce elapse. */
+async function typeSearch(el: HTMLInputElement, value: string) {
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      setInputValue(el, value);
+      await vi.advanceTimersByTimeAsync(200);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 const patchTask =
@@ -983,6 +1002,19 @@ describe("TaskDetailPanel", () => {
     expect(container.querySelector('button[aria-label="Ask AI"]')).toBeNull();
   });
 
+  it("names the cancel action for what it does and shows a to-do status in plain words", async () => {
+    render(createElement(Host, { task: makeTask() }));
+
+    // A bare "Cancel" reads as "discard my edits" beside Save changes.
+    expect(
+      Array.from(container.querySelectorAll("button"), (entry) => entry.textContent),
+    ).not.toContain("Cancel");
+    const cancel = button("Mark as cancelled");
+    expect(cancel.parentElement!.lastElementChild!.textContent).toBe("To do");
+    await act(async () => cancel.click());
+    expect(cancelTask).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111");
+  });
+
   it("asks for in-product confirmation before deleting", async () => {
     render(createElement(Host, { task: makeTask() }));
 
@@ -1039,10 +1071,7 @@ describe("TaskDetailPanel", () => {
     });
 
     const search = container.querySelector("#parent-search") as HTMLInputElement;
-    await act(async () => {
-      setInputValue(search, "Chosen");
-      await new Promise((r) => setTimeout(r, 250));
-    });
+    await typeSearch(search, "Chosen");
 
     const option = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
       el.textContent?.includes("Chosen parent"),
@@ -1061,6 +1090,40 @@ describe("TaskDetailPanel", () => {
       (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,
     ).toBe("Local draft title");
     expect(patchTask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Set parent", "#parent-search"],
+    ["Add relation", "#relation-search"],
+  ])("ignores a superseded response in %s", async (picker, selector) => {
+    const page = (id: string, title: string) => ({
+      tasks: [makeTask({ id, title })],
+      revision: 1,
+      as_of_date: "2026-07-23",
+      next_cursor: null,
+    });
+    let resolveOldPage!: (value: TaskListResponse) => void;
+    const oldPage = new Promise<TaskListResponse>((resolve) => {
+      resolveOldPage = resolve;
+    });
+    listTasks.mockImplementation(async (params?: { search?: string }) => {
+      if (params?.search === "Old") return oldPage;
+      if (params?.search === "New") return page("new-candidate", "New candidate");
+      return { tasks: [], revision: 1, as_of_date: "2026-07-23", next_cursor: null };
+    });
+
+    render(createElement(Host, { task: makeTask() }));
+    await act(async () => button(picker).click());
+    const search = container.querySelector<HTMLInputElement>(selector)!;
+    await typeSearch(search, "Old");
+    expect(container.textContent).toContain("Searching…");
+    await typeSearch(search, " New ");
+    const candidates = container.querySelector('[role="listbox"]');
+    expect(candidates?.textContent).toContain("New candidate");
+
+    await act(async () => resolveOldPage(page("old-candidate", "Old candidate")));
+    expect(container.querySelector('[role="listbox"]')?.textContent).toContain("New candidate");
+    expect(container.textContent).not.toContain("Old candidate");
   });
 
   it("creates a subtask with the open task as parent", async () => {
@@ -1131,10 +1194,7 @@ describe("TaskDetailPanel", () => {
     });
 
     const search = container.querySelector("#relation-search") as HTMLInputElement;
-    await act(async () => {
-      setInputValue(search, "New");
-      await new Promise((r) => setTimeout(r, 250));
-    });
+    await typeSearch(search, "New");
 
     const option = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
       el.textContent?.includes("New blocker"),
@@ -1185,12 +1245,14 @@ describe("TaskDetailPanel", () => {
     ).toBe("Unsaved draft title");
 
     reloadActivity.mockClear();
-    const activityTab = Array.from(container.querySelectorAll('[role="tab"]')).find(
-      (el) => el.textContent?.trim() === "Activity",
-    ) as HTMLButtonElement;
+    const activityTab = Array.from(
+      container.querySelectorAll('[role="group"][aria-label="Comments and activity"] button'),
+    ).find((el) => el.textContent?.trim() === "Activity") as HTMLButtonElement;
+    expect(activityTab.getAttribute("aria-pressed")).toBe("false");
     await act(async () => {
       activityTab.click();
     });
+    expect(activityTab.getAttribute("aria-pressed")).toBe("true");
     expect(reloadActivity).toHaveBeenCalled();
     expect(
       (container.querySelector('input[aria-label="Task title"]') as HTMLInputElement).value,

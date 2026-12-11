@@ -373,6 +373,18 @@ impl HostedOwner {
             .capture_shortcut)
     }
 
+    /// The saved appearance choice, read before any renderer exists so a window can start in its colours.
+    pub async fn appearance_theme(&self) -> io::Result<junban_domain::Theme> {
+        let (state, _admission) = self.desktop_state()?;
+        Ok(state
+            .service
+            .get_settings()
+            .await
+            .map_err(io::Error::other)?
+            .appearance
+            .theme)
+    }
+
     /// Change only after successfully registering the new system binding.
     pub async fn set_capture_shortcut(&self, enabled: bool, accelerator: String) -> io::Result<()> {
         let patch = junban_domain::SettingsPatch {

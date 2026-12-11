@@ -66,6 +66,34 @@ async fn exchange(
 }
 
 #[tokio::test]
+async fn desktop_owner_reports_the_saved_theme_without_a_renderer() {
+    let root = Profile::new();
+    let owner = HostedOwner::start(root.config()).await.unwrap();
+    assert_eq!(
+        owner.appearance_theme().await.unwrap(),
+        junban_domain::Theme::Light
+    );
+    let (state, admission) = owner.desktop_state().unwrap();
+    let mut appearance = state.service.get_settings().await.unwrap().appearance;
+    appearance.theme = junban_domain::Theme::Nord;
+    let patch = junban_domain::SettingsPatch {
+        appearance: Some(appearance),
+        ..Default::default()
+    };
+    state
+        .service
+        .patch_settings(OperationId::new(), patch)
+        .await
+        .unwrap();
+    drop(admission);
+    assert_eq!(
+        owner.appearance_theme().await.unwrap(),
+        junban_domain::Theme::Nord
+    );
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn bootstrap_is_ephemeral_and_exactly_scoped() {
     let root = Profile::new();
     let owner = HostedOwner::start(root.config()).await.unwrap();

@@ -119,12 +119,7 @@ impl DailyCapacityMinutes {
     pub const DEFAULT: Self = Self(480);
 
     pub fn new(value: u32) -> Result<Self, ValidationError> {
-        if value == 0 {
-            return Err(ValidationError::TooSmall {
-                field: "daily_capacity_minutes",
-                min: 1,
-            });
-        }
+        crate::settings::validate_capacity_minutes(value)?;
         Ok(Self(value))
     }
 

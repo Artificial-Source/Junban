@@ -19,8 +19,7 @@ wipe() {
         if [[ -f $file && ! -L $file ]]; then shred -u -- "$file" || rc=1; fi
     done
     if [[ -d $private/gpg ]]; then gpgconf --homedir "$private/gpg" --kill gpg-agent || rc=1; fi
-    # Remove everything, even when an overwrite or agent shutdown failed. The
-    # parent also removes its backing directory after this namespace exits.
+    # Remove everything even when an overwrite or agent shutdown failed.
     rm -rf --one-file-system -- "$private" || rc=1
     exit "$rc"
 }

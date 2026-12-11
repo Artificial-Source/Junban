@@ -28,6 +28,14 @@ jobs:
           toolchain: "1.100.0"
           components: rustfmt, clippy
 
+      # Dependencies only: rust-cache drops workspace crates and executables.
+      # Pull requests restore main's cache but never save their own.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: debug-checks-release-server
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
+
       - name: Restore missing Ubuntu APT sources
         run: bash .github/restore-ubuntu-apt-sources.sh
 
@@ -136,6 +144,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.100.0"
+
+      # Dependencies only: rust-cache drops workspace crates and executables.
+      # Pull requests restore main's cache but never save their own.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-server-host-cli-mcp
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 

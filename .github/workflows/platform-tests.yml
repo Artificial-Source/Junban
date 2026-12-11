@@ -31,12 +31,31 @@ jobs:
         with:
           toolchain: "1.100.0"
 
+      # Pull requests restore main's cache but never save their own.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: storage-lib
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-bin: "false"
 
-      - run: cargo test --locked -p junban-storage --lib
+      - name: Test storage
+        shell: bash # Fails when either side of the pipe fails.
+        run: cargo test --locked -p junban-storage --lib -- --color never | tee "$RUNNER_TEMP/storage-test.log"
+
+      # These Windows privacy and restore tests used to run again by themselves.
+      # The full run above already runs them, so prove they were in it and passed.
+      - name: Require the Windows privacy and restore tests in the storage run
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for storage_test in \
+            tests::private_artifact_privacy_failure_happens_before_write \
+            tests::custom_profile_protects_existing_directory_and_child_files \
+            tests::anonymous_principal_can_read_control_but_not_private_artifact_or_profile_child \
+            backup_ops::tests::backup_restore_round_trip_rotates_epoch_before_cutover \
+            backup_ops::tests::recovery_cutover_reconciles_every_rename_boundary_without_empty_profile; do
+            grep -Fx "test $storage_test ... ok" "$RUNNER_TEMP/storage-test.log"
+          done
 
   plugin-host-containment:
     name: Plugin host containment (${{ matrix.os }})
@@ -82,14 +101,23 @@ jobs:
         with:
           toolchain: "1.100.0"
 
+      # Dependencies only: rust-cache drops workspace crates and executables.
+      # Pull requests restore main's cache but never save their own.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: debug-sdk-release-host-server
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
+
       - name: Build and test plugin artifact CLI
         run: |
           cargo test --locked -p junban-plugin-sdk --features artifact-cli --lib artifact::
           cargo test --locked -p junban-plugin-sdk --features artifact-cli --bin junban-plugin-artifact
           cargo build --locked -p junban-plugin-sdk --features artifact-cli --bin junban-plugin-artifact
 
+      # The tool was just built above; running it directly avoids five cargo launches.
       - name: Verify signed plugin registry and references
-        run: python3 scripts/check-phase7-plugin-artifacts.py
+        run: python3 scripts/check-phase7-plugin-artifacts.py --tool target/debug/junban-plugin-artifact${{ runner.os == 'Windows' && '.exe' || '' }}
 
       - name: Run real production-composition harness
         run: python3 scripts/run-phase7-slice2e.py
@@ -102,6 +130,31 @@ jobs:
           path: target/phase7-slice2e/result.json
           if-no-files-found: warn
           retention-days: 14
+
+  windows-lifecycle:
+    if: inputs.full
+    name: Windows owner lifecycle
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.0"
+
+      # Runs beside the exact plugin references, which build their own release.
+      - name: Verify Windows owner lifecycle, attachment, and private files
+        shell: bash
+        run: |
+          cargo test --locked -p junban-server --test windows_process_lifecycle -- --test-threads=1
+          cargo test --locked -p junban-server --lib http_bounds_static_links_are_not_served_by_normal_or_recovery_router
+          cargo test --locked -p junban-cli --test discovery_session -- --test-threads=1
+          cargo test --locked -p junban-cli --test cli_auth -- --test-threads=1
 
   plugin-reference-matrix:
     name: Exact plugin references (${{ matrix.os }})
@@ -121,30 +174,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.100.0"
-
-      - name: Verify Windows owner lifecycle, attachment, and private files
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          cargo test --locked -p junban-server --test windows_process_lifecycle -- --test-threads=1
-          cargo test --locked -p junban-server --lib http_bounds_static_links_are_not_served_by_normal_or_recovery_router
-          cargo test --locked -p junban-cli --test discovery_session -- --test-threads=1
-          cargo test --locked -p junban-cli --test cli_auth -- --test-threads=1
-          cargo test --locked -p junban-storage --lib private_artifact_privacy_failure_happens_before_write
-          cargo test --locked -p junban-storage --lib custom_profile_protects_existing_directory_and_child_files
-          cargo test --locked -p junban-storage --lib anonymous_principal_can_read_control_but_not_private_artifact_or_profile_child
-
-      - name: Verify normal and recovery-only backup restore on Windows
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          for restore_test in \
-            backup_ops::tests::backup_restore_round_trip_rotates_epoch_before_cutover \
-            backup_ops::tests::recovery_cutover_reconciles_every_rename_boundary_without_empty_profile; do
-            cargo test --locked -p junban-storage --lib "$restore_test" -- --exact --color never \
-              | tee "$RUNNER_TEMP/restore-test.log"
-            grep -Fx "test $restore_test ... ok" "$RUNNER_TEMP/restore-test.log"
-          done
 
       # The retained TypeScript guest has a separate, exact toolchain.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

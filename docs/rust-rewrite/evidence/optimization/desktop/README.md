@@ -85,4 +85,4 @@ The composed branch needs its **own** final same-session base/candidate measurem
 
 ## Startup placeholder
 
-A themed window and a static placeholder while the workspace loads: first themed pixel about 130 ms sooner, the placeholder on screen at about 0.5 s instead of the sidebar at 1.0–2.5 s, nothing else moved. Draft awaiting owner approval; see [startup-placeholder.md](startup-placeholder.md).
+A themed window and a static placeholder while the workspace loads: first themed pixel about 130 ms sooner, the placeholder on screen at about 0.5 s instead of the sidebar at 1.0–2.5 s, nothing else moved. Owner approved on 11 December; see [startup-placeholder.md](startup-placeholder.md).

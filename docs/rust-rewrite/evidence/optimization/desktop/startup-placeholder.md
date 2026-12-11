@@ -1,6 +1,6 @@
 # Themed window while Junban starts
 
-**Owner approval needed: this is a visible change.** The desktop window now opens in the saved theme's colour, and a static sidebar-and-list placeholder stands in for the workspace from the first paint until the real UI replaces it. On the installed Linux build the first themed pixel comes about 130 ms earlier (about 2.2 s earlier for a dark-theme first launch), the placeholder shows at about 0.5 s instead of the real sidebar at 2.5 s (cold) or 1.0 s (warm), and the first task row, memory and every earlier stage are unchanged.
+**Owner approved on 11 December.** This is a visible change: the desktop window now opens in the saved theme's colour, and a static sidebar-and-list placeholder stands in for the workspace from the first paint until the real UI replaces it. On the installed Linux build the first themed pixel comes about 130 ms earlier (about 2.2 s earlier for a dark-theme first launch), the placeholder shows at about 0.5 s instead of the real sidebar at 2.5 s (cold) or 1.0 s (warm), and the first task row, memory and every earlier stage are unchanged.
 
 ## What changed
 
@@ -56,6 +56,61 @@ Reading it:
 - **Nothing earlier or later moves.** Window mapped and first task row stay inside the noise (the same build against itself moves by tens of ms, see #75's `startup-stages.md`). The placeholder does not make the task appear sooner; it changes what is on screen while the workspace loads.
 - **Memory is not higher.** The few MB lower is within what these runs show between builds; it is not claimed as a saving.
 - **Three of twelve light-theme cold launches** logged the placeholder only when the real sidebar appeared (the 1,500 ms upper bound and `11/12`). In 112 further cold launches captured frame by frame (10, 30, 60 and 12 harness runs) the placeholder was on screen about 0.5 s after launch every time, except two launches that were slow throughout (in the one that was captured, the window itself mapped at 1.4 s and the placeholder followed at once). The cause was not established; it fails soft, since those launches look like main with the themed backdrop. [INFERENCE: a paint timing the probe sampled around.]
+
+## Re-measured on current main
+
+After main gained the Outfit font, the new accent colours, crisp text and the desktop shell changes (#79, #78, #81, #97–#99), this change was merged with `56709ab1` and measured again with the same harness and pixel stamps (`pixel-probe.patch`, applied to main's current `scripts/desktop-qa`). Installed debs: main `56709ab1` and this change `2d6555b2`; 8 alternating pairs per theme, exclusive slots, private Xvfb 1440×1000 + Openbox, WebKitGTK 2.52.6; Δ is this change − main, paired, median [95%].
+
+**Colours.** The placeholder is built from the theme's own tokens (`bg-surface-secondary` sidebar, `--color-surface` main area, `bg-surface-tertiary` bars), and the window backdrop is `--color-surface-secondary`. Main's theme files changed only in accent, status and priority tokens, so the three background colours are unchanged: light `#f5f5f7` / `#ffffff`, dark `#141414` / `#0a0a0a`. The Rust test that reads the stylesheets still passes. In the 2× frames (pixel-sampled, not eyeballed), the backdrop, the placeholder and the loaded workspace share these colours with no step between them:
+
+| Theme | Backdrop frame   | Placeholder (dominant colours)                   | Loaded app (dominant colours) |
+| ----- | ---------------- | ------------------------------------------------ | ----------------------------- |
+| Light | `#f5f5f7` (100%) | `#ffffff` 67%, `#f5f5f7` 20%, bars `#e8e8ed` 13% | `#ffffff` 70%, `#f5f5f7` 21%  |
+| Dark  | `#141414` (100%) | `#0a0a0a` 67%, `#141414` 20%, bars `#1a1a1a` 13% | `#0a0a0a` 70%, `#141414` 21%  |
+
+Main, by contrast, shows black, then GTK's `#fafafa`, then `#f5f5f7` before it paints a dark app, so a dark user sees a light frame first.
+
+Light theme, ms (MB for memory):
+
+| Stage                            |    Main median [95%] | This change median [95%] |   Paired Δ median [95%] | Faster |
+| -------------------------------- | -------------------: | -----------------------: | ----------------------: | -----: |
+| Cold: owner record               |       190 [137, 284] |           146 [137, 156] |         -32 [-161, +10] |    6/8 |
+| Cold: window mapped              |       443 [378, 913] |           404 [392, 448] |         -13 [-509, +77] |    4/8 |
+| **Cold: first themed pixel**     |     610 [547, 1,377] |           410 [392, 449] |        -187 [-967, -90] |    7/8 |
+| **Cold: placeholder or sidebar** | 2,742 [2,661, 5,733] |           577 [570, 702] | -2,131 [-5,157, -1,948] |    8/8 |
+| Cold: first task row             | 2,774 [2,691, 5,835] |     2,779 [2,706, 3,006] |       -7 [-2,966, +315] |    4/8 |
+| Warm: owner record               |       200 [169, 309] |           191 [155, 318] |           -6 [-69, +12] |    4/8 |
+| Warm: window mapped              |       453 [421, 687] |           459 [398, 792] |         +25 [-43, +144] |    3/8 |
+| **Warm: first themed pixel**     |     624 [587, 1,314] |           462 [406, 967] |       -211 [-305, -140] |    8/8 |
+| **Warm: placeholder or sidebar** |     814 [771, 1,325] |         679 [627, 1,426] |       -177 [-242, -136] |    7/8 |
+| Warm: first task row             |     848 [804, 1,921] |         906 [835, 2,004] |         +64 [-10, +161] |    3/8 |
+| Cold: memory at first row        | 289.6 [286.7, 294.9] |     290.7 [289.8, 292.4] |       +0.3 [-2.1, +4.2] |    4/8 |
+| Warm: memory at first row        | 294.7 [286.2, 302.9] |     296.9 [294.2, 302.8] |       +6.0 [-3.5, +8.9] |    2/8 |
+| Settled memory (10 s)            | 295.7 [292.1, 297.7] |     294.8 [290.0, 295.6] |       -1.3 [-2.5, -0.1] |    7/8 |
+
+Dark theme, ms (MB for memory):
+
+| Stage                            |    Main median [95%] | This change median [95%] |   Paired Δ median [95%] | Faster |
+| -------------------------------- | -------------------: | -----------------------: | ----------------------: | -----: |
+| Cold: owner record               |       140 [134, 153] |           146 [142, 161] |           +12 [-8, +27] |    2/8 |
+| Cold: window mapped              |       406 [388, 430] |           416 [405, 442] |           +18 [-4, +43] |    2/8 |
+| **Cold: first themed pixel**     | 2,804 [2,673, 2,986] |           419 [412, 442] | -2,390 [-2,550, -2,261] |    8/8 |
+| **Cold: placeholder or sidebar** | 2,804 [2,673, 3,060] |           672 [607, 697] | -2,154 [-2,452, -2,013] |    8/8 |
+| Cold: first task row             | 2,839 [2,697, 3,020] |     2,942 [2,832, 3,110] |        +116 [-44, +247] |    2/8 |
+| Warm: owner record               |       144 [135, 253] |           158 [136, 170] |           -0 [-43, +25] |    4/8 |
+| Warm: window mapped              |       407 [399, 541] |           444 [404, 477] |           +2 [-31, +42] |    4/8 |
+| **Warm: first themed pixel**     |       773 [760, 915] |           447 [410, 477] |       -350 [-459, -327] |    8/8 |
+| **Warm: placeholder or sidebar** |       773 [760, 936] |           670 [614, 730] |       -136 [-206, -116] |    8/8 |
+| Warm: first task row             |     845 [794, 1,042] |           891 [848, 958] |          +30 [-54, +95] |    2/8 |
+| Cold: memory at first row        | 288.5 [285.0, 294.9] |     289.5 [285.0, 293.7] |       +0.1 [-7.6, +7.4] |    4/8 |
+| Warm: memory at first row        | 295.6 [291.6, 297.7] |     295.6 [294.3, 299.5] |      -1.1 [-4.2, +10.9] |    4/8 |
+| Settled memory (10 s)            | 293.2 [289.6, 294.4] |     295.8 [286.4, 297.5] |       +2.5 [-6.2, +6.0] |    2/8 |
+
+The result matches the first measurement: the first themed pixel and the placeholder arrive earlier (placeholder at about 0.6–0.7 s instead of the sidebar at 0.8 s warm or 2.7–2.8 s cold), while the window mapping, the first task row and memory are not measurably different (an interval that spans zero is not a difference). Memory is the same on both arms within the intervals (about 290 MB in this campaign). Raw per-launch files: `$HOME/.cache/junban-overnight/IntegratePlaceholder/results`.
+
+2× frames of the re-measurement (top row main, bottom row this change): [light, warm](startup-placeholder/after-main-merge/launch-light-warm.png), [dark, warm](startup-placeholder/after-main-merge/launch-dark-warm.png), [light, cold](startup-placeholder/after-main-merge/launch-light-cold.png), [dark, cold](startup-placeholder/after-main-merge/launch-dark-cold.png).
+
+![](startup-placeholder/after-main-merge/launch-dark-warm.png)
 
 ## Frames
 

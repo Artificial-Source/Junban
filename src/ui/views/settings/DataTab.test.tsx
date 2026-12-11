@@ -315,6 +315,17 @@ async function previewFile() {
   return input;
 }
 
+it("keeps the preview ready to apply after a busy refusal", async () => {
+  await previewFile();
+  vi.mocked(applyImport).mockRejectedValue(
+    new ApiError("refused", { status: 503, code: "storage_busy", retryable: true, requestId: "r" }),
+  );
+  await act(async () => button("Apply import").click());
+  expect(container.textContent).toContain("nothing was imported. Try again");
+  expect(container.textContent).not.toContain("Check your list before applying again");
+  expect(button("Apply import").disabled).toBe(false);
+});
+
 async function loseImportReply() {
   const input = await previewFile();
   vi.mocked(applyImport).mockRejectedValue(new NetworkError("Reply lost", false));
@@ -455,6 +466,40 @@ describe("DataTab restore restart-required", () => {
     expect(enterRestartRequired).not.toHaveBeenCalled();
     expect(container.textContent).toContain("This version of Junban can’t restore this file.");
     expect(container.textContent).not.toContain("Restore complete");
+  });
+
+  it("keeps restore available after a busy refusal before cutover", async () => {
+    restoreBackup.mockRejectedValue(
+      new ApiError("Busy", {
+        status: 503,
+        code: "storage_busy",
+        retryable: true,
+        requestId: "req-restore-busy",
+      }),
+    );
+    mount();
+    await stageAndConfirmRestore();
+
+    expect(container.textContent).toContain("The backup wasn’t applied. Try again.");
+    expect(enterRestartRequired).not.toHaveBeenCalled();
+    expect(button("Restore a backup…").disabled).toBe(false);
+  });
+
+  it("requires restart without claiming replacement when plugins cannot stop", async () => {
+    restoreBackup.mockRejectedValue(
+      new ApiError("Plugins could not stop", {
+        status: 503,
+        code: "maintenance_plugin_unavailable",
+        retryable: false,
+        requestId: "req-drain",
+      }),
+    );
+    mount();
+    await stageAndConfirmRestore();
+
+    expect(container.textContent).toContain("The restore stopped before replacing your tasks.");
+    expect(container.textContent).toContain("Restart Junban before trying again.");
+    expect(button("Restore a backup…").disabled).toBe(true);
   });
 
   it("keeps rollback instructions and Data actions locked when Data is reopened", async () => {

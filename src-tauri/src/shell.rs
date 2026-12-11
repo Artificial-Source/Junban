@@ -532,6 +532,9 @@ pub fn run() {
         ])
         .on_window_event(|window, event| {
             let app = window.app_handle();
+            // Only the Linux and Windows custom frame listens for this; macOS
+            // keeps its native traffic lights.
+            #[cfg(any(target_os = "linux", windows))]
             if matches!(event, tauri::WindowEvent::Resized(_))
                 && window.label() == "main"
                 && let Ok(maximized) = window.is_maximized()

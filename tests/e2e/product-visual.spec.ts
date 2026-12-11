@@ -377,7 +377,7 @@ test.describe("phone", () => {
 
   test("uncertain save keeps the draft and the five navigation targets", async ({ page }, info) => {
     await open(page, "dark", "/inbox");
-    await page.route("**/api/v1/tasks", (route) =>
+    await page.route("**/api/v1/tasks/capture", (route) =>
       route.request().method() === "POST" ? route.abort("connectionreset") : route.fallback(),
     );
     const field = taskEntry(main(page));

@@ -57,17 +57,17 @@ use fs4::FileExt;
 use jiff::{Timestamp, civil::Date};
 use junban_app::{
     AiCredentialBindResult, AiCredentialBindingTarget, AiMemoryCursor, AiMemoryListPage,
-    AiSessionCursor, AiSessionListPage, AnalysisTaskScope, AppSettings, BulkAction,
-    CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp, ExportFormat, MoveTarget,
-    PluginCatalogQuery, PluginQueryError, PluginQueryFuture, PluginQueryRepository,
-    PluginRepository, PluginTaskQuery, PreparedAiResponse, ProjectDraft, ProjectListPage,
-    ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview, Repository,
-    RepositoryError, RepositoryFuture, ReserveDailyAiResponseRequest, RewriteAiResponseRequest,
-    SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch, SettingsPatch, StagedFile,
-    SyncState, TagDraft, TagListPage, TagPatch, TaskListAsOf, TaskListPage, TaskPatch,
-    TemplateApply, TemplateDraft, TemplatePatch, TemporalContext, TimeBlockPatch,
-    TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor, TimeblockingRangePage,
-    TimeblockingRangeQuery,
+    AiResourceMutation, AiSessionCursor, AiSessionListPage, AnalysisTaskScope, AppSettings,
+    BulkAction, CaptureDefaults, CatalogSnapshot, CommentPatch, CommittedMutation, EventCatchUp,
+    ExportFormat, MoveTarget, PluginCatalogQuery, PluginQueryError, PluginQueryFuture,
+    PluginQueryRepository, PluginRepository, PluginTaskQuery, PreparedAiResponse, ProjectDraft,
+    ProjectListPage, ProjectPatch, ReorderScope, ReplanPastBlocksAction, ReplanPastBlocksPreview,
+    Repository, RepositoryError, RepositoryFuture, ReserveDailyAiResponseRequest,
+    RewriteAiResponseRequest, SavedFilterDraft, SavedFilterPatch, SectionDraft, SectionPatch,
+    SettingsPatch, StagedFile, SyncState, TagDraft, TagListPage, TagPatch, TaskListAsOf,
+    TaskListPage, TaskPatch, TemplateApply, TemplateDraft, TemplatePatch, TemporalContext,
+    TimeBlockPatch, TimeBlockRangePatch, TimeSlotPatch, TimeblockingOwnerCursor,
+    TimeblockingRangePage, TimeblockingRangeQuery,
 };
 use junban_domain::{
     AiApprovalId, AiApprovalStatus, AiCredentialId, AiMemory, AiMemoryId, AiMessage,
@@ -1101,7 +1101,7 @@ pub struct SqliteRepository {
 struct Worker {
     _lock: ProfileLock,
     commit_subscribers: Arc<tx::CommitSubscribers>,
-    backup_changes: watch::Sender<()>,
+    backup_changes: watch::Sender<Option<bool>>,
     sender: Mutex<Option<tokio::sync::mpsc::Sender<Command>>>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -1153,18 +1153,30 @@ fn take_import_admission() -> Option<tokio::sync::OwnedSemaphorePermit> {
 /// Waits up to `QUEUE_WAIT` for a free worker queue slot. Dropping the caller
 /// abandons the wait, and slots are granted first come, first served.
 async fn reserve_slot(
-    sender: &tokio::sync::mpsc::Sender<Command>,
-) -> Result<tokio::sync::mpsc::Permit<'_, Command>, QueueError> {
+    sender: tokio::sync::mpsc::Sender<Command>,
+) -> Result<tokio::sync::mpsc::OwnedPermit<Command>, QueueError> {
     let wait = if FAIL_FAST.try_with(|()| ()).is_ok() {
         Duration::ZERO
     } else {
         QUEUE_WAIT
     };
-    match tokio::time::timeout(wait, sender.reserve()).await {
+    match tokio::time::timeout(wait, sender.reserve_owned()).await {
         Ok(Ok(slot)) => Ok(slot),
         Ok(Err(_)) => Err(QueueError::Stopped),
         Err(_) => Err(QueueError::Full),
     }
+}
+
+async fn dispatch_reserved<T>(
+    slot: tokio::sync::mpsc::OwnedPermit<Command>,
+    command: impl FnOnce(oneshot::Sender<Result<T, RepositoryError>>) -> Command,
+) -> Result<T, RepositoryError> {
+    let (reply, response) = oneshot::channel();
+    // Do not keep the worker alive while only waiting for its reply.
+    drop(slot.send(command(reply)));
+    response
+        .await
+        .map_err(|_| RepositoryError::Storage("database worker did not reply".to_owned()))?
 }
 
 impl SqliteRepository {
@@ -1186,7 +1198,7 @@ impl SqliteRepository {
         let (sender, receiver) = tokio::sync::mpsc::channel(WORKER_QUEUE_CAPACITY);
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
         let commit_subscribers = Arc::new(tx::CommitSubscribers::default());
-        let backup_changes = watch::Sender::new(());
+        let backup_changes = watch::Sender::new(None);
         let scheduler_wake = backup_changes.clone();
         let live_subscribers = Arc::clone(&commit_subscribers);
         let join = thread::Builder::new()
@@ -1267,12 +1279,59 @@ impl SqliteRepository {
 
     /// Subscribe before starting the timer. Only committed changes to the daily
     /// backup switch or the current deletion decision wake the scheduler.
-    pub fn automatic_backup_changes(&self) -> watch::Receiver<()> {
+    pub fn automatic_backup_changes(&self) -> watch::Receiver<Option<bool>> {
         self.worker.backup_changes.subscribe()
     }
 
-    pub fn skip_automatic_backup_on(&self, date: Date) -> RepositoryFuture<'_, ()> {
+    /// The enabled switch at the latest committed policy change since opening this owner.
+    pub fn latest_automatic_backup_setting(&self) -> Option<bool> {
+        *self.worker.backup_changes.borrow()
+    }
+
+    /// Set the daily-backup switch and return its current value, including on receipt replay.
+    pub fn set_automatic_backups(
+        &self,
+        operation_id: OperationId,
+        enabled: bool,
+    ) -> RepositoryFuture<'_, bool> {
+        self.request(move |reply| Command::PatchSettings {
+            operation_id,
+            patch: SettingsPatch {
+                automatic_backups: Some(enabled),
+                ..SettingsPatch::default()
+            },
+            now: Timestamp::now(),
+            reply: SettingsReply::BackupEnabled(reply),
+        })
+    }
+
+    /// Record today's deletion decision and return whether daily backups are enabled.
+    pub fn skip_automatic_backup_on(&self, date: Date) -> RepositoryFuture<'_, bool> {
         self.request(move |reply| Command::SkipAutomaticBackup { date, reply })
+    }
+
+    fn reserve_command_slot(
+        &self,
+    ) -> impl Future<Output = Result<tokio::sync::mpsc::OwnedPermit<Command>, RepositoryError>> + use<>
+    {
+        let sender = self
+            .worker
+            .sender
+            .lock()
+            .expect("worker sender poisoned")
+            .as_ref()
+            .cloned();
+        async move {
+            let sender = sender.ok_or_else(|| {
+                RepositoryError::Storage("database worker has stopped".to_owned())
+            })?;
+            reserve_slot(sender).await.map_err(|error| match error {
+                QueueError::Full => RepositoryError::Busy,
+                QueueError::Stopped => {
+                    RepositoryError::Storage("database worker has stopped".to_owned())
+                }
+            })
+        }
     }
 
     fn request<T>(
@@ -1282,34 +1341,8 @@ impl SqliteRepository {
     where
         T: Send + 'static,
     {
-        let sender = self
-            .worker
-            .sender
-            .lock()
-            .expect("worker sender poisoned")
-            .as_ref()
-            .cloned();
-        Box::pin(async move {
-            let sender = sender.ok_or_else(|| {
-                RepositoryError::Storage("database worker has stopped".to_owned())
-            })?;
-            let (reply_sender, reply_receiver) = oneshot::channel();
-            let slot = reserve_slot(&sender).await.map_err(|error| match error {
-                QueueError::Full => {
-                    RepositoryError::Storage("database worker queue is full".to_owned())
-                }
-                QueueError::Stopped => {
-                    RepositoryError::Storage("database worker has stopped".to_owned())
-                }
-            })?;
-            slot.send(command(reply_sender));
-            // Release the sender now so a caller waiting only for its reply
-            // cannot keep the worker from stopping.
-            drop(sender);
-            reply_receiver
-                .await
-                .map_err(|_| RepositoryError::Storage("database worker did not reply".to_owned()))?
-        })
+        let slot = self.reserve_command_slot();
+        Box::pin(async move { dispatch_reserved(slot.await?, command).await })
     }
 
     fn plugin_query_request<T>(
@@ -1335,7 +1368,7 @@ impl SqliteRepository {
         Box::pin(async move {
             let sender = sender.ok_or(PluginQueryError::Unavailable)?;
             let (reply_sender, reply_receiver) = oneshot::channel();
-            let slot = reserve_slot(&sender)
+            let slot = reserve_slot(sender)
                 .await
                 .map_err(|_| PluginQueryError::Unavailable)?;
             slot.send(Command::PluginQuery {
@@ -1346,7 +1379,6 @@ impl SqliteRepository {
                     );
                 }),
             });
-            drop(sender);
             reply_receiver
                 .await
                 .map_err(|_| PluginQueryError::Unavailable)?
@@ -1889,7 +1921,7 @@ impl Repository for SqliteRepository {
         &self,
         operation_id: OperationId,
         input: String,
-        today_default: bool,
+        defaults: CaptureDefaults,
         clock: jiff::ZonedDateTime,
     ) -> RepositoryFuture<'_, CommittedMutation> {
         mut_cmd!(
@@ -1897,7 +1929,7 @@ impl Repository for SqliteRepository {
             CaptureTask {
                 operation_id,
                 input,
-                today_default,
+                defaults,
                 clock
             }
         )
@@ -2940,14 +2972,25 @@ impl Repository for SqliteRepository {
         patch: SettingsPatch,
         now: Timestamp,
     ) -> RepositoryFuture<'_, CommittedMutation> {
-        mut_cmd!(
-            self,
-            PatchSettings {
-                operation_id,
-                patch,
-                now
-            }
-        )
+        self.request(move |reply| Command::PatchSettings {
+            operation_id,
+            patch,
+            now,
+            reply: SettingsReply::Mutation(reply),
+        })
+    }
+    fn patch_ai_config(
+        &self,
+        operation_id: OperationId,
+        patch: SettingsPatch,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, junban_app::AiConfigSnapshot> {
+        self.request(move |reply| Command::PatchSettings {
+            operation_id,
+            patch,
+            now,
+            reply: SettingsReply::AiConfig(reply),
+        })
     }
     fn preview_import(
         &self,
@@ -2996,8 +3039,19 @@ impl Repository for SqliteRepository {
     fn prepare_restore(&self, upload: StagedFile) -> RepositoryFuture<'_, StagedFile> {
         mut_cmd!(self, PrepareRestore { upload })
     }
-    fn restore_backup(&self, candidate: StagedFile) -> RepositoryFuture<'_, ()> {
-        mut_cmd!(self, RestoreBackup { candidate })
+    fn reserve_restore(
+        &self,
+        candidate: StagedFile,
+    ) -> RepositoryFuture<'_, junban_app::ReservedRestore<'_>> {
+        let slot = self.reserve_command_slot();
+        Box::pin(async move {
+            let slot = slot.await?;
+            let cutover: junban_app::ReservedRestore<'_> =
+                Box::pin(dispatch_reserved(slot, move |reply| {
+                    Command::RestoreBackup { candidate, reply }
+                }));
+            Ok(cutover)
+        })
     }
 
     fn create_ai_session(
@@ -3006,7 +3060,7 @@ impl Repository for SqliteRepository {
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>> {
         mut_cmd!(
             self,
             CreateAiSession {
@@ -3024,7 +3078,7 @@ impl Repository for SqliteRepository {
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>> {
         mut_cmd!(
             self,
             RenameAiSession {
@@ -3057,7 +3111,7 @@ impl Repository for SqliteRepository {
         operation_id: OperationId,
         session_id: AiSessionId,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiSession>> {
         mut_cmd!(
             self,
             ClearAiSession {
@@ -3132,7 +3186,7 @@ impl Repository for SqliteRepository {
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiMemory>> {
         mut_cmd!(
             self,
             CreateAiMemory {
@@ -3150,7 +3204,7 @@ impl Repository for SqliteRepository {
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-    ) -> RepositoryFuture<'_, CommittedMutation> {
+    ) -> RepositoryFuture<'_, AiResourceMutation<AiMemory>> {
         mut_cmd!(
             self,
             UpdateAiMemory {
@@ -3268,6 +3322,22 @@ impl Repository for SqliteRepository {
         )
     }
 
+    fn write_ai_approval(
+        &self,
+        operation_id: OperationId,
+        write: junban_app::AiApprovalWrite,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, junban_app::AiApprovalSnapshot> {
+        mut_cmd!(
+            self,
+            WriteAiApproval {
+                operation_id,
+                write,
+                now
+            }
+        )
+    }
+
     fn get_ai_approval(&self, approval_id: AiApprovalId) -> RepositoryFuture<'_, AiToolApproval> {
         mut_cmd!(self, GetAiApproval { approval_id })
     }
@@ -3317,6 +3387,15 @@ impl Repository for SqliteRepository {
 
     fn ensure_ai_response_current(&self, run_id: AiRunId) -> RepositoryFuture<'_, ()> {
         mut_cmd!(self, EnsureAiResponseCurrent { run_id })
+    }
+
+    fn prepare_ai_chat(
+        &self,
+        run: AiRunState,
+        setup: junban_app::AiChatSetup,
+        now: Timestamp,
+    ) -> RepositoryFuture<'_, junban_app::AiResponseSnapshot> {
+        mut_cmd!(self, PrepareAiChat { run, setup, now })
     }
 
     fn reserve_daily_ai_response(
@@ -3461,9 +3540,21 @@ impl Repository for SqliteRepository {
     }
 }
 
+fn list_ai_secret_metadata(profile_dir: &Path) -> Result<Vec<AiSecretMetadata>, RepositoryError> {
+    AiSecretStore::load(profile_dir)
+        .map(|store| store.list_metadata())
+        .map_err(|error| RepositoryError::Storage(format!("ai-secrets load failed: {error}")))
+}
+
 type PluginJob = Box<dyn FnOnce(&mut Connection, Option<&PluginPackageStore>) + Send>;
 type PluginQueryJob =
     Box<dyn FnOnce(&Connection, &Path, Option<&mut plugin_query_ops::PluginQueryKeyring>) + Send>;
+
+enum SettingsReply {
+    Mutation(oneshot::Sender<Result<CommittedMutation, RepositoryError>>),
+    BackupEnabled(oneshot::Sender<Result<bool, RepositoryError>>),
+    AiConfig(oneshot::Sender<Result<junban_app::AiConfigSnapshot, RepositoryError>>),
+}
 
 #[allow(clippy::large_enum_variant)]
 enum Command {
@@ -3476,7 +3567,7 @@ enum Command {
     CaptureTask {
         operation_id: OperationId,
         input: String,
-        today_default: bool,
+        defaults: CaptureDefaults,
         clock: jiff::ZonedDateTime,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
@@ -3932,7 +4023,7 @@ enum Command {
     },
     SkipAutomaticBackup {
         date: Date,
-        reply: oneshot::Sender<Result<(), RepositoryError>>,
+        reply: oneshot::Sender<Result<bool, RepositoryError>>,
     },
     GetSettings {
         reply: oneshot::Sender<Result<AppSettings, RepositoryError>>,
@@ -3941,7 +4032,7 @@ enum Command {
         operation_id: OperationId,
         patch: SettingsPatch,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: SettingsReply,
     },
     PreviewImport {
         format: TransferFormat,
@@ -3976,14 +4067,14 @@ enum Command {
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiSession>, RepositoryError>>,
     },
     RenameAiSession {
         operation_id: OperationId,
         session_id: AiSessionId,
         title: String,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiSession>, RepositoryError>>,
     },
     DeleteAiSession {
         operation_id: OperationId,
@@ -3995,7 +4086,7 @@ enum Command {
         operation_id: OperationId,
         session_id: AiSessionId,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiSession>, RepositoryError>>,
     },
     GetAiSession {
         session_id: AiSessionId,
@@ -4032,14 +4123,14 @@ enum Command {
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiMemory>, RepositoryError>>,
     },
     UpdateAiMemory {
         operation_id: OperationId,
         memory_id: AiMemoryId,
         content: String,
         now: Timestamp,
-        reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
+        reply: oneshot::Sender<Result<AiResourceMutation<AiMemory>, RepositoryError>>,
     },
     DeleteAiMemory {
         operation_id: OperationId,
@@ -4090,6 +4181,12 @@ enum Command {
         now: Timestamp,
         reply: oneshot::Sender<Result<CommittedMutation, RepositoryError>>,
     },
+    WriteAiApproval {
+        operation_id: OperationId,
+        write: junban_app::AiApprovalWrite,
+        now: Timestamp,
+        reply: oneshot::Sender<Result<junban_app::AiApprovalSnapshot, RepositoryError>>,
+    },
     GetAiApproval {
         approval_id: AiApprovalId,
         reply: oneshot::Sender<Result<AiToolApproval, RepositoryError>>,
@@ -4118,6 +4215,12 @@ enum Command {
     EnsureAiResponseCurrent {
         run_id: AiRunId,
         reply: oneshot::Sender<Result<(), RepositoryError>>,
+    },
+    PrepareAiChat {
+        run: AiRunState,
+        setup: junban_app::AiChatSetup,
+        now: Timestamp,
+        reply: oneshot::Sender<Result<junban_app::AiResponseSnapshot, RepositoryError>>,
     },
     ReserveDailyAiResponse {
         operation_id: OperationId,
@@ -4280,7 +4383,7 @@ fn run_worker(
     profile_dir: PathBuf,
     package_store: Option<PluginPackageStore>,
     mut receiver: tokio::sync::mpsc::Receiver<Command>,
-    backup_changes: watch::Sender<()>,
+    backup_changes: watch::Sender<Option<bool>>,
 ) {
     let mut plugin_query_keys = package_store
         .as_ref()
@@ -4295,7 +4398,7 @@ fn run_worker(
             Command::CaptureTask {
                 operation_id,
                 input,
-                today_default,
+                defaults,
                 clock,
                 reply,
             } => {
@@ -4303,7 +4406,7 @@ fn run_worker(
                     connection,
                     operation_id,
                     &input,
-                    today_default,
+                    defaults,
                     &clock,
                 ));
             }
@@ -5197,10 +5300,11 @@ fn run_worker(
             }
             Command::SkipAutomaticBackup { date, reply } => {
                 let result =
-                    settings_ops::skip_automatic_backup_on(connection, date).map(|changed| {
-                        if changed {
-                            backup_changes.send_replace(());
+                    settings_ops::skip_automatic_backup_on(connection, date).map(|policy| {
+                        if policy.changed {
+                            backup_changes.send_replace(Some(policy.enabled));
                         }
+                        policy.enabled
                     });
                 let _ = reply.send(result);
             }
@@ -5213,14 +5317,38 @@ fn run_worker(
                 now,
                 reply,
             } => {
-                let result = settings_ops::patch_settings(connection, operation_id, patch, now)
-                    .map(|(mutation, changed)| {
-                        if changed {
-                            backup_changes.send_replace(());
-                        }
-                        mutation
-                    });
-                let _ = reply.send(result);
+                let result = settings_ops::patch_settings(connection, operation_id, patch, now);
+                if let Ok((_, Some(update))) = &result
+                    && update.backup_policy_changed
+                {
+                    backup_changes.send_replace(Some(update.settings.automatic_backups));
+                }
+                let committed_settings = |update: Option<settings_ops::SettingsUpdate>| match update
+                {
+                    Some(update) => Ok(update.settings),
+                    // Receipt replay does not run the patch or revert a later change.
+                    None => settings_ops::get_settings(connection),
+                };
+                match reply {
+                    SettingsReply::Mutation(reply) => {
+                        let _ = reply.send(result.map(|(mutation, _)| mutation));
+                    }
+                    SettingsReply::BackupEnabled(reply) => {
+                        let _ = reply.send(result.and_then(|(_, update)| {
+                            Ok(committed_settings(update)?.automatic_backups)
+                        }));
+                    }
+                    SettingsReply::AiConfig(reply) => {
+                        let _ = reply.send(result.and_then(|(_, update)| {
+                            let settings = committed_settings(update)?;
+                            Ok(junban_app::AiConfigSnapshot {
+                                ai: settings.ai,
+                                voice: settings.voice,
+                                metadata: list_ai_secret_metadata(&profile_dir)?,
+                            })
+                        }));
+                    }
+                }
             }
             Command::PreviewImport {
                 format,
@@ -5493,6 +5621,19 @@ fn run_worker(
                     now,
                 ));
             }
+            Command::WriteAiApproval {
+                operation_id,
+                write,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(ai_ops::write_ai_approval(
+                    connection,
+                    operation_id,
+                    write,
+                    now,
+                ));
+            }
             Command::GetAiApproval { approval_id, reply } => {
                 let _ = reply.send(ai_ops::get_ai_approval(connection, approval_id));
             }
@@ -5532,6 +5673,14 @@ fn run_worker(
             }
             Command::EnsureAiResponseCurrent { run_id, reply } => {
                 let _ = reply.send(ai_ops::ensure_ai_response_current(connection, run_id));
+            }
+            Command::PrepareAiChat {
+                run,
+                setup,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(ai_ops::prepare_ai_chat(connection, run, setup, now));
             }
             Command::ReserveDailyAiResponse {
                 operation_id,
@@ -5612,12 +5761,7 @@ fn run_worker(
                 ));
             }
             Command::ListAiSecretMetadata { reply } => {
-                let result = AiSecretStore::load(&profile_dir)
-                    .map(|store| store.list_metadata())
-                    .map_err(|error| {
-                        RepositoryError::Storage(format!("ai-secrets load failed: {error}"))
-                    });
-                let _ = reply.send(result);
+                let _ = reply.send(list_ai_secret_metadata(&profile_dir));
             }
             Command::ResolveAiSecret {
                 credential_id,
@@ -5656,9 +5800,9 @@ fn run_worker(
                     secret,
                     now,
                 )
-                .map(|(mutation, credential_id)| AiCredentialBindResult {
+                .map(|(mutation, credential)| AiCredentialBindResult {
                     mutation,
-                    credential_id,
+                    credential,
                 });
                 let _ = reply.send(result);
             }

@@ -150,7 +150,7 @@ async fn run(
     state: ServerState,
     stop: CancellationToken,
     timing: Timing,
-    mut changes: tokio::sync::watch::Receiver<()>,
+    mut changes: tokio::sync::watch::Receiver<Option<bool>>,
 ) {
     let mut schedule = Schedule::default();
     let mut wait = Some(timing.startup);

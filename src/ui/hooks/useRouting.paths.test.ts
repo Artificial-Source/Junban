@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { parseRoute, routeToPath, routeToView, viewToRoute } from "./useRouting";
+import { parseRoute, pathWithFocus, readFocusQuery, routeToPath, viewToRoute } from "./useRouting";
 
-describe("parseRoute Phase 2 routes", () => {
+describe("parseRoute", () => {
   it("parses today", () => {
     expect(parseRoute("/")).toEqual({ name: "today" });
     expect(parseRoute("/today")).toEqual({ name: "today" });
@@ -79,7 +79,7 @@ describe("parseRoute Phase 2 routes", () => {
     });
   });
 
-  it("parses Phase 3 first-party routes", () => {
+  it("parses Calendar, Matrix, Stats, Dopamine Menu and Timeblocking", () => {
     expect(parseRoute("/calendar")).toEqual({ name: "calendar" });
     expect(parseRoute("/matrix")).toEqual({ name: "matrix" });
     expect(parseRoute("/stats")).toEqual({ name: "stats" });
@@ -122,20 +122,12 @@ describe("routeToPath", () => {
     ).toBe("/projects/01234567-0123-4123-8123-0123456789ab/calendar");
   });
 
-  it("builds Phase 3 first-party paths", () => {
+  it("builds Calendar, Matrix, Stats, Dopamine Menu and Timeblocking paths", () => {
     expect(routeToPath({ name: "calendar" })).toBe("/calendar");
     expect(routeToPath({ name: "matrix" })).toBe("/matrix");
     expect(routeToPath({ name: "stats" })).toBe("/stats");
     expect(routeToPath({ name: "dopamine-menu" })).toBe("/dopamine-menu");
     expect(routeToPath({ name: "timeblocking" })).toBe("/timeblocking");
-  });
-});
-
-describe("routeToView", () => {
-  it("converts routes to view names", () => {
-    expect(routeToView({ name: "today" })).toBe("today");
-    expect(routeToView({ name: "inbox" })).toBe("inbox");
-    expect(routeToView({ name: "project", projectId: "x", layout: "list" })).toBe("project");
   });
 });
 
@@ -151,8 +143,6 @@ describe("viewToRoute", () => {
     expect(viewToRoute("saved-filter")).toBeNull();
   });
 });
-
-import { pathWithFocus, readFocusQuery } from "./useRouting";
 
 describe("focus query helpers", () => {
   it("reads and builds ?focus=1", () => {

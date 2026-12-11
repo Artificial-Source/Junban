@@ -102,6 +102,7 @@ async fn turning_automatic_backups_off_stops_them_and_is_replay_safe() {
     assert_eq!(json(off).await["enabled"], false);
     let replay = context.request(set_enabled(false, &key)).await;
     assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(json(replay).await["enabled"], false);
     assert!(
         !context
             .state
@@ -125,6 +126,9 @@ async fn turning_automatic_backups_off_stops_them_and_is_replay_safe() {
         .request(set_enabled(true, &Uuid::new_v4().to_string()))
         .await;
     assert_eq!(json(on).await["enabled"], true);
+    // An old receipt must neither reapply the old toggle nor report the old switch.
+    let old_replay = context.request(set_enabled(false, &key)).await;
+    assert_eq!(json(old_replay).await["enabled"], true);
     assert_eq!(
         schedule
             .step(&context.state, date(2026, 8, 1), Timestamp::now())
@@ -135,6 +139,45 @@ async fn turning_automatic_backups_off_stops_them_and_is_replay_safe() {
     assert_eq!(listed["backups"][0]["date"], "2026-08-01");
     assert!(listed["backups"][0]["size_bytes"].as_u64().unwrap() > 0);
     assert_eq!(listed["backups"][0]["restorable"], true);
+}
+
+// Do not let a status read slip through after the write under test has completed.
+async fn with_full_storage<T>(context: &TestContext, finish: impl Future<Output = T>) -> T {
+    let repo = context._owner.repository();
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    let mut cx = Context::from_waker(std::task::Waker::noop());
+    let mut blocker = repo.block_worker(entered, resume);
+    assert!(blocker.as_mut().poll(&mut cx).is_pending());
+    blocked.recv_timeout(BACKUP_WAIT_LIMIT).unwrap();
+    let mut queued: Vec<_> = (0..8).map(|_| repo.get_sync_state()).collect();
+    for read in &mut queued {
+        assert!(read.as_mut().poll(&mut cx).is_pending());
+    }
+    let result = tokio::time::timeout(BACKUP_WAIT_LIMIT, finish).await;
+    release.send(()).unwrap();
+    blocker.await.unwrap();
+    result.expect("the backup response must not need storage admission after the write")
+}
+
+#[tokio::test]
+async fn a_committed_toggle_returns_its_state_while_storage_is_full() {
+    let context = TestContext::new();
+    let lock =
+        rusqlite::Connection::open(context.state.profile_dir.join("junban.sqlite3")).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut toggle = Box::pin(context.request(set_enabled(false, &Uuid::new_v4().to_string())));
+    assert!(
+        toggle
+            .as_mut()
+            .poll(&mut Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+    );
+    lock.execute_batch("COMMIT").unwrap();
+    // The blocker is queued behind the toggle; the handler isn't polled again until the FIFO is full.
+    let response = with_full_storage(&context, toggle).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["enabled"], false);
 }
 
 #[tokio::test]
@@ -325,6 +368,14 @@ async fn restoring_an_automatic_backup_uses_the_restore_flow_and_keeps_the_file(
     }
     assert!(context.state.maintenance().is_normal());
 
+    super::recovery::assert_busy_restore_preserves_profile(
+        &context,
+        restore_day("2026-08-01"),
+        &later,
+    )
+    .await;
+    assert_eq!(kept_days(&context), [day]);
+
     let restored = context.request(restore_day("2026-08-01")).await;
     assert_eq!(restored.status(), StatusCode::OK);
     assert_eq!(json(restored).await, json!({ "restart_required": true }));
@@ -493,9 +544,34 @@ async fn turning_backups_off_keeps_the_copies_until_the_owner_deletes_them() {
     assert_eq!(kept_days(&context), [day]);
     drop(staging);
 
-    let deleted = context.request(delete()).await;
+    let (entered, enumerated) = tokio::sync::oneshot::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    *context.state.test_hooks.backups_enumerated.lock().unwrap() = Some(Box::new(move || {
+        entered.send(()).unwrap();
+        resume.recv().unwrap();
+    }));
+    let deleting = tokio::spawn(context.app.clone().oneshot(delete()));
+    tokio::time::timeout(BACKUP_WAIT_LIMIT, enumerated)
+        .await
+        .unwrap()
+        .unwrap();
+    // Toggle from a second client while the deletion is paused with files still on disk.
+    let on = context
+        .request(set_enabled(true, &Uuid::new_v4().to_string()))
+        .await;
+    assert_eq!(on.status(), StatusCode::OK);
+    let on = json(on).await;
+    assert_eq!(on["enabled"], true);
+    assert_eq!(on["backups"][0]["date"], "2026-08-01");
+    let deleted = with_full_storage(&context, async {
+        release.send(()).unwrap();
+        deleting.await.unwrap().unwrap()
+    })
+    .await;
     assert_eq!(deleted.status(), StatusCode::OK);
-    assert_eq!(json(deleted).await["backups"], json!([]));
+    let deleted = json(deleted).await;
+    assert_eq!(deleted["enabled"], true);
+    assert_eq!(deleted["backups"], json!([]));
     assert!(kept_days(&context).is_empty());
     assert!(stranger.exists());
     assert!(staging_is_empty(&context));

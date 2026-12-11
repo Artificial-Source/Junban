@@ -3,15 +3,14 @@
 //! Mutations use the existing one-transaction/one-event/one-receipt path and are
 //! deliberately non-undoable (`undo: None`).
 
-#![allow(dead_code)]
 #![allow(clippy::too_many_arguments)]
 
 use std::collections::HashSet;
 
 use jiff::{Timestamp, ToSpan};
 use junban_app::{
-    AffectedIds, AiMemoryCursor, AiMemoryListPage, AiSessionCursor, AiSessionListPage,
-    CommittedMutation, EventType, PreparedAiResponse, RepositoryError,
+    AffectedIds, AiMemoryCursor, AiMemoryListPage, AiResourceMutation, AiSessionCursor,
+    AiSessionListPage, CommittedMutation, EventType, PreparedAiResponse, RepositoryError,
     ReserveDailyAiResponseRequest, ResourceRef, ResyncScope, RewriteAiResponseRequest,
 };
 use junban_domain::{
@@ -321,18 +320,48 @@ fn replace_streaming_assistant_content(
     Ok(())
 }
 
+/// Collect private resource state before commit without adding it to the event or receipt.
+/// A receipt replay skips `apply`; resolve its original primary on the same worker command.
+fn mutate_ai_resource<T, I: std::str::FromStr<Err = junban_domain::ValidationError>>(
+    connection: &mut Connection,
+    operation_id: OperationId,
+    request: String,
+    now: Timestamp,
+    apply: impl FnOnce(&Connection) -> Result<(MutationEffect, T), RepositoryError>,
+    load: impl FnOnce(&Connection, I) -> Result<T, RepositoryError>,
+) -> Result<AiResourceMutation<T>, RepositoryError> {
+    let mut resource = None;
+    let mutation = mutate(connection, operation_id, request, now, |tx, _| {
+        let (effect, saved) = apply(tx)?;
+        resource = Some(saved);
+        Ok(effect)
+    })?;
+    if !mutation.newly_committed {
+        let primary =
+            mutation.event.primary.as_ref().ok_or_else(|| {
+                RepositoryError::Storage("AI resource receipt has no primary".into())
+            })?;
+        resource = match load(connection, primary.id.parse().map_err(storage_error)?) {
+            Ok(saved) => Some(saved),
+            Err(RepositoryError::NotFound) => None,
+            Err(error) => return Err(error),
+        };
+    }
+    Ok(AiResourceMutation { mutation, resource })
+}
+
 pub(crate) fn create_ai_session(
     connection: &mut Connection,
     operation_id: OperationId,
     session_id: AiSessionId,
     title: String,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiSession>, RepositoryError> {
     let session = AiSession::new(session_id, title, now).map_err(validation)?;
     let request = canonical_json(&Req::CreateAiSession {
         title: &session.title,
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let mut quota = load_quota(tx)?;
         if quota.session_count >= AI_SESSIONS_PER_PROFILE_MAX {
             return Err(quota_err("ai_sessions"));
@@ -357,12 +386,21 @@ pub(crate) fn create_ai_session(
         }
         quota.session_count += 1;
         save_quota(tx, &quota)?;
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_SESSION_CHANGED,
             ResourceRef::ai_session(session.id),
             ("ai_session", session.id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, session))
+    };
+    mutate_ai_resource(
+        connection,
+        operation_id,
+        request,
+        now,
+        apply,
+        get_ai_session,
+    )
 }
 
 pub(crate) fn rename_ai_session(
@@ -371,14 +409,14 @@ pub(crate) fn rename_ai_session(
     session_id: AiSessionId,
     title: String,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiSession>, RepositoryError> {
     let mut probe = AiSession::new(session_id, "x", now).map_err(validation)?;
     probe.rename(title, now).map_err(validation)?;
     let request = canonical_json(&Req::RenameAiSession {
         session_id: session_id.to_string(),
         title: &probe.title,
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let updated = tx
             .execute(
                 "UPDATE ai_sessions SET title = ?1, updated_at = ?2 WHERE id = ?3",
@@ -388,12 +426,21 @@ pub(crate) fn rename_ai_session(
         if updated == 0 {
             return Err(RepositoryError::NotFound);
         }
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_SESSION_CHANGED,
             ResourceRef::ai_session(session_id),
             ("ai_session", session_id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, get_ai_session(tx, session_id)?))
+    };
+    mutate_ai_resource(
+        connection,
+        operation_id,
+        request,
+        now,
+        apply,
+        get_ai_session,
+    )
 }
 
 pub(crate) fn delete_ai_session(
@@ -454,11 +501,11 @@ pub(crate) fn clear_ai_session(
     operation_id: OperationId,
     session_id: AiSessionId,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiSession>, RepositoryError> {
     let request = canonical_json(&Req::ClearAiSession {
         session_id: session_id.to_string(),
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let content_bytes: i64 = tx
             .query_row(
                 "SELECT content_bytes FROM ai_sessions WHERE id = ?1",
@@ -492,15 +539,23 @@ pub(crate) fn clear_ai_session(
             .saturating_sub(content_bytes as u64);
         recompute_pending_approval_quota(tx, &mut quota)?;
         save_quota(tx, &quota)?;
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_SESSION_CHANGED,
             ResourceRef::ai_session(session_id),
             ("ai_session", session_id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, get_ai_session(tx, session_id)?))
+    };
+    mutate_ai_resource(
+        connection,
+        operation_id,
+        request,
+        now,
+        apply,
+        get_ai_session,
+    )
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn get_ai_session(
     connection: &Connection,
     session_id: AiSessionId,
@@ -781,7 +836,6 @@ pub(crate) fn get_ai_message(
     build_message(row)
 }
 
-#[allow(dead_code)]
 pub(crate) fn list_ai_messages(
     connection: &Connection,
     session_id: AiSessionId,
@@ -863,12 +917,12 @@ pub(crate) fn create_ai_memory(
     memory_id: AiMemoryId,
     content: String,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiMemory>, RepositoryError> {
     let memory = AiMemory::new(memory_id, content, now).map_err(validation)?;
     let request = canonical_json(&Req::CreateAiMemory {
         content: &memory.content,
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let mut quota = load_quota(tx)?;
         if quota.memory_count >= AI_MEMORIES_PER_PROFILE_MAX {
             return Err(quota_err("ai_memories"));
@@ -895,29 +949,30 @@ pub(crate) fn create_ai_memory(
         quota.memory_count += 1;
         quota.memory_content_bytes = next_bytes;
         save_quota(tx, &quota)?;
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_MEMORY_CHANGED,
             ResourceRef::ai_memory(memory.id),
             ("ai_memory", memory.id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, memory))
+    };
+    mutate_ai_resource(connection, operation_id, request, now, apply, get_ai_memory)
 }
 
-#[allow(dead_code)]
 pub(crate) fn update_ai_memory(
     connection: &mut Connection,
     operation_id: OperationId,
     memory_id: AiMemoryId,
     content: String,
     now: Timestamp,
-) -> Result<CommittedMutation, RepositoryError> {
+) -> Result<AiResourceMutation<AiMemory>, RepositoryError> {
     let mut probe = AiMemory::new(memory_id, "x", now).map_err(validation)?;
     probe.update_content(content, now).map_err(validation)?;
     let request = canonical_json(&Req::UpdateAiMemory {
         memory_id: memory_id.to_string(),
         content: &probe.content,
     })?;
-    mutate(connection, operation_id, request, now, move |tx, _| {
+    let apply = move |tx: &Connection| {
         let old_bytes: i64 = tx
             .query_row(
                 "SELECT content_bytes FROM ai_memories WHERE id = ?1",
@@ -946,15 +1001,16 @@ pub(crate) fn update_ai_memory(
         .map_err(storage_error)?;
         quota.memory_content_bytes = next_bytes;
         save_quota(tx, &quota)?;
-        Ok(ai_effect(
+        let effect = ai_effect(
             EventType::AI_MEMORY_CHANGED,
             ResourceRef::ai_memory(memory_id),
             ("ai_memory", memory_id.to_string()),
-        ))
-    })
+        );
+        Ok((effect, get_ai_memory(tx, memory_id)?))
+    };
+    mutate_ai_resource(connection, operation_id, request, now, apply, get_ai_memory)
 }
 
-#[allow(dead_code)]
 pub(crate) fn delete_ai_memory(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -991,7 +1047,6 @@ pub(crate) fn delete_ai_memory(
     })
 }
 
-#[allow(dead_code)]
 pub(crate) fn link_ai_session_memory(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -1038,6 +1093,7 @@ pub(crate) fn link_ai_session_memory(
 ///
 /// Callers create the run in `Running` first. A successful proposal already moves it to
 /// `AwaitingApproval`; callers must not perform a second run-state bind mutation.
+#[cfg(test)]
 pub(crate) fn propose_ai_approval(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -1359,7 +1415,7 @@ fn decision_checkpoint_content(
     Ok(content)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn set_ai_approval_status(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -1715,6 +1771,61 @@ pub(crate) fn set_ai_approval_status_with_content(
     })
 }
 
+pub(crate) fn write_ai_approval(
+    connection: &mut Connection,
+    operation_id: OperationId,
+    write: junban_app::AiApprovalWrite,
+    now: Timestamp,
+) -> Result<junban_app::AiApprovalSnapshot, RepositoryError> {
+    let (approval, run) = match write {
+        junban_app::AiApprovalWrite::SetStatus(request) => {
+            set_ai_approval_status_with_content(
+                connection,
+                operation_id,
+                request.approval_id,
+                request.status,
+                request.dispatch_operation_id.map(|id| id.to_string()),
+                request.assistant_content,
+                now,
+            )?;
+            let approval = get_ai_approval(connection, request.approval_id)?;
+            let run = get_ai_run_state(connection, approval.run_id)?;
+            (approval, run)
+        }
+        junban_app::AiApprovalWrite::FinishDispatch(request) => {
+            let dispatch_id = request
+                .dispatch_operation_id
+                .ok_or(RepositoryError::Conflict)?;
+            finish_ai_response(
+                connection,
+                operation_id,
+                request.assistant_message_id,
+                request.session_id,
+                request.turn_id,
+                request.run_id,
+                request.generation,
+                request.message_status,
+                request.content,
+                request.run_phase,
+                Some(dispatch_id.to_string()),
+                now,
+            )?;
+            let run = get_ai_run_state(connection, request.run_id)?;
+            let approval = get_ai_approval(
+                connection,
+                run.approval_id.ok_or(RepositoryError::Conflict)?,
+            )?;
+            (approval, run)
+        }
+    };
+    let message = get_ai_message(connection, run.assistant_message_id)?;
+    Ok(junban_app::AiApprovalSnapshot {
+        approval,
+        run,
+        message,
+    })
+}
+
 pub(crate) fn upsert_ai_run_state(
     connection: &mut Connection,
     operation_id: OperationId,
@@ -1910,6 +2021,99 @@ pub(crate) fn upsert_ai_run_state(
             ResourceRef::ai_session(durable_session),
             ("ai_run", state.run_id.to_string()),
         ))
+    })
+}
+
+/// Keep the existing independently replayable receipts, but admit their sequence only once.
+pub(crate) fn prepare_ai_chat(
+    connection: &mut Connection,
+    run: AiRunState,
+    setup: junban_app::AiChatSetup,
+    now: Timestamp,
+) -> Result<junban_app::AiResponseSnapshot, RepositoryError> {
+    ensure_ai_response_current(connection, run.run_id)?;
+    let mut newly_committed = false;
+    let cancel = match setup {
+        junban_app::AiChatSetup::UserTurn {
+            user_message_id,
+            user_operation_id,
+            assistant_operation_id,
+            run_operation_id,
+            message,
+            focused_task_id,
+            mode,
+        } => {
+            let mut content = AiMessageContent::text(message).map_err(validation)?;
+            content.focused_task_id = focused_task_id;
+            newly_committed = upsert_ai_message(
+                connection,
+                user_operation_id,
+                user_message_id,
+                run.session_id,
+                run.turn_id,
+                AiMessageRole::User,
+                AiMessageStatus::Completed,
+                content,
+                now,
+            )?
+            .newly_committed;
+            if !matches!(mode, junban_app::AiChatTurnMode::VerifyUserReceipt) {
+                newly_committed |= upsert_ai_message(
+                    connection,
+                    assistant_operation_id,
+                    run.assistant_message_id,
+                    run.session_id,
+                    run.turn_id,
+                    AiMessageRole::Assistant,
+                    AiMessageStatus::Streaming,
+                    AiMessageContent::text("").map_err(validation)?,
+                    now,
+                )?
+                .newly_committed;
+                newly_committed |=
+                    upsert_ai_run_state(connection, run_operation_id, run.clone(), now)?
+                        .newly_committed;
+            }
+            match mode {
+                junban_app::AiChatTurnMode::RecoverPartial {
+                    cancel_operation_id,
+                } => Some(cancel_operation_id),
+                junban_app::AiChatTurnMode::Start
+                | junban_app::AiChatTurnMode::VerifyUserReceipt => None,
+            }
+        }
+        junban_app::AiChatSetup::CancelInactive { operation_id } => Some(operation_id),
+    };
+    if let Some(cancel) = cancel {
+        let assistant =
+            get_ai_message(connection, run.assistant_message_id).map_err(|error| match error {
+                RepositoryError::NotFound => RepositoryError::Conflict,
+                other => other,
+            })?;
+        if assistant.session_id != run.session_id
+            || assistant.turn_id != run.turn_id
+            || assistant.role != AiMessageRole::Assistant
+            || assistant.status != AiMessageStatus::Streaming
+        {
+            return Err(RepositoryError::Conflict);
+        }
+        newly_committed |= cancel_ai_response(
+            connection,
+            cancel,
+            run.assistant_message_id,
+            run.session_id,
+            run.turn_id,
+            run.run_id,
+            run.generation,
+            assistant.content,
+            now,
+        )?
+        .newly_committed;
+    }
+    Ok(junban_app::AiResponseSnapshot {
+        assistant_message: get_ai_message(connection, run.assistant_message_id)?,
+        run: get_ai_run_state(connection, run.run_id)?,
+        newly_committed,
     })
 }
 
@@ -2428,7 +2632,6 @@ pub(crate) fn finish_ai_response(
     })
 }
 
-#[allow(dead_code)]
 pub(crate) fn get_ai_run_state(
     connection: &Connection,
     run_id: AiRunId,
@@ -4032,6 +4235,7 @@ fn validate_run_approval_binding(
 }
 
 /// True when an operation_undo row exists for this source (AI ops must never create one).
+#[cfg(test)]
 pub(crate) fn has_undo_record(
     connection: &Connection,
     operation_id: OperationId,
@@ -4167,7 +4371,6 @@ fn load_validated_ai_approval(
 }
 
 /// Load and fully validate a tool approval by id.
-#[allow(dead_code)]
 pub(crate) fn get_ai_approval(
     connection: &Connection,
     approval_id: AiApprovalId,

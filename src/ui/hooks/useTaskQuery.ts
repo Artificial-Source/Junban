@@ -293,8 +293,13 @@ export function useTaskQuery(params?: TaskListParams): TaskQueryState & {
       }
       const result = applyTaskEventToList(tasks, revision, event);
       // A deleted task, or one deleted with it, may be one the server counted as finished today.
+      // Tasks this list holds as pending were not, so removing them leaves the count as it is.
       const countChanged =
-        scope.state.completedToday !== null && event.event_type === "task.deleted";
+        scope.state.completedToday !== null &&
+        event.event_type === "task.deleted" &&
+        !(event.affected.task_ids ?? []).every((id) =>
+          tasks.some((task) => task.id === id && task.status === "pending"),
+        );
       if (result.needsRefresh || countChanged || !scope.loaded) return requestResync();
       publish({ tasks: result.tasks, revision: result.revision });
     },

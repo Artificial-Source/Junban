@@ -41,19 +41,17 @@ The [storage owner](../crates/junban-storage/src/lib.rs) takes `profile.lock` be
 
 ## Follow one click: add a task
 
-1. [TaskInput](../src/ui/components/TaskInput.tsx) previews quick entry, resolves its project/tags and freezes the submitted draft. [useTaskMutations](../src/ui/hooks/useTaskMutations.ts) gives the task write a stable operation ID. New tags, when needed, have their own writes.
-2. [The renderer API client](../src/ui/api/client.ts) sends `POST /api/v1/tasks` with an `Idempotency-Key`. [Server middleware](../crates/junban-server/src/lib.rs) checks Host, origin, principal and [route access](../crates/junban-server/src/authz.rs). The [handler](../crates/junban-server/src/routes.rs) converts the wire request to a domain draft and calls [the application service](../crates/junban-app/src/service.rs).
+1. [TaskInput](../src/ui/components/TaskInput.tsx) previews quick entry and asks for a second Enter when the details changed since they were shown. [useTaskMutations](../src/ui/hooks/useTaskMutations.ts) gives the save a stable operation ID.
+2. [The renderer API client](../src/ui/api/client.ts) sends the typed text to `POST /api/v1/tasks/capture` with an `Idempotency-Key`. [Server middleware](../crates/junban-server/src/lib.rs) checks Host, origin, principal and [route access](../crates/junban-server/src/authz.rs). The [handler](../crates/junban-server/src/routes.rs) converts the wire request and calls [the application service](../crates/junban-app/src/service.rs).
 3. The service supplies a task identity and timestamp to its repository. On the worker, [task creation](../crates/junban-storage/src/task_ops.rs) and the [transaction helpers](../crates/junban-storage/src/tx.rs) commit the write, receipt, activity, revision and event together. Exact replay returns the original result; reusing a key with different input conflicts.
 4. **After commit**, the worker notifies subscribers even if the original HTTP client disconnected. The submitter can learn the outcome from its receipt or the committed event. [WorkspaceContext](../src/ui/context/WorkspaceContext.tsx) coordinates view refresh and Undo. Other windows catch up through [SSE](../crates/junban-server/src/sse.rs); an event outside retained history requires a fresh snapshot. A dropped response is not proof the save failed.
 
-The desktop Quick Capture window has no preview, so it sends the typed text and one operation ID to `POST /api/v1/tasks/capture` instead. The owner reads the text and saves the task in a single transaction, using the same task creation as above:
+The desktop Quick Capture window has no preview and sends only the typed text to the same route. The main-window input adds what the screen implies. Either way, the owner reads the text and saves the task in a single transaction:
 
-- **Dates** are relative to the owner's clock when the task is first saved. A caller can set `today_default` to put an otherwise unscheduled task on the owner's current day; Quick Capture does not.
-- **A project** is matched by name, ignoring case and surrounding spaces ([one rule](../crates/junban-storage/src/rows.rs) for capture, filters and imports). Capture must match exactly one project; an unknown or shared name is rejected with a sentence the window shows as written, and nothing is saved.
+- **Dates** are relative to the owner's clock when the task is first saved. `today_default` puts a task with no date in the text on the owner's current day, as Today's input does; Quick Capture does not set it. A caller that showed parsed details sends the day they were read on as `expected_as_of_date`, and the owner refuses the save once its day has moved on, so nothing is dated from a day nobody reviewed.
+- **A project** is matched by name, ignoring case and surrounding spaces ([one rule](../crates/junban-storage/src/rows.rs) for capture, filters and imports). Capture must match exactly one project; an unknown or shared name is rejected with a sentence the window shows as written, and nothing is saved. With no project in the text, `project_id` names the project whose list the input sits in.
 - **A new tag** is created in the same transaction, so a rejected capture leaves no tag behind.
-- **A retry** with the same operation ID and text returns the original task and tags, even after midnight or a rename, because the receipt is checked before the text is read again. A definite rejection of that retry therefore proves nothing was saved, and the window unlocks the draft.
+- **A retry** with the same operation ID and text returns the original task and tags, even after midnight or a rename, because the receipt is checked before the text is read again. A definite rejection of that retry therefore proves nothing was saved, and the Quick Capture window unlocks the draft.
 - **Undo** removes the task. A tag created with it stays in the catalog.
-
-The main-window task input still previews, resolves names and creates tags in TypeScript before `POST /api/v1/tasks`.
 
 Continue with [the data model and change recipes](changing-junban.md), [testing and debugging](../CONTRIBUTING.md), or the [glossary](glossary.md).

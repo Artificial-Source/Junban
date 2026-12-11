@@ -303,41 +303,6 @@ impl Task {
         Ok([first, second, next_occurrence(&request)?])
     }
 
-    pub fn apply_draft(&mut self, draft: TaskDraft, now: Timestamp) -> Result<(), ValidationError> {
-        draft.validate_for(self.id)?;
-        let schedule_changed = self.schedule_changed(
-            draft.recurrence_rule.as_ref(),
-            draft.due_date,
-            draft.due_time.as_ref(),
-        );
-        self.title = draft.title;
-        self.description = draft.description;
-        self.priority = draft.priority;
-        self.due_date = draft.due_date;
-        self.due_time = draft.due_time;
-        self.deadline = draft.deadline;
-        self.someday = draft.someday;
-        self.estimated_minutes = draft.estimated_minutes;
-        self.actual_minutes = draft.actual_minutes;
-        self.dread = draft.dread;
-        self.project_id = draft.project_id;
-        self.section_id = draft.section_id;
-        self.parent_id = draft.parent_id;
-        self.tag_ids = draft.tag_ids;
-        self.sort_order = draft.sort_order;
-        self.recurrence_rule = draft.recurrence_rule;
-        self.remind_at = draft.remind_at;
-        if schedule_changed {
-            // Manual due/rule edits reset the monthly/yearly anchor; lineage source stays.
-            self.recurrence_anchor_day =
-                resolve_recurrence_anchor(self.recurrence_rule.as_ref(), self.due_date, None);
-        } else if draft.recurrence_anchor_day.is_some() {
-            self.recurrence_anchor_day = draft.recurrence_anchor_day;
-        }
-        self.updated_at = now;
-        Ok(())
-    }
-
     pub fn complete(&mut self, now: Timestamp) {
         self.status = TaskStatus::Completed;
         self.completed_at = Some(now);
@@ -420,30 +385,6 @@ impl Task {
                 field: "status",
                 reason: "only completed or cancelled tasks can be reopened",
             }),
-        }
-    }
-
-    #[must_use]
-    pub fn to_draft(&self) -> TaskDraft {
-        TaskDraft {
-            title: self.title.clone(),
-            description: self.description.clone(),
-            priority: self.priority,
-            due_date: self.due_date,
-            due_time: self.due_time.clone(),
-            deadline: self.deadline,
-            someday: self.someday,
-            estimated_minutes: self.estimated_minutes,
-            actual_minutes: self.actual_minutes,
-            dread: self.dread,
-            project_id: self.project_id,
-            section_id: self.section_id,
-            parent_id: self.parent_id,
-            tag_ids: self.tag_ids.clone(),
-            sort_order: self.sort_order,
-            recurrence_rule: self.recurrence_rule.clone(),
-            remind_at: self.remind_at,
-            recurrence_anchor_day: self.recurrence_anchor_day,
         }
     }
 }

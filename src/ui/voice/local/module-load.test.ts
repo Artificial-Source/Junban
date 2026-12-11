@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import indexSource from "./index.ts?raw";
 import loadKokoroSource from "./engines/load-kokoro.ts?raw";
-import loadVadSource from "./engines/load-vad.ts?raw";
+import loadVadSource from "../vad-loader.ts?raw";
 import loadWhisperSource from "./engines/load-whisper.ts?raw";
 import engineStatusSource from "./engine-status.ts?raw";
 import manifestSource from "./manifest.ts?raw";

@@ -147,7 +147,7 @@ async fn large_imports_are_refused_before_body_read_and_cancelled_waiters_free_t
     let refusal = import("/api/v1/imports/apply", Body::from_stream(Unread)).await;
     assert_eq!(refusal.status(), StatusCode::SERVICE_UNAVAILABLE);
     let error = json(refusal).await;
-    assert_eq!(error["error"]["code"], "storage_unavailable");
+    assert_eq!(error["error"]["code"], "storage_busy");
     assert_eq!(error["error"]["retryable"], true);
 
     drop(pending.pop().unwrap());

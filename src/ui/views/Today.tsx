@@ -91,7 +91,9 @@ export function Today({
   const totalCount = showingPhase2DetailFixture
     ? tasks.length
     : overdueTasks.length + todayTasks.length;
-  const ringTotal = todayCompletedCount + todayTasks.length;
+  // Overdue tasks finished today already count as done, so the ones left count as to do:
+  // the ring and the header share one total. The detail fixture keeps the header it was drawn with.
+  const ringTotal = todayCompletedCount + (showingPhase2DetailFixture ? 0 : totalCount);
 
   // Workload: sum of estimated minutes for today's tasks
   const workloadMinutes = useMemo(

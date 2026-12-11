@@ -24,7 +24,9 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewWindow};
 use tauri_plugin_updater::Update;
-use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, oneshot};
+use tokio::sync::{
+    MappedMutexGuard, Mutex, MutexGuard, OwnedMappedMutexGuard, OwnedMutexGuard, oneshot,
+};
 
 const ACTIVE: u8 = 0;
 const STOPPING: u8 = 1;
@@ -68,6 +70,12 @@ impl Desktop {
         self.gestures.clear();
         self.voice.lock().expect("voice lock").take();
     }
+    fn admits(&self, s: &Session, window: &WebviewWindow, url: &Url, label: &str) -> bool {
+        self.running()
+            && !(label == "capture" && *s.restored.borrow())
+            && window.label() == label
+            && views::document(label, url, s.owner.address.port())
+    }
     async fn admit(
         &self,
         window: &WebviewWindow,
@@ -76,15 +84,33 @@ impl Desktop {
         let slot = self.session.lock().await;
         let url = window.url().map_err(err)?;
         MutexGuard::try_map(slot, |s| {
-            s.as_mut().filter(|s| {
-                self.running()
-                    && !(label == "capture" && *s.restored.borrow())
-                    && window.label() == label
-                    && views::document(label, &url, s.owner.address.port())
-            })
+            s.as_mut().filter(|s| self.admits(s, window, &url, label))
         })
         .map_err(|_| "Not the active Junban document".into())
     }
+    /// Admit like [`Desktop::admit`], but with a guard that can move into a
+    /// blocking job; see [`off_thread`].
+    async fn admit_owned(&self, window: &WebviewWindow, label: &str) -> Result<Admitted, String> {
+        let slot = self.session.clone().lock_owned().await;
+        let url = window.url().map_err(err)?;
+        OwnedMutexGuard::try_map(slot, |s| {
+            s.as_mut().filter(|s| self.admits(s, window, &url, label))
+        })
+        .map_err(|_| "Not the active Junban document".into())
+    }
+}
+type Admitted = OwnedMappedMutexGuard<Option<Session>, Session>;
+/// Run blocking profile or OS I/O on the blocking pool without stalling the
+/// async command executor. The admission guard moves into the job, so
+/// quit/restore teardown (which takes the session lock before it releases the
+/// profile) waits for the I/O to finish even if the awaiting command is dropped.
+async fn off_thread<S: Send + 'static, T: Send + 'static>(
+    session: OwnedMappedMutexGuard<Option<S>, S>,
+    job: impl FnOnce(&S) -> T + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(move || job(&session))
+        .await
+        .map_err(err)
 }
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -587,6 +613,66 @@ mod tests {
         assert_eq!(cmd.get_program(), "/installed/junban");
         assert_eq!(intent(cmd.get_args()), Launch::Main);
         assert_eq!(cmd.get_args().count(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blocking_io_leaves_the_executor_free_and_teardown_waits_for_it() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+        let slot = Arc::new(Mutex::new(Some(7_u8)));
+        let (started_tx, started) = mpsc::channel();
+        let (release, gate) = mpsc::channel::<()>();
+        let written = Arc::new(AtomicBool::new(false));
+        let admitted = OwnedMutexGuard::try_map(slot.clone().lock_owned().await, |s| s.as_mut())
+            .unwrap_or_else(|_| unreachable!());
+        let job_written = written.clone();
+        let command = tokio::spawn(off_thread(admitted, move |value: &u8| {
+            started_tx.send(*value).unwrap();
+            gate.recv().unwrap();
+            job_written.store(true, Ordering::SeqCst);
+        }));
+        // Fail rather than hang if the job ever runs on the executor.
+        let started = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio::task::spawn_blocking(move || started.recv().unwrap()),
+        )
+        .await
+        .expect("the job did not start off the executor")
+        .unwrap();
+        assert_eq!(started, 7);
+        // The caller goes away while the mutation is still running.
+        command.abort();
+        let cancelled = tokio::time::timeout(Duration::from_secs(10), command)
+            .await
+            .expect("the cancelled caller was still stuck in the job");
+        assert!(cancelled.unwrap_err().is_cancelled());
+        // Unrelated async work proceeds; the executor is not blocked.
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // Teardown, which needs the session lock, must not pass the mutation.
+        let teardown = tokio::spawn({
+            let slot = slot.clone();
+            let written = written.clone();
+            async move {
+                let taken = slot.lock().await.take();
+                (taken, written.load(Ordering::SeqCst))
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!teardown.is_finished());
+        release.send(()).unwrap();
+        assert_eq!(teardown.await.unwrap(), (Some(7), true));
+    }
+    #[tokio::test]
+    async fn blocking_io_returns_its_result_to_the_caller() {
+        let slot = std::sync::Arc::new(Mutex::new(Some(41_u8)));
+        let admitted = OwnedMutexGuard::try_map(slot.lock_owned().await, |s| s.as_mut())
+            .unwrap_or_else(|_| unreachable!());
+        assert_eq!(off_thread(admitted, |v: &u8| *v + 1).await.unwrap(), 42);
     }
 
     #[cfg(target_os = "linux")]

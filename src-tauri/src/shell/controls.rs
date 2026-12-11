@@ -45,15 +45,19 @@ pub(super) async fn desktop_status(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
 ) -> Result<Status, String> {
-    let session = desktop.admit(&window, "main").await?;
+    let session = desktop.admit_owned(&window, "main").await?;
+    let database_path = session.profile.join("junban.sqlite3");
+    let port = session.owner.address.port();
     let shortcut = desktop.shortcut.lock().await;
-    let (autostart, autostart_error) = match login::status(&app, &desktop) {
-        Ok((enabled, reason)) => (Some(enabled), reason.map(String::from)),
-        Err(reason) => (None, Some(reason)),
-    };
+    let binary = login::binary(&desktop);
+    let (autostart, autostart_error) =
+        match off_thread(session, move |_| login::status(&app, &binary)).await? {
+            Ok((enabled, reason)) => (Some(enabled), reason.map(String::from)),
+            Err(reason) => (None, Some(reason)),
+        };
     Ok(Status {
-        database_path: session.profile.join("junban.sqlite3"),
-        port: session.owner.address.port(),
+        database_path,
+        port,
         platform: std::env::consts::OS,
         autostart,
         autostart_error,
@@ -132,8 +136,12 @@ pub(super) async fn desktop_set_autostart(
     desktop: State<'_, Desktop>,
     enabled: bool,
 ) -> Result<bool, String> {
-    let _s = desktop.admit(&window, "main").await?;
-    let actual = login::registration(&app, &desktop, Some(enabled))?;
+    let s = desktop.admit_owned(&window, "main").await?;
+    let binary = login::binary(&desktop);
+    let actual = off_thread(s, move |_| {
+        login::registration(&app, &binary, Some(enabled))
+    })
+    .await??;
     if actual == enabled {
         Ok(actual)
     } else {
@@ -238,16 +246,20 @@ pub(super) async fn desktop_recovered_capture_draft(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
 ) -> Result<Option<String>, String> {
-    let s = desktop.admit(&window, "capture").await?;
-    draft::read(&s.profile).map_err(err)
+    let s = desktop.admit_owned(&window, "capture").await?;
+    off_thread(s, |s| draft::read(&s.profile))
+        .await?
+        .map_err(err)
 }
 #[tauri::command]
 pub(super) async fn desktop_clear_recovered_capture_draft(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
 ) -> Result<(), String> {
-    let s = desktop.admit(&window, "capture").await?;
-    draft::clear(&s.profile).map_err(err)
+    let s = desktop.admit_owned(&window, "capture").await?;
+    off_thread(s, |s| draft::clear(&s.profile))
+        .await?
+        .map_err(err)
 }
 #[tauri::command]
 pub(super) async fn desktop_trusted_gesture(

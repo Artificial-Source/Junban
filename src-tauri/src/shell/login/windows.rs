@@ -1,7 +1,7 @@
 //! Match the per-user Run entry to this executable and respect Windows startup
 //! approval; leave registrations belonging to another installation alone.
 
-use super::{AppHandle, Desktop, err};
+use super::{AppHandle, Binary, err};
 use std::{ffi::OsString, io, path::Path};
 use winreg::{
     RegKey,
@@ -15,13 +15,13 @@ const DISABLED: &str = "Windows disabled Junban at login. To re-enable it, open 
 
 pub(in crate::shell) fn status(
     _: &AppHandle,
-    desktop: &Desktop,
+    binary: &Binary,
 ) -> Result<(bool, Option<&'static str>), String> {
     inspect(
         &RegKey::predef(HKEY_CURRENT_USER),
         RUN,
         APPROVED,
-        desktop.binary.as_ref().map_err(err)?,
+        binary.as_deref().map_err(err)?,
         None,
     )
     .map_err(err)
@@ -29,7 +29,7 @@ pub(in crate::shell) fn status(
 
 pub(in crate::shell) fn registration(
     _: &AppHandle,
-    desktop: &Desktop,
+    binary: &Binary,
     wanted: Option<bool>,
 ) -> Result<bool, String> {
     // The per-user installer and the GUI always use HKCU, even when elevated.
@@ -37,7 +37,7 @@ pub(in crate::shell) fn registration(
         &RegKey::predef(HKEY_CURRENT_USER),
         RUN,
         APPROVED,
-        desktop.binary.as_ref().map_err(err)?,
+        binary.as_deref().map_err(err)?,
         wanted,
     )
     .map_err(err)?;

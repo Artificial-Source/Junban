@@ -153,8 +153,10 @@ Signing reads an external file containing exactly one raw 32-byte Ed25519 seed. 
 
 For a single plugin, use the [package signing instructions](plugin-authoring-for-ai.md#4-pack-sign-and-verify) with a new output directory and a private seed outside any checkout. Package signing derives the runtime manifest and verifies the finished `.jbp`.
 
-A **new registry** needs a separate ceremony: generate a new publisher public key from the private publisher seed, sign its packages, then sign the matching package directory and metadata with the separate root seed. Write the public keys and signed index to **new paths**; never overwrite the bundled keys, packages, metadata or index. A new key does not verify the retained registry. The `registry verify` example above is for checking the bundled public artifacts, not regenerating them.
+**Junban’s built-in catalog:** The release owner keeps the publisher and registry-root keys together in one passphrase-encrypted offline archive. Run [`resign.sh`](../scripts/plugin-signing/resign.sh) for routine updates. The publisher stays the same, so an operator can replace the installed package without uninstalling it and losing its settings. A changed package still requires new grants and explicit enablement.
+
+Use [`rotate.sh`](../scripts/plugin-signing/rotate.sh) only for the first transition from one-time keys, or for key loss or suspected compromise. Rotation signs **all three** packages, even if only one component changed. After an app upgrade the old packages are no longer bundled in Restricted Mode, and Junban rejects in-place replacement by a different publisher. Warn users before release: uninstalling to accept the new publisher deletes plugin settings and stored data.
 
 Windows public verification, component builds, product runtime, and the reference matrix are supported. Private signing intentionally fails closed on Windows because no reviewed owner-only DACL verifier exists in this tool. Perform a signing ceremony on a supported Unix host; this custody restriction does not reduce Windows runtime support.
 
-See the [signing and package verification protocol](rust-rewrite/evidence/phase-7-wave-5-protocol.md). Never commit, copy into a profile, upload, log, or retain a release ceremony’s private seeds.
+The [owner procedure](rust-rewrite/evidence/phase-7-wave-5-protocol.md#current-maintainer-procedure) covers setup, verification and encrypted backups. Keep plaintext, encrypted backups and passphrases out of Git, profiles, CI and release artifacts.

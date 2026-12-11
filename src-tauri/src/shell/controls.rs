@@ -324,7 +324,7 @@ pub(super) async fn desktop_prepare_download(
             .downloads
             .lock()
             .expect("download lock")
-            .prepare(filename)
+            .prepare(&filename)
     };
     named("authorizing", prepared.await)
 }

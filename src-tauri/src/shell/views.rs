@@ -2,6 +2,7 @@
 //! origin. A window label alone is not authority for native actions.
 
 use super::{Desktop, Launch, Session};
+use junban_server::Theme;
 use std::{
     io,
     sync::Mutex,
@@ -11,6 +12,7 @@ use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     ipc::CapabilityBuilder,
     webview::{DownloadEvent, NewWindowResponse, PermissionKind, PermissionResponse},
+    window::Color,
 };
 use tokio::sync::Notify;
 
@@ -27,6 +29,15 @@ pub(super) fn document(label: &str, url: &Url, port: u16) -> bool {
         && url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()
+}
+/// What a window shows before its page paints: the page's own backdrop
+/// (`--color-surface-secondary` in `src/ui/themes`) for the saved appearance.
+fn backdrop(theme: Theme, system: tauri::Theme) -> Color {
+    match (theme, system) {
+        (Theme::Dark, _) | (Theme::System, tauri::Theme::Dark) => Color(0x14, 0x14, 0x14, 0xff),
+        (Theme::Nord, _) => Color(0x3b, 0x42, 0x52, 0xff),
+        _ => Color(0xf5, 0xf5, 0xf7, 0xff),
+    }
 }
 pub(super) fn boot_url(url: &Url) -> bool {
     let authority = if cfg!(windows) {
@@ -266,7 +277,13 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
         let js = include_str!("gestures.js")
             .replace("__ORIGIN__", &serde_json::to_string(&origin).unwrap())
             .replace("__PROOF__", &serde_json::to_string(&session.proof).unwrap());
+        // Read by public/boot.js so the placeholder in index.html starts in the saved theme.
+        let theme = format!(
+            "window.__JUNBAN_THEME__ = {};",
+            serde_json::to_string(session.theme.as_str()).unwrap()
+        );
         builder = builder
+            .initialization_script(theme)
             .title("Junban")
             // Workspace drags belong to HTML; Junban imports files through a picker.
             .disable_drag_drop_handler()
@@ -334,6 +351,12 @@ pub(super) fn open(app: &AppHandle, session: &Session, launch: Launch) -> tauri:
             .on_download(|_, _| false);
     }
     let window = builder.build()?;
+    window.set_background_color(Some(backdrop(
+        session.theme,
+        window.theme().unwrap_or(tauri::Theme::Light),
+    )))?;
+    #[cfg(junban_startup_faults)]
+    super::startup_fault()?;
     #[cfg(target_os = "linux")]
     window.with_webview(move |platform| {
         use webkit2gtk::{WebViewExt, glib::prelude::ObjectExt};
@@ -360,13 +383,19 @@ fn configure_workspace_view(view: &webkit2gtk::WebView, main: bool) {
     }
 }
 
+fn render_boot(web: &WebviewWindow) -> tauri::Result<()> {
+    let desktop = web.state::<Desktop>();
+    let text = serde_json::to_string(&*desktop.boot_error.lock().expect("boot error lock"))
+        .expect("error string");
+    let restart = desktop.restart_only();
+    web.eval(format!("showStartupError({text}, {restart})"))
+}
+
 pub(super) fn boot(app: &AppHandle, error: &str) -> tauri::Result<()> {
-    let text = serde_json::to_string(error).expect("error string");
-    let script = format!(
-        "document.getElementById('status').textContent={text};document.getElementById('retry').disabled=false;document.getElementById('retry').focus();"
-    );
+    let desktop = app.state::<Desktop>();
+    error.clone_into(&mut desktop.boot_error.lock().expect("boot error lock"));
     if let Some(window) = app.get_webview_window("boot") {
-        window.eval(&script)?;
+        render_boot(&window)?;
         return show(&window);
     }
     let builder = WebviewWindowBuilder::new(app, "boot", WebviewUrl::App("index.html".into()));
@@ -383,9 +412,9 @@ pub(super) fn boot(app: &AppHandle, error: &str) -> tauri::Result<()> {
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, _| false)
-        .on_page_load(move |web, event| {
+        .on_page_load(|web, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished && boot_url(event.url()) {
-                let _ = web.eval(&script);
+                let _ = render_boot(&web);
             }
         })
         .build()?;
@@ -468,6 +497,31 @@ mod tests {
             HardwareAccelerationPolicy::Never
         );
         assert!(settings.enables_media_stream());
+    }
+
+    #[test]
+    fn window_backdrop_is_the_pages_own_background_in_every_theme() {
+        // The page paints `--color-surface-secondary`; a window that starts in a
+        // different colour would flash before the first paint.
+        fn token(css: &str) -> Color {
+            let hex = css
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("--color-surface-secondary: #"))
+                .and_then(|rest| rest.get(..6))
+                .expect("surface-secondary token");
+            let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
+            Color(byte(0), byte(2), byte(4), 0xff)
+        }
+        let light = token(include_str!("../../../src/ui/themes/light.css"));
+        let dark = token(include_str!("../../../src/ui/themes/dark.css"));
+        let nord = token(include_str!("../../../src/ui/themes/nord.css"));
+        for system in [tauri::Theme::Light, tauri::Theme::Dark] {
+            assert_eq!(backdrop(Theme::Light, system), light);
+            assert_eq!(backdrop(Theme::Dark, system), dark);
+            assert_eq!(backdrop(Theme::Nord, system), nord);
+        }
+        assert_eq!(backdrop(Theme::System, tauri::Theme::Light), light);
+        assert_eq!(backdrop(Theme::System, tauri::Theme::Dark), dark);
     }
 
     #[test]

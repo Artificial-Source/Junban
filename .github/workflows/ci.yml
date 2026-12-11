@@ -28,6 +28,9 @@ jobs:
           toolchain: "1.100.0"
           components: rustfmt, clippy
 
+      - name: Restore missing Ubuntu APT sources
+        run: bash .github/restore-ubuntu-apt-sources.sh
+
       - name: Install ACL fixture prerequisite
         run: sudo apt-get update && sudo apt-get install -y acl
 
@@ -70,7 +73,7 @@ jobs:
           toolchain: "1.100.0"
 
       - name: Install pinned supply-chain tools
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-audit@0.23.0,cargo-deny@0.22.1
           checksum: "true"
@@ -170,6 +173,9 @@ jobs:
             --mcp target/release/junban-mcp \
             --web-dir dist \
             --scratch "$RUNNER_TEMP/owner-recovery"
+
+      - name: Restore missing Ubuntu APT sources
+        run: bash .github/restore-ubuntu-apt-sources.sh
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps

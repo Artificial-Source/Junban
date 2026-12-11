@@ -2829,6 +2829,7 @@ dependencies = [
  "arboard",
  "futures-core",
  "gtk",
+ "junban-app",
  "junban-server",
  "junban-storage",
  "libc",
@@ -2874,6 +2875,7 @@ dependencies = [
  "clap",
  "fs4",
  "junban-cli",
+ "junban-domain",
  "junban-server",
  "junban-storage",
  "reqwest",
@@ -2970,6 +2972,8 @@ dependencies = [
 name = "junban-storage"
 version = "0.1.0"
 dependencies = [
+ "cap-fs-ext",
+ "cap-std",
  "ed25519-dalek",
  "fs4",
  "getrandom 0.4.3",

@@ -262,7 +262,7 @@ def search():
 def full():
     go("Inbox")
     firsttask("Wrap the atlas")
-    hit("Open task actions", "button")
+    hit("Open as full page", "button")
     return expect("Wrap the atlas", "heading")
 
 

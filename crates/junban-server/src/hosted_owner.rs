@@ -271,6 +271,7 @@ impl HostedOwner {
                     state.begin_ai_shutdown();
                     shutdown.cancel();
                     state.wait_for_restore().await;
+                    state.join_manual_backup().await;
                     // A disconnected admin request may still own its blocking write.
                     // Keep discovery and the profile lock through that publication.
                     drop(state.admin_writer.lock().await);
@@ -295,7 +296,9 @@ impl HostedOwner {
                         {
                             tracing::warn!("optional plugin startup task ended unexpectedly");
                         }
-                        state.shutdown_plugin_runtime().await;
+                        if state.shutdown_plugin_runtime().await.is_err() {
+                            tracing::warn!("plugin graph did not shut down cleanly");
+                        }
                     }
                     if let Some(participant) = automatic_backups {
                         participant.stop().await;
@@ -368,6 +371,18 @@ impl HostedOwner {
             .await
             .map_err(io::Error::other)?
             .capture_shortcut)
+    }
+
+    /// The saved appearance choice, read before any renderer exists so a window can start in its colours.
+    pub async fn appearance_theme(&self) -> io::Result<junban_domain::Theme> {
+        let (state, _admission) = self.desktop_state()?;
+        Ok(state
+            .service
+            .get_settings()
+            .await
+            .map_err(io::Error::other)?
+            .appearance
+            .theme)
     }
 
     /// Change only after successfully registering the new system binding.

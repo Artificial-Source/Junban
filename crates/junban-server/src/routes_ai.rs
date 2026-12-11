@@ -22,7 +22,7 @@ use junban_ai::{
     SecretString, builtin_providers, descriptor,
 };
 use junban_app::{
-    AiCredentialBindingTarget, AiSecretBytes, AppError, BindAiCredentialRequest,
+    AiConfigSnapshot, AiCredentialBindingTarget, AiSecretBytes, AppError, BindAiCredentialRequest,
     ClearAiCredentialRequest, ClearAiSessionRequest, CreateAiMemoryRequest, CreateAiSessionRequest,
     DeleteAiMemoryRequest, DeleteAiSessionRequest, ListAiMemoriesRequest, ListAiMessagesRequest,
     ListAiSessionsRequest, RenameAiSessionRequest, UpdateAiMemoryRequest,
@@ -766,18 +766,7 @@ pub async fn put_ai_config(
         .await
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     let patch = payload.into_patch(&current.ai, &current.voice, &request_id)?;
-    let commit_state = state.clone();
-    let commit_request_id = request_id.clone();
-    reconfigure_owned(&state, &request_id, serial, async move {
-        commit_state
-            .service
-            .patch_settings(operation_id, patch)
-            .await
-            .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        load_config_response(&commit_state, &commit_request_id).await
-    })
-    .await
-    .map(Json)
+    save_ai_config(&state, &request_id, serial, operation_id, patch).await
 }
 
 #[utoipa::path(
@@ -827,15 +816,25 @@ pub async fn delete_ai_config(
     patch
         .validate()
         .map_err(|error| validation_error(error, &request_id))?;
+    save_ai_config(&state, &request_id, serial, operation_id, patch).await
+}
+
+async fn save_ai_config(
+    state: &ServerState,
+    request_id: &RequestId,
+    serial: OwnedMutexGuard<()>,
+    operation_id: junban_domain::OperationId,
+    patch: SettingsPatch,
+) -> Result<Json<AiConfigResponse>, ApiError> {
     let commit_state = state.clone();
     let commit_request_id = request_id.clone();
-    reconfigure_owned(&state, &request_id, serial, async move {
-        commit_state
+    reconfigure_owned(state, request_id, serial, async move {
+        let config = commit_state
             .service
-            .patch_settings(operation_id, patch)
+            .patch_ai_config(operation_id, patch)
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        load_config_response(&commit_state, &commit_request_id).await
+        config_response(config, &commit_request_id)
     })
     .await
     .map(Json)
@@ -910,23 +909,8 @@ pub async fn put_ai_credential(
             )
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        let credential = result.credential_id.ok_or_else(|| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "credential_unavailable",
-                "confirmed credential metadata is unavailable",
-                true,
-                &commit_request_id,
-            )
-        })?;
-        let metadata = commit_state
-            .service
-            .list_ai_secret_metadata()
-            .await
-            .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        let credential = metadata
-            .into_iter()
-            .find(|entry| entry.id == credential)
+        let credential = result
+            .credential
             .ok_or_else(|| stale_credential(&commit_request_id))?;
         Ok(AiCredentialBindingResponse {
             target,
@@ -1617,8 +1601,7 @@ pub async fn create_ai_session(
 ) -> Result<(StatusCode, Json<AiSessionMutationResponse>), ApiError> {
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json_with_limit(payload, &request_id, MAX_AI_CONFIG_BODY_BYTES)?;
-    // Hold the reconfigure serialize permit through commit + canonical fetch so a concurrent
-    // delete cannot make a committed create appear as 404. No runtime drain on create.
+    // Serialize with destructive session changes, without draining the runtime.
     let _serial = state.ai_reconfigure.lock().await;
     let mutation = state
         .service
@@ -1632,7 +1615,7 @@ pub async fn create_ai_session(
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     #[cfg(test)]
     state.test_hooks.ai_reconfigure.pause_after_commit().await;
-    let response = session_mutation_response(&state, mutation, &request_id).await?;
+    let response = session_mutation_response(mutation, &request_id)?;
     Ok((StatusCode::CREATED, Json(response)))
 }
 
@@ -1698,8 +1681,7 @@ pub async fn patch_ai_session(
     let session_id = parse_path_id(&session_id, AiSessionId::parse, &request_id)?;
     let operation_id = operation_id(&headers, &request_id)?;
     let payload = extract_json_with_limit(payload, &request_id, MAX_AI_CONFIG_BODY_BYTES)?;
-    // Hold the reconfigure serialize permit through commit + canonical fetch so a concurrent
-    // delete cannot make a committed rename appear as 404. No runtime drain on rename.
+    // Serialize with destructive session changes, without draining the runtime.
     let _serial = state.ai_reconfigure.lock().await;
     let mutation = state
         .service
@@ -1714,9 +1696,7 @@ pub async fn patch_ai_session(
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     #[cfg(test)]
     state.test_hooks.ai_reconfigure.pause_after_commit().await;
-    Ok(Json(
-        session_mutation_response(&state, mutation, &request_id).await?,
-    ))
+    Ok(Json(session_mutation_response(mutation, &request_id)?))
 }
 
 #[utoipa::path(
@@ -1846,7 +1826,7 @@ pub async fn clear_ai_session(
             .clear_ai_session(operation_id, ClearAiSessionRequest { session_id })
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        session_mutation_response(&commit_state, mutation, &commit_request_id).await
+        session_mutation_response(mutation, &commit_request_id)
     })
     .await
     .map(Json)
@@ -1937,7 +1917,7 @@ pub async fn create_ai_memory(
             .create_ai_memory(operation_id, CreateAiMemoryRequest { content })
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        memory_mutation_response(&commit_state, mutation, &commit_request_id).await
+        memory_mutation_response(mutation, &commit_request_id)
     })
     .await
     .map(|response| (StatusCode::CREATED, Json(response)))
@@ -2018,7 +1998,7 @@ pub async fn patch_ai_memory(
             .update_ai_memory(operation_id, UpdateAiMemoryRequest { memory_id, content })
             .await
             .map_err(|error| ApiError::from_app(error, &commit_request_id))?;
-        memory_mutation_response(&commit_state, mutation, &commit_request_id).await
+        memory_mutation_response(mutation, &commit_request_id)
     })
     .await
     .map(Json)
@@ -2067,58 +2047,30 @@ pub async fn delete_ai_memory(
     .map(Json)
 }
 
-async fn session_mutation_response(
-    state: &ServerState,
-    mutation: junban_app::CommittedMutation,
+fn session_mutation_response(
+    result: junban_app::AiResourceMutation<AiSession>,
     request_id: &RequestId,
 ) -> Result<AiSessionMutationResponse, ApiError> {
-    let session_id = mutation
-        .event
-        .primary
-        .as_ref()
-        .ok_or_else(|| missing_primary(request_id))
-        .and_then(|primary| parse_path_id(&primary.id, AiSessionId::parse, request_id))?;
-    let session = state
-        .service
-        .get_ai_session(session_id)
-        .await
-        .map_err(|error| ApiError::from_app(error, request_id))?;
     Ok(AiSessionMutationResponse {
-        session: session.into(),
-        event: mutation.event.into(),
+        session: result
+            .resource
+            .ok_or_else(|| ApiError::from_app(AppError::NotFound, request_id))?
+            .into(),
+        event: result.mutation.event.into(),
     })
 }
 
-async fn memory_mutation_response(
-    state: &ServerState,
-    mutation: junban_app::CommittedMutation,
+fn memory_mutation_response(
+    result: junban_app::AiResourceMutation<AiMemory>,
     request_id: &RequestId,
 ) -> Result<AiMemoryMutationResponse, ApiError> {
-    let memory_id = mutation
-        .event
-        .primary
-        .as_ref()
-        .ok_or_else(|| missing_primary(request_id))
-        .and_then(|primary| parse_path_id(&primary.id, AiMemoryId::parse, request_id))?;
-    let memory = state
-        .service
-        .get_ai_memory(memory_id)
-        .await
-        .map_err(|error| ApiError::from_app(error, request_id))?;
     Ok(AiMemoryMutationResponse {
-        memory: memory.into(),
-        event: mutation.event.into(),
+        memory: result
+            .resource
+            .ok_or_else(|| ApiError::from_app(AppError::NotFound, request_id))?
+            .into(),
+        event: result.mutation.event.into(),
     })
-}
-
-fn missing_primary(request_id: &RequestId) -> ApiError {
-    ApiError::new(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "ai_resource_unavailable",
-        "committed AI resource identity is unavailable",
-        true,
-        request_id,
-    )
 }
 
 async fn load_config_response(
@@ -2135,9 +2087,24 @@ async fn load_config_response(
         .list_ai_secret_metadata()
         .await
         .map_err(|error| ApiError::from_app(error, request_id))?;
+    config_response(
+        AiConfigSnapshot {
+            ai: settings.ai,
+            voice: settings.voice,
+            metadata,
+        },
+        request_id,
+    )
+}
+
+fn config_response(
+    config: AiConfigSnapshot,
+    request_id: &RequestId,
+) -> Result<AiConfigResponse, ApiError> {
     let find = |id: Option<AiCredentialId>| -> Result<Option<AiCredentialMetadataDto>, ApiError> {
         id.map(|id| {
-            metadata
+            config
+                .metadata
                 .iter()
                 .find(|entry| entry.id == id)
                 .cloned()
@@ -2147,12 +2114,12 @@ async fn load_config_response(
         .transpose()
     };
     Ok(AiConfigResponse {
-        ai: (&settings.ai).into(),
-        voice: (&settings.voice).into(),
+        ai: (&config.ai).into(),
+        voice: (&config.voice).into(),
         credentials: AiCredentialBindingsDto {
-            ai_provider: find(settings.ai.credential_id)?,
-            voice_stt: find(settings.voice.stt_credential_id)?,
-            voice_tts: find(settings.voice.tts_credential_id)?,
+            ai_provider: find(config.ai.credential_id)?,
+            voice_stt: find(config.voice.stt_credential_id)?,
+            voice_tts: find(config.voice.tts_credential_id)?,
         },
     })
 }

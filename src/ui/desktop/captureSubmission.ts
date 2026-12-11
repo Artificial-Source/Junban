@@ -1,4 +1,5 @@
 import { ApiError, captureTask, generateOperationId, NetworkError } from "../api/client";
+import { isBusy } from "../hooks/useMutations";
 
 export type CaptureSubmission = {
   save: () => Promise<void>;
@@ -8,7 +9,7 @@ export type CaptureSubmission = {
 function isUnconfirmed(error: unknown): boolean {
   return (
     error instanceof NetworkError ||
-    (error instanceof ApiError && (error.retryable || error.status >= 500))
+    (error instanceof ApiError && !isBusy(error) && (error.retryable || error.status >= 500))
   );
 }
 
@@ -20,7 +21,7 @@ export function captureSubmission(input: string): CaptureSubmission {
   return {
     async save() {
       try {
-        const receipt = await captureTask(input, operation);
+        const receipt = await captureTask({ input }, operation);
         if (
           receipt?.event?.operation_id !== operation ||
           receipt.event.snapshot?.resource_type !== "task" ||

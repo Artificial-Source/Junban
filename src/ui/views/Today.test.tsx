@@ -137,4 +137,44 @@ describe("Today progress", () => {
     expect(container.textContent).toContain("Nothing else due today.");
     expect(container.textContent).not.toContain("All done");
   });
+
+  it("keeps the ring short of full while overdue tasks remain", async () => {
+    // One overdue task was finished today; two are still overdue and nothing is due today.
+    listTasks.mockResolvedValueOnce(
+      page([task("o1", "Renew passport", "2026-07-20"), task("o2", "Book MOT", "2026-07-21")], 1),
+    );
+    await renderToday();
+    expect(ring()?.getAttribute("aria-label")).toBe("1 of 3 tasks completed");
+    expect(container.textContent).toContain("2 tasks");
+  });
+
+  it("removes a deleted pending task without reading the list again", async () => {
+    const kept = task("11111111-1111-4111-8111-111111111111", "Send the invoice", TODAY);
+    const gone = task("33333333-3333-4333-8333-333333333333", "Call the bank", TODAY);
+    listTasks.mockResolvedValueOnce(page([kept, gone], 1));
+    await renderToday();
+    const deleted = (revision: number, taskId: string): CommittedEventDto => ({
+      revision,
+      operation_id: "44444444-4444-4444-8444-44444444444" + revision,
+      event_type: "task.deleted",
+      occurred_at: "2026-07-23T15:00:00Z",
+      affected: { task_ids: [taskId] },
+      resync: { tasks: false, catalog: false, settings: false },
+    });
+    const deliver = (event: CommittedEventDto) =>
+      act(async () => {
+        for (const handler of taskEventHandlers) await handler(event);
+      });
+
+    await deliver(deleted(2, gone.id));
+    expect(listTasks).toHaveBeenCalledTimes(1);
+    expect(container.textContent).not.toContain("Call the bank");
+    expect(ring()?.getAttribute("aria-label")).toBe("1 of 2 tasks completed");
+
+    // A task the list does not hold may be one the owner counted as finished today.
+    listTasks.mockResolvedValueOnce(page([kept], 0, 3));
+    await deliver(deleted(3, "55555555-5555-4555-8555-555555555555"));
+    expect(listTasks).toHaveBeenCalledTimes(2);
+    expect(ring()?.getAttribute("aria-label")).toBe("0 of 1 tasks completed");
+  });
 });

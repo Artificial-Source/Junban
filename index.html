@@ -6,12 +6,45 @@
     <meta name="theme-color" content="#BF5AF2" />
     <meta name="description" content="Junban — local-first task manager" />
     <title>Junban - Task Management</title>
+    <script src="/boot.js"></script>
+    <link
+      rel="preload"
+      href="/src/fonts/outfit-latin-variable.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png" />
   </head>
   <body>
     <div id="root"></div>
+    <!-- Desktop only (see public/boot.js): stands in for the workspace until it mounts. -->
+    <div id="startup-placeholder" aria-hidden="true">
+      <div
+        class="hidden w-sidebar shrink-0 flex-col gap-2 border-r border-border bg-surface-secondary px-3 py-4 md:flex"
+      >
+        <div class="flex items-center gap-2 px-1 pb-2">
+          <div class="size-7 rounded-md bg-surface-tertiary"></div>
+          <div class="h-4 w-16 rounded-md bg-surface-tertiary"></div>
+        </div>
+        <div class="mb-2 h-9 rounded-lg bg-surface-tertiary"></div>
+        <div class="h-8 rounded-md bg-surface-tertiary"></div>
+        <div class="h-8 rounded-md bg-surface-tertiary"></div>
+        <div class="h-8 rounded-md bg-surface-tertiary"></div>
+        <div class="h-8 rounded-md bg-surface-tertiary"></div>
+        <div class="mt-4 h-6 w-3/4 rounded-md bg-surface-tertiary"></div>
+        <div class="h-6 w-1/2 rounded-md bg-surface-tertiary"></div>
+      </div>
+      <div class="flex-1 space-y-4 p-3 md:p-6">
+        <div class="h-8 w-48 rounded-md bg-surface-tertiary"></div>
+        <div class="h-10 w-full max-w-2xl rounded-md bg-surface-tertiary"></div>
+        <div class="h-7 w-full max-w-xl rounded-md bg-surface-tertiary"></div>
+        <div class="h-7 w-full max-w-lg rounded-md bg-surface-tertiary"></div>
+        <div class="h-7 w-full max-w-xl rounded-md bg-surface-tertiary"></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

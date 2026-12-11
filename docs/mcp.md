@@ -121,11 +121,11 @@ URI forms are strict: exact path, UUID ids where required, no query/fragment/tra
 
 ## Prompts
 
-| Prompt          | Required scopes | Optional args                                      |
-| --------------- | --------------- | -------------------------------------------------- |
-| `plan-my-day`   | `read`          | `date` (`YYYY-MM-DD`), `capacity` (1–1440 minutes) |
-| `triage-inbox`  | `read`          | `limit` (1–100)                                    |
-| `weekly-review` | `read`          | `date` (`YYYY-MM-DD`)                              |
+| Prompt          | Required scopes | Optional args                                       |
+| --------------- | --------------- | --------------------------------------------------- |
+| `plan-my-day`   | `read`          | `date` (`YYYY-MM-DD`), `capacity` (60–1440 minutes) |
+| `triage-inbox`  | `read`          | `limit` (1–100)                                     |
+| `weekly-review` | `read`          | `date` (`YYYY-MM-DD`)                               |
 
 Prompts return bounded instructions plus live JSON context gathered through shared read tools. They never mutate data themselves. Civil dates are validated as real calendar days. `plan-my-day` lists tasks due on the selected date (or Today when omitted). `weekly-review` stats use the `week_start`/`week_end` returned by planning. Unknown arguments are rejected.
 

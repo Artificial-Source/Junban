@@ -15,6 +15,7 @@ export type TaskSortDto = Schemas["TaskSortDto"];
 export type TaskFilterDto = Schemas["TaskFilterDto"];
 export type LocalDueTimeDto = Schemas["LocalDueTimeDto"];
 
+export type CaptureTaskRequest = Schemas["CaptureTaskRequest"];
 export type CreateTaskRequest = Schemas["CreateTaskRequest"];
 export type DuplicateTaskRequest = Schemas["DuplicateTaskRequest"];
 export type PatchTaskRequest = Schemas["PatchTaskRequest"];
@@ -71,12 +72,10 @@ export type ResourceTypeDto = Schemas["ResourceTypeDto"];
 export type ErrorEnvelope = Schemas["ErrorEnvelope"];
 export type ErrorBody = Schemas["ErrorBody"];
 export type HealthResponse = Schemas["HealthResponse"];
-export type ProfileResponse = Schemas["ProfileResponse"];
 export type SyncStateResponse = Schemas["SyncStateResponse"];
 
 export type ParseQuickEntryRequest = Schemas["ParseQuickEntryRequest"];
 export type ParseFilterRequest = Schemas["ParseFilterRequest"];
-export type ParseTextImportRequest = Schemas["ParseTextImportRequest"];
 export type QuickEntryDto = Schemas["QuickEntryDto"];
 export type QuickEntryFieldDto = Schemas["QuickEntryFieldDto"];
 export type QuickEntryTokenDto = Schemas["QuickEntryTokenDto"];
@@ -84,14 +83,9 @@ export type RecurrencePreviewRequest = Schemas["RecurrencePreviewRequest"];
 export type RecurrencePreviewOccurrence = Schemas["RecurrencePreviewOccurrence"];
 export type RecurrencePreviewResponse = Schemas["RecurrencePreviewResponse"];
 export type ParsedFilterResponse = Schemas["ParsedFilterResponse"];
-export type TextImportResponse = Schemas["TextImportResponse"];
-export type TextImportDraftDto = Schemas["TextImportDraftDto"];
 
 /** Query parameters for `GET /api/v1/tasks`. */
 export type TaskListParams = NonNullable<operations["list_tasks"]["parameters"]["query"]>;
-
-/** Opaque scope token: omitted = any, "-" = null, UUID = exact match. */
-export type ScopeFilter = string;
 
 // ---------------------------------------------------------------------------
 // Planning and time DTOs

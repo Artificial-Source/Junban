@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { Lightbulb } from "lucide-react";
 import { EmptyState } from "../components/EmptyState";
 import { TaskPagination } from "../components/TaskList";
+import { TaskMoreButton } from "../components/TaskMoreButton";
 import { useTaskMenu } from "../hooks/useTaskMenu";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { useTaskMutations } from "../hooks/useTaskMutations";
@@ -95,7 +96,7 @@ export function Someday({ onSelectTask }: SomedayProps) {
                   onSelectTask(task.id);
                 }
               }}
-              className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent-action/30"
+              className="group flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors cursor-pointer hover:bg-surface-secondary hover:ring-1 hover:ring-accent-action/30"
             >
               <Lightbulb size={18} className="text-on-surface-muted flex-shrink-0" />
               <span className="flex-1 text-sm text-on-surface">{task.title}</span>
@@ -108,6 +109,7 @@ export function Someday({ onSelectTask }: SomedayProps) {
               >
                 Activate
               </button>
+              <TaskMoreButton task={task} revealOnRowHover />
             </div>
           ))}
         </div>

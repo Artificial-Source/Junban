@@ -26,7 +26,7 @@ Use this if you want a `junban-web` start/stop command and a `junban` terminal c
 2. Install and start:
 
    ```sh
-   ./install.sh --web target/release dist
+   ./scripts/linux-install/install.sh --web target/release dist
    export PATH="$HOME/.local/bin:$PATH"
    junban-web start
    junban-web status
@@ -37,9 +37,9 @@ Use this if you want a `junban-web` start/stop command and a `junban` terminal c
 
 3. Add a task, then run `junban-web stop`. Run `junban-web start` again (with the same options) and check that your task is still there. The profile is `$XDG_DATA_HOME/junban` or `~/.local/share/junban`, **not** the checkout's `./data`. The terminal can find this profile without `--data-dir`.
 
-**Upgrade or remove:** [back up](backup-restore.md) first and run `junban-web stop`. To upgrade, repeat the install command with the new matching inputs under the same account and data location; then start again. To remove the program and keep the tasks, run `./uninstall.sh --web` from the matching checkout. Installed files live in `~/.local/lib/junban-web`, with commands in `~/.local/bin`. If a command already exists or an install folder is unsafe, don't overwrite it or relax permissions.
+**Upgrade or remove:** [back up](backup-restore.md) first and run `junban-web stop`. To upgrade, repeat the install command with the new matching inputs under the same account and data location; then start again. To remove the program and keep the tasks, run `./scripts/linux-install/uninstall.sh --web` from the matching checkout. Installed files live in `~/.local/lib/junban-web`, with commands in `~/.local/bin`. If a command already exists or an install folder is unsafe, don't overwrite it or relax permissions.
 
-**Prefer the Linux desktop?** From the reviewed checkout use `./install.sh --desktop ./Junban_0.1.0_amd64.deb`, substituting the real local package filename. This uses the system package manager. Open Junban from Applications. Quit, then use `./uninstall.sh --desktop` to remove the app, not your profile.
+**Prefer the Linux desktop?** From the reviewed checkout use `./scripts/linux-install/install.sh --desktop ./Junban_0.1.0_amd64.deb`, substituting the real local package filename. This uses the system package manager. Open Junban from Applications. Quit, then use `./scripts/linux-install/uninstall.sh --desktop` to remove the app, not your profile.
 
 ## Run the hosted server
 

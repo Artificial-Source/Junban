@@ -1,6 +1,7 @@
 //! Bind a prepared filename to one webview download and publish completed
 //! private staging data without replacing an existing destination.
 
+use junban_app::ExportFormat;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -10,16 +11,25 @@ use tauri::Url;
 use tokio::sync::oneshot;
 
 type Receipt = Result<String, String>;
+/// The only names the renderer may save: the task exports the application
+/// serves, plus the backup the desktop stores under a fixed name.
+const BACKUP_FILE: &str = "junban.junban-backup";
+const APPROVED_NAMES: [&str; 4] = [
+    ExportFormat::Json.file_name(),
+    ExportFormat::Csv.file_name(),
+    ExportFormat::Markdown.file_name(),
+    BACKUP_FILE,
+];
 #[derive(Default)]
 pub(super) struct Downloads {
-    prepared: Option<(String, Instant)>,
+    prepared: Option<(&'static str, Instant)>,
     bound: Option<Bound>,
     receipt: Option<(Url, oneshot::Receiver<Receipt>)>,
     publishing: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 struct Bound {
     url: Url,
-    filename: String,
+    filename: &'static str,
     expires: Instant,
     stage: Option<Stage>,
     done: oneshot::Sender<Receipt>,
@@ -53,13 +63,10 @@ impl Drop for Stage {
     }
 }
 impl Downloads {
-    pub fn prepare(&mut self, filename: String) -> Result<(), String> {
-        if !matches!(
-            filename.as_str(),
-            "junban-tasks.json" | "junban-tasks.csv" | "junban-tasks.md" | "junban.junban-backup"
-        ) {
+    pub fn prepare(&mut self, filename: &str) -> Result<(), String> {
+        let Some(filename) = APPROVED_NAMES.into_iter().find(|name| *name == filename) else {
             return Err("Unsupported export filename".into());
-        }
+        };
         if self
             .bound
             .as_ref()
@@ -78,25 +85,23 @@ impl Downloads {
     }
     pub fn bind(&mut self, origin: &str, filename: &str, url: Url) -> Result<(), String> {
         // Only accept the opaque UUID returned by URL.createObjectURL in this document.
-        if !url
+        let blob_url = url
             .as_str()
             .strip_prefix("blob:")
             .and_then(|s| s.strip_prefix(origin))
             .and_then(|s| s.strip_prefix('/'))
-            .is_some_and(|id| id.len() == 36 && uuid::Uuid::try_parse(id).is_ok())
-            || !self
-                .prepared
-                .as_ref()
-                .is_some_and(|(name, until)| name == filename && *until > Instant::now())
-        {
+            .is_some_and(|id| id.len() == 36 && uuid::Uuid::try_parse(id).is_ok());
+        let Some((filename, _)) = self
+            .prepared
+            .take_if(|(name, until)| blob_url && *name == filename && *until > Instant::now())
+        else {
             return Err("This export is not authorized. Click Download again.".into());
-        }
-        self.prepared.take();
+        };
         let (tx, rx) = oneshot::channel();
         self.receipt = Some((url.clone(), rx));
         self.bound = Some(Bound {
             url,
-            filename: filename.into(),
+            filename,
             expires: Instant::now() + Duration::from_secs(10),
             stage: None,
             done: tx,
@@ -148,7 +153,7 @@ impl Downloads {
         };
         self.publishing = Some(tauri::async_runtime::spawn_blocking(move || {
             let result = if let Some(stage) = bound.stage.filter(|_| success) {
-                save(&stage, &bound.filename).map_err(|e| format!("Could not save the export: {e}"))
+                save(&stage, bound.filename).map_err(|e| format!("Could not save the export: {e}"))
             } else {
                 Err("The download did not complete".into())
             };
@@ -274,7 +279,7 @@ mod tests {
         );
         let blob = url(ORIGIN);
         let mut d = Downloads::default();
-        d.prepare(NAME.into()).unwrap();
+        d.prepare(NAME).unwrap();
         d.bind(ORIGIN, NAME, blob.clone()).unwrap();
         let path = dirs.request(&mut d, &blob).unwrap();
         assert!(path.starts_with(dirs.local.path()));
@@ -300,7 +305,7 @@ mod tests {
         fs::write(dir.join(NAME), b"previous").unwrap();
         let mut d = Downloads::default();
         let blob = url(ORIGIN);
-        d.prepare(NAME.into()).unwrap();
+        d.prepare(NAME).unwrap();
         assert!(d.bind(ORIGIN, NAME, url("http://localhost:4219")).is_err());
         d.bind(ORIGIN, NAME, blob.clone()).unwrap();
         assert!(dirs.request(&mut d, &url(ORIGIN)).is_none());
@@ -318,7 +323,7 @@ mod tests {
         let dirs = Directories::new();
         let mut d = Downloads::default();
         let blob = url(ORIGIN);
-        d.prepare(NAME.into()).unwrap();
+        d.prepare(NAME).unwrap();
         d.bind(ORIGIN, NAME, blob.clone()).unwrap();
         let path = dirs.request(&mut d, &blob).unwrap();
         fs::write(path, b"backup").unwrap();
@@ -333,7 +338,7 @@ mod tests {
             Err(oneshot::error::TryRecvError::Empty)
         ));
         d.cancel_pending();
-        assert!(d.prepare(NAME.into()).is_err());
+        assert!(d.prepare(NAME).is_err());
         let joining = d.drain().unwrap();
         assert!(!joining.inner().is_finished());
         release.send(()).unwrap();
@@ -349,8 +354,8 @@ mod tests {
         let dirs = Directories::new();
         let mut d = Downloads::default();
         let blob = url(ORIGIN);
-        assert!(d.prepare("../secrets".into()).is_err());
-        d.prepare(NAME.into()).unwrap();
+        assert!(d.prepare("../secrets").is_err());
+        d.prepare(NAME).unwrap();
         d.bind(ORIGIN, NAME, blob.clone()).unwrap();
         let path = dirs.request(&mut d, &blob).unwrap();
         fs::write(&path, b"partial").unwrap();
@@ -359,5 +364,54 @@ mod tests {
         assert!(receipt.await.unwrap().is_err());
         assert!(!path.exists());
         assert_eq!(fs::read_dir(dirs.downloads.path()).unwrap().count(), 0);
+    }
+    #[tokio::test]
+    async fn each_approved_name_is_published_under_exactly_that_name() {
+        for name in [
+            "junban-tasks.json",
+            "junban-tasks.csv",
+            "junban-tasks.md",
+            "junban.junban-backup",
+        ] {
+            let dirs = Directories::new();
+            let mut d = Downloads::default();
+            let blob = url(ORIGIN);
+            d.prepare(name).unwrap();
+            assert!(d.bind(ORIGIN, "junban-tasks.txt", blob.clone()).is_err());
+            d.bind(ORIGIN, name, blob.clone()).unwrap();
+            let path = dirs.request(&mut d, &blob).unwrap();
+            fs::write(path, name.as_bytes()).unwrap();
+            d.finished(&blob, true);
+            let published = d.receipt(&blob).unwrap().await.unwrap().unwrap();
+            assert_eq!(published, name);
+            assert_eq!(
+                fs::read(dirs.downloads.path().join(name)).unwrap(),
+                name.as_bytes()
+            );
+            d.drain().unwrap().await.unwrap();
+        }
+    }
+    #[test]
+    fn only_the_exact_approved_names_are_admitted() {
+        for name in [
+            "Junban-Tasks.json",
+            "JUNBAN-TASKS.CSV",
+            "junban-tasks.MD",
+            "Junban.junban-backup",
+            " junban-tasks.json",
+            "junban-tasks.json ",
+            "junban-tasks.markdown",
+            "junban-tasks",
+            "../junban-tasks.json",
+            "nested/junban-tasks.csv",
+            "nested\\junban-tasks.csv",
+            "/etc/junban-tasks.md",
+            "junban-tasks.json/../junban.junban-backup",
+            "",
+        ] {
+            let mut d = Downloads::default();
+            assert!(d.prepare(name).is_err(), "{name:?} was admitted");
+            assert!(d.prepared.is_none());
+        }
     }
 }

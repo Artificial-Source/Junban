@@ -315,6 +315,17 @@ async function previewFile() {
   return input;
 }
 
+it("keeps the preview ready to apply after a busy refusal", async () => {
+  await previewFile();
+  vi.mocked(applyImport).mockRejectedValue(
+    new ApiError("refused", { status: 503, code: "storage_busy", retryable: true, requestId: "r" }),
+  );
+  await act(async () => button("Apply import").click());
+  expect(container.textContent).toContain("nothing was imported. Try again");
+  expect(container.textContent).not.toContain("Check your list before applying again");
+  expect(button("Apply import").disabled).toBe(false);
+});
+
 async function loseImportReply() {
   const input = await previewFile();
   vi.mocked(applyImport).mockRejectedValue(new NetworkError("Reply lost", false));
@@ -455,6 +466,40 @@ describe("DataTab restore restart-required", () => {
     expect(enterRestartRequired).not.toHaveBeenCalled();
     expect(container.textContent).toContain("This version of Junban can’t restore this file.");
     expect(container.textContent).not.toContain("Restore complete");
+  });
+
+  it("keeps restore available after a busy refusal before cutover", async () => {
+    restoreBackup.mockRejectedValue(
+      new ApiError("Busy", {
+        status: 503,
+        code: "storage_busy",
+        retryable: true,
+        requestId: "req-restore-busy",
+      }),
+    );
+    mount();
+    await stageAndConfirmRestore();
+
+    expect(container.textContent).toContain("The backup wasn’t applied. Try again.");
+    expect(enterRestartRequired).not.toHaveBeenCalled();
+    expect(button("Restore a backup…").disabled).toBe(false);
+  });
+
+  it("requires restart without claiming replacement when plugins cannot stop", async () => {
+    restoreBackup.mockRejectedValue(
+      new ApiError("Plugins could not stop", {
+        status: 503,
+        code: "maintenance_plugin_unavailable",
+        retryable: false,
+        requestId: "req-drain",
+      }),
+    );
+    mount();
+    await stageAndConfirmRestore();
+
+    expect(container.textContent).toContain("The restore stopped before replacing your tasks.");
+    expect(container.textContent).toContain("Restart Junban before trying again.");
+    expect(button("Restore a backup…").disabled).toBe(true);
   });
 
   it("keeps rollback instructions and Data actions locked when Data is reopened", async () => {
@@ -605,23 +650,33 @@ describe("DataTab automatic backups", () => {
     expect(enterRestartRequired).toHaveBeenCalledTimes(1);
   });
 
-  it("deletes the kept backups only after a confirmation", async () => {
-    deleteAutomaticBackups.mockResolvedValue({ ...kept, backups: [] });
-    await mountLoaded({ ...kept, enabled: false });
+  it.each([true, false])(
+    "confirms deletion with the backup schedule enabled=%s",
+    async (enabled) => {
+      deleteAutomaticBackups.mockResolvedValue({ ...kept, backups: [] });
+      await mountLoaded({ ...kept, enabled });
 
-    act(() => button("Delete automatic backups…").click());
-    expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain(
-      "Delete the 2 automatic backups",
-    );
-    expect(deleteAutomaticBackups).not.toHaveBeenCalled();
+      act(() => button("Delete automatic backups…").click());
+      expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain(
+        "Delete the 2 automatic backups",
+      );
+      expect(
+        container
+          .querySelector('[role="alertdialog"]')
+          ?.textContent?.includes(
+            "Junban will wait until tomorrow to make another automatic backup.",
+          ),
+      ).toBe(enabled);
+      expect(deleteAutomaticBackups).not.toHaveBeenCalled();
 
-    await act(async () => {
-      button("Delete backups").click();
-      await Promise.resolve();
-    });
-    expect(deleteAutomaticBackups).toHaveBeenCalledTimes(1);
-    expect(container.textContent).not.toContain("Delete automatic backups…");
-  });
+      await act(async () => {
+        button("Delete backups").click();
+        await Promise.resolve();
+      });
+      expect(deleteAutomaticBackups).toHaveBeenCalledTimes(1);
+      expect(container.textContent).not.toContain("Delete automatic backups…");
+    },
+  );
 
   it("does not offer a backup from another database version", async () => {
     await mountLoaded({

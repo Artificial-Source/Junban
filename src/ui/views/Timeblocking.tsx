@@ -705,9 +705,15 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
         }
         return;
       }
-      // Plain keys act only while the schedule has focus, so a stray key elsewhere
-      // (or Backspace on a toolbar button) never changes or deletes anything.
-      if (!target?.closest('[data-testid="timeblocking-timeline"]')) return;
+      // Plain keys act only on the schedule itself, a block or a slot header. A control inside a
+      // slot (such as "Remove from slot") owns its own keys, and a stray key elsewhere (or
+      // Backspace on a toolbar button) never changes or deletes anything.
+      if (
+        !target?.matches(
+          '[data-testid="timeblocking-timeline"], [data-block-id], [data-slot-select]',
+        )
+      )
+        return;
       if (!event.ctrlKey && !event.metaKey && !event.altKey && /^[1-7]$/.test(event.key)) {
         event.preventDefault();
         changeColumns(Number(event.key));

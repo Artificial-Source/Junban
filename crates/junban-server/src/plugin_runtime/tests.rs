@@ -246,6 +246,10 @@ impl PluginCallbackPort for BlockingSettingsCallbacks {
 use super::*;
 use crate::plugin_host_process::ProcessDeadlines;
 
+#[cfg(unix)]
+#[path = "route_contention_tests.rs"]
+mod route_contention;
+
 fn timestamp(raw: &str) -> Timestamp {
     raw.parse().expect("test timestamp")
 }
@@ -1886,8 +1890,6 @@ struct HostFixture {
 #[cfg(unix)]
 impl HostFixture {
     fn new(label: &str, config: Value) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
         let root = unique_root(&format!("host-{label}"));
         fs::create_dir_all(&root).expect("host fixture root");
         let config_path = root.join("config.json");
@@ -1899,9 +1901,7 @@ impl HostFixture {
         let executable = root.join("fixture-host");
         let root_literal = serde_json::to_string(root.to_str().expect("utf8 root")).unwrap();
         let script = PYTHON_HOST.replace("__ROOT__", &root_literal);
-        fs::write(&executable, script).expect("write fixture host");
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))
-            .expect("fixture permissions");
+        crate::test_executable::write_executable(&executable, script.as_bytes());
         Self {
             pid_file: root.join("pids"),
             capture_file: root.join("capture.jsonl"),
@@ -2077,6 +2077,8 @@ def outcome_body(kind, request_body=None, mode="success"):
                 "val": {"session-id": fields["session-id"], "choice": "leave-kv"},
             }
         value = {"tag": "ok", "val": result}
+    elif kind == "validate_settings" and CFG.get("accept_settings", False):
+        value = {"tag": "ok", "val": []}
     else:
         value = {"tag": "err", "val": {"code": "unavailable", "field": None, "message": "fixture"}}
     return json.dumps({"tag": tag, "val": value}, separators=(",", ":")).encode()
@@ -6203,12 +6205,15 @@ async fn due_retry_startup_and_restore_paths_preserve_dormancy_rules() {
         Arc::new(DenyCallbacks),
     );
     assert_eq!(
-        supervisor.next_reconcile_retry_at().await.unwrap(),
+        supervisor.next_reconcile_retry_at(None).await.unwrap(),
         Some(retry_at)
     );
     let snapshot = supervisor.reconcile().await.unwrap();
     assert_eq!(snapshot.admitting_plugins.len(), 1);
-    assert_eq!(supervisor.next_reconcile_retry_at().await.unwrap(), None);
+    assert_eq!(
+        supervisor.next_reconcile_retry_at(None).await.unwrap(),
+        None
+    );
     {
         let state = service.lock();
         assert_eq!(state.counts.due_retries, 1);
@@ -6351,6 +6356,22 @@ async fn cascaded_completion_rebuilds_the_subscribed_plugin_baseline_once() {
     fs::remove_dir_all(profile_dir).unwrap();
 }
 
+#[test]
+fn runtime_outcomes_without_receipts_are_not_durable_operator_results() {
+    for outcome in [
+        InvocationOutcome::Completed(Box::new(GuestInvocationOutcome::Deactivate(WitResult::Ok(
+            (),
+        )))),
+        InvocationOutcome::Cancelled,
+        InvocationOutcome::Failed(InvocationFailure::GuestTrap),
+    ] {
+        assert!(matches!(
+            InvocationTerminal::Local(outcome).receipt(),
+            Err(PluginRuntimeError::SessionLost)
+        ));
+    }
+}
+
 #[cfg(unix)]
 async fn install_reopenable_plugin(service: &AppService, profile_dir: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
@@ -6389,7 +6410,24 @@ async fn install_reopenable_plugin(service: &AppService, profile_dir: &Path) {
         unscoped(Capability::TagsRead),
         unscoped(Capability::TasksRead),
         unscoped(Capability::TasksWrite),
+        unscoped(Capability::UiView),
     ];
+    manifest.surfaces.push(SurfaceDeclaration {
+        id: "main".to_owned(),
+        kind: SurfaceKind::View,
+        title: "Main".to_owned(),
+        icon: None,
+        location: SurfaceLocation::Workspace,
+        actions: vec!["apply".to_owned()],
+    });
+    manifest
+        .settings
+        .push(junban_plugin_sdk::SettingDeclaration {
+            id: "notify".to_owned(),
+            label: "Notify".to_owned(),
+            description: "Enable test notifications".to_owned(),
+            schema: junban_plugin_sdk::SettingSchema::Boolean { default: false },
+        });
     let bytes = junban_plugin_sdk::pack_package(&manifest, component, &key).unwrap();
     let staged_path = profile_dir.join("fixture.jbp");
     fs::write(&staged_path, &bytes).unwrap();
@@ -6667,7 +6705,7 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
                 .count(),
             1
         );
-        state.shutdown_plugin_runtime().await;
+        state.shutdown_plugin_runtime().await.unwrap();
         drop(state);
         drop(owner);
 
@@ -6692,7 +6730,101 @@ async fn deactivation_failure_does_not_veto_a_durable_disable_or_uninstall() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
+async fn restore_stops_before_replacement_when_plugin_drain_cannot_fence() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let profile_dir = unique_root("busy-restore-plugin-drain");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    let token = crate::generate_access_token();
+    let mut state = crate::ServerState::new(
+        owner.repository(),
+        token.clone(),
+        ["localhost".to_owned()],
+        &profile_dir,
+    )
+    .unwrap();
+    install_reopenable_plugin(&state.service, &profile_dir).await;
+    let backup = fs::read(state.service.create_backup().await.unwrap().path()).unwrap();
+    state
+        .service
+        .create_task(
+            OperationId::new(),
+            TaskDraft::new(TaskTitle::new("Only in the live workspace").unwrap()),
+        )
+        .await
+        .unwrap();
+    let fixture = HostFixture::new(
+        "busy-restore-plugin-drain",
+        json!({"loads": 1, "deactivate": "exit"}),
+    );
+    let pids = Arc::new(Mutex::new(Vec::new()));
+    state.plugin_runtime = Arc::new(PluginRuntimeSupervisor::new(
+        state.service.clone(),
+        fixture.policy(vec![session(195)], Arc::clone(&pids)),
+    ));
+    state.start_plugin_runtime().await.unwrap();
+    assert!(state.plugin_event_worker_is_running());
+    let speech = state
+        .speech_runtime()
+        .admit(crate::speech_runtime::SpeechActivityKind::Synthesis)
+        .unwrap();
+    let app = crate::api_only_router(state.clone());
+    let request = Request::post("/api/v1/backup/restore")
+        .header("host", "localhost")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(backup))
+        .unwrap();
+    let restoring = tokio::spawn(app.oneshot(request));
+    // Cancellation means the cutover has its slot and the owner is quiescing.
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        speech.cancellation_token().cancelled(),
+    )
+    .await
+    .unwrap();
+    let response = crate::tests::with_full_storage_queue(&owner.repository(), || {}, async {
+        drop(speech);
+        restoring.await.unwrap().unwrap()
+    })
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "maintenance_plugin_unavailable");
+    assert_eq!(body["error"]["retryable"], false);
+    assert!(state.maintenance().restart_required());
+    assert!(process_is_absent(pids.lock().unwrap()[0]));
+    assert!(!state.plugin_event_worker_is_running());
+    let export = state
+        .service
+        .export_tasks(junban_app::ExportFormat::Json)
+        .await
+        .unwrap();
+    assert!(
+        fs::read_to_string(export.path())
+            .unwrap()
+            .contains("Only in the live workspace")
+    );
+    assert!(
+        !fs::read_dir(profile_dir.join("backups"))
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with('.'))
+    );
+    drop((export, state, owner));
+    fs::remove_dir_all(profile_dir).unwrap();
+}
+
+#[cfg(unix)]
+async fn fenced_supervisor_without_a_host() -> PluginRuntimeSupervisor {
     let fixture = HostFixture::new(
         "failed-stop-fence",
         json!({"loads": 1, "deactivate": "exit"}),
@@ -6713,11 +6845,129 @@ async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
         supervisor.stop_for_reconfigure().await,
         Err(PluginRuntimeError::Fenced)
     );
+    assert!(process_is_absent(pids.lock().unwrap()[0]));
+    supervisor
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reconfigure_never_reports_isolation_when_durable_fencing_fails() {
+    let supervisor = fenced_supervisor_without_a_host().await;
     assert_eq!(
         supervisor.stop_for_reconfigure().await,
         Err(PluginRuntimeError::Fenced)
     );
-    assert!(process_is_absent(pids.lock().unwrap()[0]));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_can_replace_the_profile_after_a_failed_fence_reaped_the_host() {
+    assert_fenced_restore(
+        fenced_supervisor_without_a_host().await,
+        axum::http::StatusCode::OK,
+    )
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_refuses_after_an_earlier_stop_joined_a_panicked_plugin_actor() {
+    let service = MockService::new(
+        "panicked-plugin-actor",
+        chain_profile(1, PluginRuntimeState::Active),
+    );
+    let supervisor = PluginRuntimeSupervisor::for_test(
+        service,
+        PluginHostLaunchPolicy::default(),
+        Arc::new(DenyCallbacks),
+    );
+    let (commands, mut incoming) = mpsc::channel(1);
+    let join = tokio::spawn(async move {
+        let _stop = incoming.recv().await.unwrap();
+        panic!("injected plugin actor panic during stop");
+    });
+    *supervisor.actor.lock().unwrap() =
+        Some(ActorLifecycle::Running(ActorOwner { commands, join }));
+    assert_eq!(
+        supervisor.stop_for_reconfigure().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    assert_fenced_restore(supervisor, axum::http::StatusCode::SERVICE_UNAVAILABLE).await;
+}
+
+#[cfg(unix)]
+async fn assert_fenced_restore(
+    supervisor: PluginRuntimeSupervisor,
+    expected: axum::http::StatusCode,
+) {
+    const LIVE_TASK: &str = "Added after the fenced restore backup";
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let profile_dir = unique_root("restore-previously-fenced");
+    let owner = ProfileOwner::open(&profile_dir).unwrap();
+    let token = crate::generate_access_token();
+    let mut state = crate::ServerState::new(
+        owner.repository(),
+        token.clone(),
+        ["localhost".to_owned()],
+        &profile_dir,
+    )
+    .unwrap();
+    state.plugin_runtime = Arc::new(supervisor);
+    let backup = fs::read(state.service.create_backup().await.unwrap().path()).unwrap();
+    state
+        .service
+        .create_task(
+            OperationId::new(),
+            TaskDraft::new(TaskTitle::new(LIVE_TASK).unwrap()),
+        )
+        .await
+        .unwrap();
+    let before = state.service.get_sync_state().await.unwrap();
+    let request = Request::post("/api/v1/backup/restore")
+        .header("host", "localhost")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(backup))
+        .unwrap();
+    let response = crate::api_only_router(state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), expected);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    let replaced = expected == StatusCode::OK;
+    if replaced {
+        assert_eq!(body, json!({"restart_required": true}));
+    } else {
+        assert_eq!(body["error"]["code"], "maintenance_plugin_unavailable");
+        assert!(state.maintenance().restart_required());
+    }
+    let after = state.service.get_sync_state().await.unwrap();
+    assert_eq!(after.event_epoch != before.event_epoch, replaced);
+    let export = state
+        .service
+        .export_tasks(junban_app::ExportFormat::Json)
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(export.path())
+            .unwrap()
+            .contains(LIVE_TASK),
+        !replaced
+    );
+    drop(export);
+    assert_eq!(
+        state.plugin_runtime.reconcile().await,
+        Err(PluginRuntimeError::Fenced)
+    );
+    drop((state, owner));
+    fs::remove_dir_all(profile_dir).unwrap();
 }
 
 #[cfg(unix)]
@@ -6789,7 +7039,7 @@ async fn slow_fenced_render_does_not_block_an_independent_render() {
     assert!(!first.is_finished());
     first.abort();
     let _ = first.await;
-    state.shutdown_plugin_runtime().await;
+    state.shutdown_plugin_runtime().await.unwrap();
     assert!(process_is_absent(pids.lock().unwrap()[0]));
     drop(app);
     drop(state);

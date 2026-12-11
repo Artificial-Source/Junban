@@ -1,5 +1,6 @@
 """Refresh public inputs in an isolated candidate; never accepts private material."""
 
+import filecmp
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ PINS = tuple(map(Path, (
     "scripts/run-phase7-plugin-dogfood.py",
     "scripts/check-phase7-wave5-performance.py",
     "scripts/desktop-package/smoke.py",
+    "public/licenses/sources.json",
 )))
 
 
@@ -70,7 +72,7 @@ def refresh(old_registry, new_registry):
     (new_registry / "include.rs").replace(INCLUDE)
 
 
-def publish(destination):
+def publish(destination, *, compare=False):
     packages = REGISTRY / "sha256"
     new = set(packages.glob("*.jbp"))
     old = {p.relative_to(destination) for p in (destination / packages).glob("*.jbp")}
@@ -78,6 +80,15 @@ def publish(destination):
              REGISTRY / "publisher-public-key.bin", *new]
     for _, wasm, authority in rust_outputs():
         files.extend((wasm, authority))
+    if compare:
+        if old != new:
+            raise ValueError("published package set differs from verified stage")
+        for path in files:
+            target = destination / path
+            if target.is_symlink() or not target.is_file() or not filecmp.cmp(path, target, shallow=False):
+                raise ValueError(f"published file differs from verified stage: {path}")
+        print("Published public artifacts and live pins match the verified stage")
+        return
     for path in files:
         target = destination / path
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temporary:
@@ -100,5 +111,7 @@ if __name__ == "__main__":
             refresh(REGISTRY, Path(new_registry))
         case ["publish", destination]:
             publish(Path(destination))
+        case ["compare", destination]:
+            publish(Path(destination), compare=True)
         case _:
-            sys.exit("expected retain, refresh DIRECTORY or publish DIRECTORY")
+            sys.exit("expected retain, refresh DIRECTORY, publish DIRECTORY or compare DIRECTORY")

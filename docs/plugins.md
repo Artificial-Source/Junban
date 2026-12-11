@@ -159,4 +159,4 @@ Use [`rotate.sh`](../scripts/plugin-signing/rotate.sh) only for the first transi
 
 Windows public verification, component builds, product runtime, and the reference matrix are supported. Private signing intentionally fails closed on Windows because no reviewed owner-only DACL verifier exists in this tool. Perform a signing ceremony on a supported Unix host; this custody restriction does not reduce Windows runtime support.
 
-The [owner procedure](rust-rewrite/evidence/phase-7-wave-5-protocol.md#current-maintainer-procedure) covers setup, verification and encrypted backups. Keep plaintext, encrypted backups and passphrases out of Git, profiles, CI and release artifacts.
+The [owner procedure](plugin-signing.md) covers setup, verification and encrypted backups. Keep plaintext, encrypted backups and passphrases out of Git, profiles, CI and release artifacts.

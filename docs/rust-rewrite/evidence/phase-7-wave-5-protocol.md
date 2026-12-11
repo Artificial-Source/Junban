@@ -15,7 +15,7 @@ Wave 5 is complete only when one clean candidate proves all of the following:
 - the SDK owns a typed author source-manifest format and the only source-manifest-to-canonical-runtime-manifest conversion;
 - permanent Rust package/index pack, sign, and public-only verify tooling is implemented and tested before any release signing ceremony;
 - the real Rust Pomodoro and automation references and the real TypeScript import reference build, package, verify, install, and execute on Linux, macOS, and Windows without runtime Node;
-- the bundled JRI1 index and its content-addressed JBP1 packages are signed externally, verified with public material only, and consumed through the product's generated include table;
+- the bundled JRI1 index and its content-addressed JBP1 packages are signed with external one-time keys, are verified using public material only before those keys are destroyed, and are consumed through the product's generated include table;
 - the product dogfood corpus passes package inspection, local and bundled trust, exact grants, lifecycle, contributions, events, effects, replay, settings/KV, recovery, and cleanup behavior;
 - separate default, Rust-reference, and TypeScript-reference five-sample optimized reports pass their frozen memory gates and integrity checks;
 - full validation, supply-chain/license checks, permanent artifact checkers, cross-platform jobs, documentation, and the final security review pass;
@@ -67,17 +67,9 @@ The permanent toolchain is tested first with disposable external test keys. This
 5. Remove the disposable private keys and outputs. Confirm no key material, secret-bearing command, or generated test artifact entered Git status, logs, diagnostics, shell history captured as evidence, or CI artifacts.
 6. Preserve the focused planning approval that closed `P7-W5-PLAN-001`–`003`. The release-scoped ceremony may begin only after the tooling, disposable-key preflight, and references below are implemented and their focused security gate passes.
 
-## Current maintainer procedure
+For current releases use the [owner’s signing procedure](../../plugin-signing.md). The original Wave 5 protocol and results below are historical.
 
-The original Wave 5 ceremony used one-time keys. For the next rotation and subsequent releases the owner retains the two new keys **encrypted and offline**. This avoids forced uninstall/reinstall and loss of plugin state on routine updates; it does not carry grants forward, silently update installs, or let a new publisher replace an existing one.
-
-1. Obtain the focused security review and disposable rehearsal described above. Review and commit the candidate sources, lockfiles and any deliberate TypeScript component/provenance change. Start from that clean worktree on canonical Linux x86_64, in a private terminal. Have the pinned Rust toolchains, GnuPG with AES256, GNU coreutils, Python 3.10+, and the CI frontend Node/pnpm versions on `PATH`. Set `JUNBAN_REFERENCE_JS_PATH` to a separate executable search path with the exact guest Node 24.13.1 and npm 11.18.0. Do not point Cargo at a shared target directory. Cache build dependencies before bringing any private material online.
-2. On a trusted machine (encrypted/disabled swap, no memory dumps, hibernation, backups or snapshots of plaintext), run `scripts/plugin-signing/rotate.sh` once, or `scripts/plugin-signing/resign.sh` for a routine update. By default the encrypted archive is `$HOME/junban-plugin-signing-keys.gpg`; `JUNBAN_PLUGIN_KEY_ARCHIVE` can select an absolute owner-controlled path outside Git. Rotation refuses to overwrite it. Re-signing verifies both derived public keys against the current pins before signing anything.
-3. The scripts work on a temporary copy of the reviewed commit. On rotation, two independent random 32-byte seeds are generated in a new owner-only directory on tmpfs; if none is available, rotation requires explicit confirmation of private encrypted storage under `$HOME`. Filesystem overwrites cannot erase snapshots or guarantee erasure on an SSD. Re-signing requires tmpfs. Enter the archive passphrase only at GnuPG's terminal prompts. Never pass it as a flag, environment value or chat message.
-4. The Rust CLI signs all packages with the publisher key and their index with the root key. On rotation the script seals and round-trips the pair early so plaintext can be wiped **before** running the public-only artifact checker and full local exact-reference matrix. `PASS` means the verified public files were copied into the worktree. Review the diff; run the other operating systems’ public jobs before release. Do not merge the preparatory lock bump alone as a completed catalog update.
-5. Save the passphrase in your password manager. Verify the displayed SHA-256 after copying the encrypted file to two independent locations, for example a password-manager attachment and an offline external drive. Remove the working encrypted copy after verifying both backups. If interrupted, do not publish partial output; confirm temporary plaintext was removed and discard the candidate outputs. On suspected compromise stop, discard the candidate, review and rotate both keys.
-
-## Historical Wave 5 one-time signing ceremony
+## External one-time signing ceremony
 
 The release maintainer owns two external one-time Ed25519 private-key files: a reference publisher key and a release-scoped registry root key. They are created and held outside the checkout, build roots, caches, profiles, logs, CI, and release output. CI and ordinary contributors never receive them.
 
@@ -193,7 +185,7 @@ After accepted results and review, squash all Phase 7 work to the single require
 
 ## Commands
 
-These commands record the original ceremony and artifact identities, not the command sequence for a new release. Use the [current maintainer procedure](#current-maintainer-procedure) for new signatures. External path variables below are ceremony metavariables; their values are never captured in evidence.
+The permanent commands exist. External path variables below are ceremony metavariables and must refer to untracked locations outside the checkout, build roots, caches, profiles, and evidence output. Their values are never captured in evidence.
 
 ```bash
 # Existing checks that remain required

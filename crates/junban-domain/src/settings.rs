@@ -16,6 +16,17 @@ use crate::{
 pub const MIN_CAPACITY_MINUTES: u32 = 60;
 pub const MAX_CAPACITY_MINUTES: u32 = 1440;
 
+pub(super) fn validate_capacity_minutes(minutes: u32) -> Result<(), ValidationError> {
+    if !(MIN_CAPACITY_MINUTES..=MAX_CAPACITY_MINUTES).contains(&minutes) {
+        return Err(ValidationError::OutOfRange {
+            field: "capacity_minutes",
+            min: i64::from(MIN_CAPACITY_MINUTES),
+            max: i64::from(MAX_CAPACITY_MINUTES),
+        });
+    }
+    Ok(())
+}
+
 /// Browser chords that must never be claimed by the application.
 pub const RESERVED_BROWSER_CHORDS: &[&str] = &[
     "cmd+t",
@@ -862,13 +873,7 @@ impl PlanningSettings {
     }
 
     pub fn validate(&self) -> Result<(), ValidationError> {
-        if !(MIN_CAPACITY_MINUTES..=MAX_CAPACITY_MINUTES).contains(&self.capacity_minutes) {
-            return Err(ValidationError::OutOfRange {
-                field: "capacity_minutes",
-                min: i64::from(MIN_CAPACITY_MINUTES),
-                max: i64::from(MAX_CAPACITY_MINUTES),
-            });
-        }
+        validate_capacity_minutes(self.capacity_minutes)?;
         if let Some(hours) = self.work_hours {
             // Re-validate bounds even when constructed outside WorkHours::new.
             WorkHours::new(hours.start_minute, hours.end_minute)?;

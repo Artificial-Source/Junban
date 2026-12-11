@@ -2,10 +2,10 @@
 
 use junban_cli::catalog::wrappers::validate_civil_date as validate_catalog_civil_date;
 use junban_cli::{CliError, PrincipalCapabilities, Session};
+use junban_domain::{DailyCapacityMinutes, MAX_CAPACITY_MINUTES, MIN_CAPACITY_MINUTES};
 use rmcp::model::{Prompt, PromptArgument, PromptMessage, Role};
 use serde_json::{Map, Value, json};
 
-const MAX_CAPACITY: u32 = 24 * 60;
 const MAX_LIMIT: u32 = 100;
 const DEFAULT_LIMIT: u32 = 25;
 
@@ -81,7 +81,9 @@ fn prompt_arguments(kind: PromptKind) -> Vec<PromptArgument> {
                 .with_description("Optional civil date YYYY-MM-DD")
                 .with_required(false),
             PromptArgument::new("capacity")
-                .with_description("Optional daily capacity in minutes (1..=1440)")
+                .with_description(format!(
+                    "Optional daily capacity in minutes ({MIN_CAPACITY_MINUTES}..={MAX_CAPACITY_MINUTES})"
+                ))
                 .with_required(false),
         ],
         PromptKind::TriageInbox => vec![
@@ -140,11 +142,11 @@ pub fn parse_prompt_arguments(
     };
     let capacity = match arguments.get("capacity") {
         None | Some(Value::Null) => None,
-        Some(value) => Some(parse_bounded_number(value, "capacity", 1, MAX_CAPACITY)?),
+        Some(value) => Some(parse_capacity(value)?),
     };
     let limit = match arguments.get("limit") {
         None | Some(Value::Null) => None,
-        Some(value) => Some(parse_bounded_number(value, "limit", 1, MAX_LIMIT)?),
+        Some(value) => Some(parse_limit(value)?),
     };
 
     Ok(PromptArgs {
@@ -164,43 +166,45 @@ fn validate_prompt_civil_date(raw: &str) -> Result<(), CliError> {
     })
 }
 
-fn parse_bounded_number(value: &Value, field: &str, min: u32, max: u32) -> Result<u32, CliError> {
-    let number = match value {
-        Value::Number(number) => number
-            .as_u64()
-            .ok_or_else(|| {
-                CliError::usage(
-                    "invalid_prompt_argument",
-                    format!("{field} must be an integer"),
-                )
-            })?
-            .try_into()
-            .map_err(|_| {
-                CliError::usage(
-                    "invalid_prompt_argument",
-                    format!("{field} must be between {min} and {max}"),
-                )
-            })?,
-        Value::String(raw) => raw.parse::<u32>().map_err(|_| {
+fn parse_integer(value: &Value, field: &str) -> Result<u64, CliError> {
+    match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(raw) => raw.parse::<u32>().ok().map(u64::from),
+        _ => None,
+    }
+    .ok_or_else(|| {
+        CliError::usage(
+            "invalid_prompt_argument",
+            format!("{field} must be an integer"),
+        )
+    })
+}
+
+fn parse_capacity(value: &Value) -> Result<u32, CliError> {
+    u32::try_from(parse_integer(value, "capacity")?)
+        .ok()
+        .and_then(|minutes| DailyCapacityMinutes::new(minutes).ok())
+        .map(DailyCapacityMinutes::get)
+        .ok_or_else(|| {
             CliError::usage(
                 "invalid_prompt_argument",
-                format!("{field} must be an integer"),
+                format!(
+                    "capacity must be between {MIN_CAPACITY_MINUTES} and {MAX_CAPACITY_MINUTES}"
+                ),
             )
-        })?,
-        _ => {
-            return Err(CliError::usage(
+        })
+}
+
+fn parse_limit(value: &Value) -> Result<u32, CliError> {
+    u32::try_from(parse_integer(value, "limit")?)
+        .ok()
+        .filter(|limit| (1..=MAX_LIMIT).contains(limit))
+        .ok_or_else(|| {
+            CliError::usage(
                 "invalid_prompt_argument",
-                format!("{field} must be an integer"),
-            ));
-        }
-    };
-    if number < min || number > max {
-        return Err(CliError::usage(
-            "invalid_prompt_argument",
-            format!("{field} must be between {min} and {max}"),
-        ));
-    }
-    Ok(number)
+                format!("limit must be between 1 and {MAX_LIMIT}"),
+            )
+        })
 }
 
 /// Build the list_tasks query for plan-my-day (unit-tested).
@@ -360,6 +364,26 @@ mod tests {
         bad_limit.insert("limit".into(), json!(0));
         let err = parse_prompt_arguments(PromptKind::TriageInbox, Some(&bad_limit)).unwrap_err();
         assert_eq!(err.code(), "invalid_prompt_argument");
+    }
+
+    #[test]
+    fn plan_my_day_capacity_uses_planning_settings_bounds() {
+        let parse = |capacity| {
+            let args = json!({ "capacity": capacity });
+            parse_prompt_arguments(PromptKind::PlanMyDay, args.as_object())
+        };
+        for minutes in [59, 1441] {
+            for input in [json!(minutes), json!(minutes.to_string())] {
+                let error = parse(input).unwrap_err();
+                assert_eq!(error.code(), "invalid_prompt_argument");
+                assert_eq!(error.to_string(), "capacity must be between 60 and 1440");
+            }
+        }
+        for minutes in [60, 1440] {
+            for input in [json!(minutes), json!(minutes.to_string())] {
+                assert_eq!(parse(input).unwrap().capacity, Some(minutes));
+            }
+        }
     }
 
     #[test]

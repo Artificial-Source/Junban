@@ -168,8 +168,7 @@ impl Primary {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
-                let (mut peer, _) =
-                    super::accept::with_backoff(async || listener.accept().await).await;
+                let (mut peer, _) = super::accept::with_backoff(|| listener.accept()).await;
                 if !peer.peer_cred().is_ok_and(|cred| cred.uid() == uid()) {
                     continue;
                 }

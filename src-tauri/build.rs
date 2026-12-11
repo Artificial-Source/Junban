@@ -2,6 +2,7 @@
 //! documents may invoke it is a separate runtime decision.
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(junban_startup_faults)");
     let manifest = tauri_build::AppManifest::new().commands(&[
         "retry_start",
         "quit_startup",

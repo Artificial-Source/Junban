@@ -338,7 +338,7 @@ pub(super) async fn desktop_prepare_download(
             .expect("download lock")
             .prepare(&filename)
     };
-    named("authorizing", prepared.await)
+    DownloadFailure::Authorizing.report(prepared.await)
 }
 #[tauri::command]
 pub(super) async fn desktop_bind_download(
@@ -362,16 +362,15 @@ pub(super) async fn desktop_bind_download(
             .with_webview(move |web| {
                 use webkit2gtk::{DownloadExt, WebViewExt};
                 if let Some(download) = web.inner().download_uri(&url) {
-                    // The engine names an error class and code, not the export.
-                    download.connect_failed(|_, reason| {
-                        eprintln!("Junban download: the webview reported: {reason:?}");
+                    download.connect_failed(|_, error| {
+                        eprintln!("{}", DownloadFailure::webview(error));
                     });
                 }
             })
             .map_err(err)?;
         Ok::<_, String>(cfg!(target_os = "linux"))
     };
-    named("binding", bound.await)
+    DownloadFailure::Binding.report(bound.await)
 }
 #[tauri::command]
 pub(super) async fn desktop_finish_download(
@@ -403,17 +402,59 @@ pub(super) async fn desktop_finish_download(
             .map_err(|_| "Download timed out")?
             .map_err(|_| "Download was cancelled")?
     };
-    named("saving", finished.await)
+    DownloadFailure::Saving.report(finished.await)
 }
-/// Tell the operator which step of a native download failed; the window shows
-/// one generic notice. These reasons are fixed text or an OS error: never a
-/// filename, address or file content.
-fn named<T>(step: &str, result: Result<T, String>) -> Result<T, String> {
-    if let Err(reason) = &result {
-        eprintln!("Junban download: {step} failed: {reason}");
+
+enum DownloadFailure {
+    Authorizing,
+    Binding,
+    Saving,
+    #[cfg(target_os = "linux")]
+    Webview {
+        domain: &'static str,
+        code: &'static str,
+    },
+}
+
+impl DownloadFailure {
+    fn report<T>(self, result: Result<T, String>) -> Result<T, String> {
+        result.inspect_err(|_| eprintln!("{self}"))
     }
-    result
+
+    #[cfg(target_os = "linux")]
+    fn webview(error: &webkit2gtk::Error) -> Self {
+        use webkit2gtk::DownloadError;
+
+        let (domain, code) = match error.kind::<DownloadError>() {
+            Some(DownloadError::Network) => ("WebKitDownloadError", "network"),
+            Some(DownloadError::CancelledByUser) => ("WebKitDownloadError", "cancelled-by-user"),
+            Some(DownloadError::Destination) => ("WebKitDownloadError", "destination"),
+            // WebKit reports a missing blob under its own domain, not DownloadError.
+            None if error.domain().as_str() == "WebKitBlobResource" && error.code() == 1 => {
+                ("WebKitBlobResource", "1")
+            }
+            _ => ("unknown", "unknown"),
+        };
+        Self::Webview { domain, code }
+    }
 }
+
+impl std::fmt::Display for DownloadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (stage, domain, code) = match self {
+            Self::Authorizing => ("authorizing", "junban", "failed"),
+            Self::Binding => ("binding", "junban", "failed"),
+            Self::Saving => ("saving", "junban", "failed"),
+            #[cfg(target_os = "linux")]
+            Self::Webview { domain, code } => ("webview", *domain, *code),
+        };
+        write!(
+            f,
+            "Junban download: stage={stage} domain={domain} code={code}"
+        )
+    }
+}
+
 #[tauri::command]
 pub(super) async fn desktop_restart(
     app: AppHandle,
@@ -452,4 +493,55 @@ pub(super) async fn desktop_install_update(
         .ok_or("Check for an update before installing")?;
     let bytes = updates::verified(&selected).await?;
     transition(&app, Next::Install(Box::new(selected), bytes)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DownloadFailure;
+
+    #[test]
+    fn download_diagnostics_name_only_the_failed_command_stage() {
+        for (failure, stage) in [
+            (DownloadFailure::Authorizing, "authorizing"),
+            (DownloadFailure::Binding, "binding"),
+            (DownloadFailure::Saving, "saving"),
+        ] {
+            assert_eq!(
+                failure.to_string(),
+                format!("Junban download: stage={stage} domain=junban code=failed")
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn download_diagnostics_allowlist_webview_domains_and_codes_not_messages() {
+        use webkit2gtk::{DownloadError, Error, glib::Quark};
+
+        let private = "file:///private/export\nsensitive content";
+        let blob = Quark::from_str("WebKitBlobResource");
+        for (error, expected) in [
+            (
+                Error::new(DownloadError::Destination, private),
+                "domain=WebKitDownloadError code=destination",
+            ),
+            (
+                Error::with_domain(blob, 1, private),
+                "domain=WebKitBlobResource code=1",
+            ),
+            (
+                Error::with_domain(blob, 42, private),
+                "domain=unknown code=unknown",
+            ),
+            (
+                Error::with_domain(Quark::from_str("private-source"), 1, private),
+                "domain=unknown code=unknown",
+            ),
+        ] {
+            assert_eq!(
+                DownloadFailure::webview(&error).to_string(),
+                format!("Junban download: stage=webview {expected}")
+            );
+        }
+    }
 }

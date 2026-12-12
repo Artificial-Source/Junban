@@ -56,6 +56,7 @@ Phase 1's final five-sample optimized run measured 8.79 MiB median / 9.23 MiB ma
 12. Phases 2–10 proceed sequentially without pausing at phase boundaries. Phase 10 performs a final evidence-driven codebase, developer-experience and documentation audit before any separately approved release tag.
 13. Turning daily backups back on makes a missing copy for today. Deleting the kept copies while daily backups stay enabled skips today, including after a restart. See the [backup guide](../../docs/backup-restore.md#automatic-daily-backups).
 14. A busy refusal means the requested change did not run and is safe to retry. A later refusal must not hide a committed save or invite an unsafe replay. For restores, reserve room for the replacement before stopping the workspace.
+15. After the first rotation of the bundled plugin keys, the release owner retains the new pair encrypted and offline. Routine package updates use the same publisher so they do not require uninstalling plugins and deleting their settings. The [current signing procedure](../plugin-signing.md) replaces one-time key destruction for future updates; the original release evidence is unchanged.
 
 ## Scope
 

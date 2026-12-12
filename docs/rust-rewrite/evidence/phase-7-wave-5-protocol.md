@@ -67,6 +67,8 @@ The permanent toolchain is tested first with disposable external test keys. This
 5. Remove the disposable private keys and outputs. Confirm no key material, secret-bearing command, or generated test artifact entered Git status, logs, diagnostics, shell history captured as evidence, or CI artifacts.
 6. Preserve the focused planning approval that closed `P7-W5-PLAN-001`–`003`. The release-scoped ceremony may begin only after the tooling, disposable-key preflight, and references below are implemented and their focused security gate passes.
 
+For current releases use the [owner’s signing procedure](../../plugin-signing.md). The original Wave 5 protocol and results below are historical.
+
 ## External one-time signing ceremony
 
 The release maintainer owns two external one-time Ed25519 private-key files: a reference publisher key and a release-scoped registry root key. They are created and held outside the checkout, build roots, caches, profiles, logs, CI, and release output. CI and ordinary contributors never receive them.

@@ -126,7 +126,7 @@ def load_dogfood() -> Any:
 
 
 def build_references() -> dict[str, Any]:
-    run(["rustup", "toolchain", "install", "1.93.0", "--profile", "minimal", "--target", "wasm32-wasip2"], timeout=600)
+    run(["rustup", "toolchain", "install", "1.93.0", "--no-update", "--no-self-update", "--profile", "minimal", "--target", "wasm32-wasip2"], timeout=600)
     records: dict[str, Any] = {}
     exact_byte_match_required = is_canonical_byte_host(platform.system(), platform.machine())
     for directory, build_name, retained_name in RUST_REFERENCES:

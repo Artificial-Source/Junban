@@ -111,6 +111,7 @@ const baseSettings = (): AppSettingsResponse => ({
   ],
 });
 
+const registerHandler = () => () => undefined;
 vi.mock("../../context/WorkspaceContext", () => ({
   useWorkspace: () => ({
     settings: settingsSnapshot,
@@ -131,7 +132,8 @@ vi.mock("../../context/WorkspaceContext", () => ({
     refreshCatalog: vi.fn(),
     mutationOperations: {},
     revision: 1,
-    registerTaskEventHandler: () => () => undefined,
+    registerTaskEventHandler: registerHandler,
+    registerTaskResyncHandler: registerHandler,
   }),
 }));
 
@@ -150,16 +152,6 @@ vi.mock("../../hooks/useTaskMutations", () => ({
     rescheduleReminder: vi.fn(),
     dismissReminder: vi.fn(),
   }),
-}));
-
-vi.mock("../../hooks/useComments", () => ({
-  useComments: () => ({ comments: [], loading: false, reload: vi.fn() }),
-}));
-vi.mock("../../hooks/useRelations", () => ({
-  useRelations: () => ({ blocks: [], blockedBy: [], reload: vi.fn() }),
-}));
-vi.mock("../../hooks/useTaskActivity", () => ({
-  useTaskActivity: () => ({ activity: [], reload: vi.fn() }),
 }));
 
 function mutationOk(): MutationResponse {

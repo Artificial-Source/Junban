@@ -61,7 +61,6 @@ pub struct ToolExecContext {
 impl ToolExecContext {
     /// Sample once from the host clock for a whole tool execution.
     #[must_use]
-    #[allow(dead_code)] // public constructor for later orchestration wiring
     pub fn sample_now() -> Self {
         Self {
             now: ZonedDateTime::now(),

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useRef, useState, type RefCallback } from "react";
 import { History, MessageSquare, Plus } from "lucide-react";
 import {
   deleteComment as deleteCommentApi,
@@ -36,6 +36,17 @@ export function TaskDiscussion({
   reloadCommentsAndActivity: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<"comments" | "activity">("comments");
+  const commentsButton = useRef<HTMLButtonElement>(null);
+  const trackCommentRow = useCallback<RefCallback<HTMLDivElement>>((row) => {
+    if (!row) return;
+    // A live removal can unmount the focused editor. Hand off before the
+    // browser moves focus to the document, only if this row still owns it.
+    return () => {
+      if (row.contains(row.ownerDocument.activeElement)) {
+        commentsButton.current?.focus();
+      }
+    };
+  }, []);
   if (!enabled) return null;
   return (
     <div className="border-t border-border pt-4">
@@ -46,6 +57,7 @@ export function TaskDiscussion({
       >
         <button
           type="button"
+          ref={commentsButton}
           onClick={() => setActiveTab("comments")}
           aria-pressed={activeTab === "comments"}
           className={`flex items-center gap-1.5 pb-2 text-sm font-medium transition-colors ${
@@ -91,6 +103,7 @@ export function TaskDiscussion({
               {comments.map((comment) => (
                 <CommentRow
                   key={comment.id}
+                  ref={trackCommentRow}
                   comment={comment}
                   edit={commentEdits[comment.id]}
                   setEdit={(value) => setCommentEdit(comment.id, value)}
@@ -140,18 +153,20 @@ export function TaskDiscussion({
 }
 
 function CommentRow({
+  ref,
   comment,
   onReload,
   edit,
   setEdit,
 }: {
+  ref: RefCallback<HTMLDivElement>;
   comment: CommentDto;
   onReload: () => void;
   edit: string | undefined;
   setEdit: (value?: string) => void;
 }) {
   return (
-    <div className="rounded-md border border-border/50 p-2">
+    <div ref={ref} className="rounded-md border border-border/50 p-2">
       {edit !== undefined ? (
         <div>
           <textarea

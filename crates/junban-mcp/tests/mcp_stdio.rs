@@ -839,6 +839,58 @@ fn initialize_capabilities_tools_resources_prompts_and_eof_cleanup() {
 }
 
 #[test]
+fn project_resource_matches_uuid_and_keeps_the_requested_uri() {
+    let root = unique_temp("project-resource");
+    let profile = root.join("profile");
+    write_operator_token(&profile);
+    let (mut child, mut stdin, mut reader) = spawn_mcp_local(&profile);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    initialize(&mut stdin, &mut reader, deadline);
+    let mut request =
+        |id, method, params| rpc(&mut stdin, &mut reader, deadline, id, method, params);
+    let created = request(
+        2,
+        "tools/call",
+        json!({"name":"create_project","arguments":{"name":"Launch","color":"#2D6A4F"}}),
+    );
+    let id = created["result"]["structuredContent"]["event"]["snapshot"]["project"]["id"]
+        .as_str()
+        .unwrap();
+    let section = request(
+        3,
+        "tools/call",
+        json!({"name":"create_section","arguments":{"project_id":id,"name":"Ready"}}),
+    );
+    assert_eq!(section["result"]["isError"], false, "{section}");
+    let upper = id.to_ascii_uppercase();
+    // A compact spelling differs even if the generated UUID contains only digits.
+    let spellings = [id.to_owned(), upper.clone(), upper.replace('-', "")];
+    let responses = spellings
+        .iter()
+        .enumerate()
+        .map(|(index, spelling)| {
+            let uri = format!("junban://projects/{spelling}");
+            let response = request(4 + index as u64, "resources/read", json!({"uri":uri}));
+            (uri, response)
+        })
+        .collect::<Vec<_>>();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    assert_lock_acquirable(&profile);
+    fs::remove_dir_all(root).unwrap();
+
+    for (uri, response) in responses {
+        let content = &response["result"]["contents"][0];
+        assert_eq!(content["uri"], uri, "{response}");
+        let data: Value = serde_json::from_str(content["text"].as_str().unwrap()).unwrap();
+        assert_eq!(data["project"]["id"], id);
+        assert_eq!(data["sections"].as_array().unwrap().len(), 1);
+        assert_eq!(data["sections"][0]["project_id"], id);
+        assert_eq!(data["sections"][0]["name"], "Ready");
+    }
+}
+
+#[test]
 fn read_only_and_write_only_credentials_filter_tools_and_prompts() {
     let root = unique_temp("scopes");
     let profile = root.join("profile");

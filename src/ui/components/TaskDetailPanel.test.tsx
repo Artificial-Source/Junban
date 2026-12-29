@@ -414,6 +414,38 @@ describe("TaskDetailPanel", () => {
     expect(openTask).toHaveBeenCalledExactlyOnceWith(target);
   });
 
+  it.each(["editor", "title"])(
+    "handles a remotely deleted comment with focus on the %s",
+    (focus) => {
+      const task = makeTask();
+      comments = [
+        {
+          id: "comment",
+          task_id: task.id,
+          content: "Cut list",
+          created_at: task.created_at,
+          updated_at: task.updated_at,
+        },
+      ];
+      const open = () => render(<TaskDetailPanel task={task} onClose={() => {}} />);
+      open();
+      act(() => button("Edit").click());
+      const editor = container.querySelector("textarea")!;
+      const title = container.querySelector<HTMLInputElement>('[aria-label="Task title"]')!;
+      act(() => {
+        editor.focus();
+        setInputValue(editor, "My unsent edits");
+        if (focus === "title") title.focus();
+      });
+      expect(document.activeElement).toBe(focus === "title" ? title : editor);
+
+      comments = [];
+      open();
+      expect(container.textContent).toContain("My unsent edits");
+      expect(document.activeElement).toBe(focus === "title" ? title : button("Comments"));
+    },
+  );
+
   it("lets the user recover or discard comment drafts hidden by another client", () => {
     const task = makeTask();
     comments = [

@@ -1613,7 +1613,7 @@ export function subscribeToEvents(
   let checkpoint: { epoch: string; revision: number } | null = null;
   let resetAttempted = false;
   let backoff = DEFAULT_SSE_BACKOFF_MS;
-  let connected = false;
+  let connectedEpoch: string | null = null;
   let generation = getCredentialGeneration();
   const controlCursors = new Map<string, string>();
 
@@ -1656,7 +1656,7 @@ export function subscribeToEvents(
         const changed = generation !== credential;
         if (changed) {
           checkpoint = null;
-          connected = false;
+          connectedEpoch = null;
           resetAttempted = false;
           generation = credential;
         }
@@ -1714,8 +1714,9 @@ export function subscribeToEvents(
             return;
           }
           const instance = response.headers.get("x-junban-instance");
-          if (!connected) options?.onConnected?.();
-          connected = true;
+          // A follower can cross a restore between polls without disconnecting.
+          if (connectedEpoch !== epoch) options?.onConnected?.();
+          connectedEpoch = epoch;
           const openedAt = performance.now();
           const applyFrame = async (frame: EventFrame) => {
             let data: unknown;
@@ -1812,7 +1813,7 @@ export function subscribeToEvents(
         release?.();
       }
       if (signal.aborted) return;
-      connected = false;
+      connectedEpoch = null;
       onReconnect();
       await reconnectDelay(backoff, session);
       backoff = nextBackoff(backoff);

@@ -19,6 +19,10 @@ The starting revision is `864593b9cb5b6b01b3e611a6b0686f5ecd4dc583`. This work b
 
 The [investigation ledger](evidence/optimization/reliability/README.md) tracks evidence and remaining checks. [Draft #131](https://github.com/Artificial-Source/Junban/pull/131) contains the independently reviewed follower and task detail corrections (`48bb1f9`, `a34857b`). Browser verification remains open. The initial SQLite differential checks agreed for all 2,056 page comparisons and 24 event byte totals.
 
+- [x] Run baseline storage and frontend checks, challenge the proposed fixes and isolate build contention. The storage suite passed 432 tests. The baseline frontend run timed out once under compilation load. All 35 panel tests passed on each revision without competing builds at the unchanged timeout.
+- [x] Resolve the four Rust alerts and a yanked transitive release separately. [Draft #132](https://github.com/Artificial-Source/Junban/pull/132) updates the affected Rust lock entries and distribution witnesses at `8fab2fc`. CI supply-chain verification passed there. The paired workload must use identical original lockfiles. Do not attribute a result to the different pins.
+- [ ] Follow up the storage review. Four original reversal regressions passed after the first correction. Retained partial redo and operation ID reuse after expiry still require red and green tests. Resolve the independent exact-reference failure before treating CI as green.
+
 Revert each independent change on its own branch if its tests or measurements fail. Do not migrate a profile, change a threshold, or replace an approved screenshot for this work.
 
 ## Purpose and user-visible outcome

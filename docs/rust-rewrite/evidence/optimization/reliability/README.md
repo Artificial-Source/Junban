@@ -87,3 +87,13 @@ The fresh reviewer traced every changed file in the combined tree and the separa
 Use [the documented benchmark protocol](../../../../performance.md#comparing-everyday-workflows). For the frozen 24 MiB warm and 32 MiB peak limits the only valid result is the original hosted harness in an isolated user service. This Linux environment exposes cgroup v2 but has no systemd user manager or delegated service subtree. A shared machine cgroup includes browsers, builds and the driver. Never compare it or PID PSS to those limits.
 
 The release renderer and Rust artifacts use Node 26.13.1, pnpm 12.23.0, Rust 1.100.0 and the committed lockfiles. The local host is Debian 13 x86-64, with a four CPU quota and 16 GiB memory. Tests use the existing Cargo test profile with debug symbols omitted. The optimized profile is unchanged. Private Xvfb and missing GTK dependencies were extracted from Debian packages checked against the signed distribution index. The three Noto packages matched the CI checksums. No physical-session, package or release sign-off follows from this environment.
+
+## Pause checkpoint
+
+The fourth independent source review covered all 22 combined paths and nine separate dependency paths. It found no new material issue. Runtime verification remains incomplete. The campaign stopped at the user's request after case 153 of the 288-case Playwright suite on `95ac2ce`. Four failures were observed.
+
+- `product-backup.spec.ts:154` timed out waiting for the restored-data notice on the observing tab after restart. Investigate session invalidation during stream setup on both revisions before assigning a cause.
+- Both `rc-settings-interactions.spec.ts:72` cases differed from the expected image when the overdue nudge arrived before or after Tab. Text antialiasing differed in the captured settings image. The role of the host rendering configuration remains unverified.
+- `product-visual.spec.ts:503` differed from the forced-colors connection screenshot at the narrow phone viewport.
+
+The approved images and thresholds are unchanged. The baseline hosted launch could not start a systemd user service. The five-pair release comparisons did not run. Treat the [SQLite branch](https://github.com/Artificial-Source/Junban/tree/engineering/scale-864593b) as an experiment. The query diagnostics alone do not establish an end-user speedup or resolve the historical memory overrun.

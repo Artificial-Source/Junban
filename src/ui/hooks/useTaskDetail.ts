@@ -2,10 +2,11 @@
  * Task detail data hooks: comments, relations, activity.
  * Each loads lazily when a task detail panel/page is opened.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   CommentDto,
   CommentListResponse,
+  CommittedEventDto,
   RelationListResponse,
   TaskActivityResponse,
   TaskActivityDto,
@@ -131,6 +132,7 @@ export function useTaskRecord(taskId: string | null) {
 interface DetailResource<Response, Data> {
   read: (taskId: string) => Promise<Response>;
   select: (response: Response, taskId: string) => Data;
+  changedBy?: (event: CommittedEventDto, taskId: string) => boolean;
   empty: () => Data;
   errorMessage: string;
 }
@@ -139,40 +141,74 @@ function useDetailResource<Response, Data>(
   taskId: string | null,
   resource: DetailResource<Response, Data>,
 ) {
+  const { registerTaskEventHandler, registerTaskResyncHandler } = useWorkspace();
   const [state, setState] = useState<{ data: Data; loading: LoadState; error: string | null }>(
     () => ({ data: resource.empty(), loading: "idle", error: null }),
   );
-  const requestIdRef = useRef(0);
+  const active = useRef<{ taskId: string; request: number } | null>(null);
 
-  const load = useCallback(async () => {
-    if (!taskId || !hasStoredToken()) return;
-    const requestId = ++requestIdRef.current;
-    setState((prev) => ({ ...prev, loading: "loading", error: null }));
-    try {
-      const result = await resource.read(taskId);
-      if (requestIdRef.current !== requestId) return;
-      setState({ data: resource.select(result, taskId), loading: "ready", error: null });
-    } catch (err) {
-      if (requestIdRef.current !== requestId) return;
-      setState((prev) => ({
-        data: prev.data,
-        loading: "error",
-        error: err instanceof ApiError ? err.message : resource.errorMessage,
-      }));
+  const load = useCallback(
+    async (background = false) => {
+      const scope = active.current;
+      if (!taskId || scope?.taskId !== taskId || !hasStoredToken()) return;
+      const request = ++scope.request;
+      const current = () => active.current === scope && scope.request === request;
+      // Keep active editors mounted while catching up with another client.
+      if (!background) setState((prev) => ({ ...prev, loading: "loading", error: null }));
+      try {
+        const result = await resource.read(taskId);
+        if (!current()) return;
+        setState({ data: resource.select(result, taskId), loading: "ready", error: null });
+      } catch (err) {
+        if (!current()) return;
+        setState((prev) => ({
+          data: prev.data,
+          loading: "error",
+          error: err instanceof ApiError ? err.message : resource.errorMessage,
+        }));
+        // Retry transient reads at the same stream checkpoint. A later deletion
+        // can already have removed the task by the time we process this event.
+        if (background && !(err instanceof ApiError && err.status === 404)) throw err;
+      }
+    },
+    [taskId, resource],
+  );
+
+  useLayoutEffect(() => {
+    if (!taskId) {
+      setState({ data: resource.empty(), loading: "idle", error: null });
+      return;
     }
-  }, [taskId, resource]);
-
-  useEffect(() => {
-    if (taskId) void load();
-    else setState({ data: resource.empty(), loading: "idle", error: null });
-  }, [taskId, resource, load]);
+    active.current = { taskId, request: 0 };
+    void load();
+    const { changedBy } = resource;
+    const unregisterEvent =
+      changedBy &&
+      registerTaskEventHandler((event, provisional) => {
+        if (!provisional && changedBy(event, taskId)) {
+          return load(true);
+        }
+      });
+    const unregisterResync = registerTaskResyncHandler((resetEpoch) => {
+      if (resetEpoch) setState({ data: resource.empty(), loading: "loading", error: null });
+      return load(true);
+    });
+    return () => {
+      active.current = null;
+      unregisterEvent?.();
+      unregisterResync();
+    };
+  }, [taskId, resource, load, registerTaskEventHandler, registerTaskResyncHandler]);
 
   const { data, loading, error } = state;
-  return { ...data, loading, error, reload: load };
+  const reload = useCallback(() => load(), [load]);
+  return { ...data, loading, error, reload };
 }
 
 const commentsResource: DetailResource<CommentListResponse, { comments: CommentDto[] }> = {
   read: (taskId) => listComments(taskId),
+  changedBy: ({ affected }, taskId) =>
+    Boolean(affected.comment_ids?.length && affected.task_ids?.includes(taskId)),
   select: ({ comments }) => ({ comments }),
   empty: () => ({ comments: [] }),
   errorMessage: "Could not load comments.",
@@ -183,6 +219,17 @@ const relationsResource: DetailResource<
   { blocks: RelationDto[]; blockedBy: RelationDto[] }
 > = {
   read: (taskId) => listRelations(taskId),
+  changedBy: ({ event_type: type, affected, resync }, taskId) => {
+    if (type === "relation.added" || type === "relation.removed") {
+      return affected.task_ids?.includes(taskId) ?? false;
+    }
+    // Cascades name only deleted/restored tasks. The surviving endpoint is
+    // unknown, and a bulk event does not distinguish deletion from other edits.
+    return (
+      resync.tasks &&
+      (type === "task.deleted" || type === "task.bulk" || type === "operation.undone")
+    );
+  },
   select: ({ relations }, taskId) => ({
     blocks: relations.filter((r) => r.from_task_id === taskId),
     blockedBy: relations.filter((r) => r.to_task_id === taskId),

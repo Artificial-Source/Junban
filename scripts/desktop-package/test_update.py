@@ -6,8 +6,30 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from update import RESTART_ACTION, ROOT
+
 
 class UpdateGateTest(unittest.TestCase):
+    def test_recovery_selects_the_restart_only_boot_action(self):
+        # After owner shutdown the startup window can only launch a successor.
+        # Check the exact accessible name used by both installed recovery trials.
+        probe = """
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { JSDOM } = require("jsdom");
+const { getByRole } = require("@testing-library/dom");
+const boot = file => readFileSync("src-tauri/boot/" + file, "utf8");
+const page = new JSDOM(boot("index.html"), { runScripts: "outside-only" }).window;
+page.eval(boot("boot.js"));
+for (const [restart, name] of [[false, "Retry"], [true, process.argv[1]]]) {
+    page.showStartupError("Could not start", restart);
+    const action = getByRole(page.document.body, "button", { name });
+    assert.equal(action.disabled, false);
+    assert.equal(page.document.activeElement, action);
+}
+"""
+        subprocess.run(["node", "-e", probe, RESTART_ACTION], cwd=ROOT, check=True)
+
     def test_unavailable_native_ui_records_reason_and_fails_command(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

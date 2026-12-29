@@ -150,6 +150,7 @@ pub enum WrapperKind {
 /// Typed execution mapping for one catalog entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionMapping {
+    pub kind: ToolKind,
     pub operation_id: &'static str,
     pub method: &'static str,
     pub path_template: &'static str,
@@ -336,6 +337,7 @@ fn execution_mapping(name: &str, meta: &InventoryMeta) -> Option<ExecutionMappin
     let route =
         |operation_id, method, path_template, path_params, query_params, header_idempotency| {
             Some(ExecutionMapping {
+                kind: meta.kind,
                 operation_id,
                 method,
                 path_template,

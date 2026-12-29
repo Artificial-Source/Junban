@@ -421,6 +421,60 @@ async fn empty_created_response_reconciles_once_with_the_original_operation() {
 }
 
 #[tokio::test]
+async fn lost_host_policy_response_does_not_replay_an_unkeyed_replacement() {
+    let root = unique_temp("host-policy-reply");
+    let credential = root.join("agent.token");
+    fs::write(&credential, "fixture-bearer\n").unwrap();
+    let (listener, url) = fake_listener();
+    let server = tokio::spawn(async move {
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        accept_health(&listener).await;
+        for body in ["", "{"] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_http_request(&mut socket).await;
+            assert!(request.starts_with(b"PUT "));
+            assert!(
+                !String::from_utf8_lossy(&request)
+                    .to_ascii_lowercase()
+                    .contains("idempotency-key:")
+            );
+            // The owner committed, then a second operator disabled hosting.
+            // Only the explicit read should follow the lost or malformed reply.
+            write_json_response(&mut socket, body).await;
+            drop(socket);
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let next = read_http_request(&mut socket).await;
+            write_json_response(&mut socket, r#"{"hosts":[],"enabled":false}"#).await;
+            assert!(next.starts_with(b"GET "), "replayed unkeyed host policy");
+        }
+    });
+    let mut session = junban_cli::Session::connect(junban_cli::TargetOptions {
+        server: Some(url),
+        credential_file: Some(credential),
+        profile_dir: root.join("unused-profile"),
+    })
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        let error = session
+            .call_tool(
+                "put_allowed_hosts",
+                json!({"hosts":["temp.invalid"],"enabled":true}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "http_decode_failed");
+        let current = session
+            .call_tool("get_allowed_hosts", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(current.value["enabled"], false);
+    }
+    server.await.unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn busy_refusal_only_describes_the_attempt_that_was_refused() {
     let root = unique_temp("busy-replay");
     let credential = root.join("agent.token");

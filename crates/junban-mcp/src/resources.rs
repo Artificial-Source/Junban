@@ -69,18 +69,16 @@ pub fn parse_resource_uri(uri: &str) -> Result<ResourceTarget, ResourceUriError>
                 if task_id.contains('/') || task_id.is_empty() {
                     return Err(ResourceUriError::Invalid);
                 }
-                validate_uuid(task_id)?;
                 return Ok(ResourceTarget::Task {
-                    task_id: task_id.to_owned(),
+                    task_id: canonical_uuid(task_id)?,
                 });
             }
             if let Some(project_id) = other.strip_prefix("projects/") {
                 if project_id.contains('/') || project_id.is_empty() {
                     return Err(ResourceUriError::Invalid);
                 }
-                validate_uuid(project_id)?;
                 return Ok(ResourceTarget::Project {
-                    project_id: project_id.to_owned(),
+                    project_id: canonical_uuid(project_id)?,
                 });
             }
             Err(ResourceUriError::Invalid)
@@ -88,9 +86,10 @@ pub fn parse_resource_uri(uri: &str) -> Result<ResourceTarget, ResourceUriError>
     }
 }
 
-fn validate_uuid(raw: &str) -> Result<(), ResourceUriError> {
+// Catalog DTOs use canonical UUIDs. The response still echoes the requested URI.
+fn canonical_uuid(raw: &str) -> Result<String, ResourceUriError> {
     Uuid::parse_str(raw)
-        .map(|_| ())
+        .map(|id| id.to_string())
         .map_err(|_| ResourceUriError::Invalid)
 }
 

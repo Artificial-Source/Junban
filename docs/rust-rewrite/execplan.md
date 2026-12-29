@@ -21,7 +21,9 @@ The [investigation ledger](evidence/optimization/reliability/README.md) tracks e
 
 - [x] Run baseline storage and frontend checks, challenge the proposed fixes and isolate build contention. The storage suite passed 432 tests. The baseline frontend run timed out once under compilation load. All 35 panel tests passed on each revision without competing builds at the unchanged timeout.
 - [x] Resolve the four Rust alerts and a yanked transitive release separately. [Draft #132](https://github.com/Artificial-Source/Junban/pull/132) updates the affected Rust lock entries and distribution witnesses at `8fab2fc`. CI supply-chain verification passed there. The paired workload must use identical original lockfiles. Do not attribute a result to the different pins.
-- [ ] Follow up the storage review. Four original reversal regressions passed after the first correction. Retained partial redo and operation ID reuse after expiry still require red and green tests. Resolve the independent exact-reference failure before treating CI as green.
+- [x] Follow up the storage review. [Draft #133](https://github.com/Artificial-Source/Junban/pull/133) at `ee7aa39` protects edits and deletions during reversal, preserves the recurring successor on Undo and removes it on Redo. All eight new cases failed before their respective corrections. All 48 selected tests passed. The database reviewer rechecked both findings.
+- [x] Challenge temporal coverage. At `2f5fafb`, an explicit leap-year sequence and an exact randomized day assertion strengthen the monthly test. The temporary defect survived the original suite, failed the new example and was removed. The restored suite passed 24 tests. The same maintenance branch removes two obsolete lint exceptions at `46cdd36`.
+- [ ] Keep the exact-reference check open. It also failed on starting main. Standalone guest locks and reference signing are owned by #128. Preserve retained artifacts.
 
 Revert each independent change on its own branch if its tests or measurements fail. Do not migrate a profile, change a threshold, or replace an approved screenshot for this work.
 

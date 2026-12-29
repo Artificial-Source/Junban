@@ -28,6 +28,7 @@ B = "0.1.91"
 TITLE = "Installed updater persistence check"
 # Enabled plugin panels can push Settings below the fold; Search stays at the top of the workspace.
 WORKSPACE_MARKER = "Search"
+RESTART_ACTION = "Restart Junban"
 DOWNLOAD_FAILURE = "Download or signature verification failed."
 
 
@@ -117,7 +118,7 @@ def linux_fixtures(directory, offer, key, main):
     if postinst.exists() or not re.fullmatch(r"/usr/bin/[A-Za-z0-9_-]+", str(main)):
         raise RuntimeError("restart-only test cannot safely add a fixture postinst")
     # dpkg really applies signed B. The original process cannot exec the new
-    # binary until the fixture restores its mode; Retry must not fetch B again.
+    # binary until its mode is restored. Restarting must not fetch B again.
     postinst.write_text(f"#!/bin/sh\nset -eu\nchmod 0644 -- '{main}'\n", encoding="utf-8")
     postinst.chmod(0o755)
     command("dpkg-deb", "--build", "--root-owner-group", raw, restart_deb)
@@ -335,7 +336,7 @@ def run_cases(directory, target, bundles, production, result):
                     raise RuntimeError("elevation fixture unexpectedly replaced an installed binary")
                 verify_downloads(feed, "/update", "/artifact")
                 old_pid, instance = owner.pid, owner.instance
-                ui.click(old_pid, "Retry")
+                ui.click(old_pid, RESTART_ACTION)
                 tests["elevation_failure_retry"] = run_successor(owner, ui, instance, old_pid, old, task, dist)
                 verify_downloads(feed, "/update", "/artifact")
             with (Owner(binary, profile, cwd, path=restricted_path) as owner,
@@ -350,7 +351,7 @@ def run_cases(directory, target, bundles, production, result):
                         raise RuntimeError("restart-only fixture did not apply version B")
                 finally:
                     subprocess.run(["sudo", "-n", "chmod", "0755", "--", binary], check=True, timeout=15)
-                ui.click(old_pid, "Retry")
+                ui.click(old_pid, RESTART_ACTION)
                 tests["restart_only_recovery"] = run_successor(owner, ui, instance, old_pid, new, task, dist)
                 verify_downloads(feed, "/update", "/artifact")
 

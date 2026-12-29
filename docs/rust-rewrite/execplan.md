@@ -17,6 +17,8 @@ The starting revision is `864593b9cb5b6b01b3e611a6b0686f5ecd4dc583`. This work b
 - [ ] Profile the SQLite operations that dominate everyday workflows. Compare clean optimized builds on identical light, heavy and extreme inputs with five alternating pairs. Report failures separately. Only the original systemd protocol can clear the 24/32 MiB hosted gate.
 - [ ] Validate the combined revision against CI, browser, recovery and cross-surface checks. Record independent review, sanitized observations and remaining gaps before deciding which changes to retain.
 
+The [investigation ledger](evidence/optimization/reliability/README.md) tracks evidence and remaining checks. [Draft #131](https://github.com/Artificial-Source/Junban/pull/131) contains the independently reviewed follower and task detail corrections (`48bb1f9`, `a34857b`). Browser verification remains open. The initial SQLite differential checks agreed for all 2,056 page comparisons and 24 event byte totals.
+
 Revert each independent change on its own branch if its tests or measurements fail. Do not migrate a profile, change a threshold, or replace an approved screenshot for this work.
 
 ## Purpose and user-visible outcome

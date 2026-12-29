@@ -487,10 +487,12 @@ pub(crate) fn cleanup_expired_receipts(
     Ok(())
 }
 
+// SQLite can read the byte count from each record header without loading
+// overflow pages for large event payloads on every committed mutation.
 pub(crate) fn retained_event_bytes(connection: &Connection) -> Result<i64, RepositoryError> {
     connection
         .query_row(
-            "SELECT COALESCE(SUM(LENGTH(CAST(event_json AS BLOB))), 0) FROM events",
+            "SELECT COALESCE(SUM(octet_length(event_json)), 0) FROM events",
             [],
             |row| row.get(0),
         )

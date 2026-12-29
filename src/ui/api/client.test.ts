@@ -1097,6 +1097,36 @@ describe("event stream lifecycle", () => {
       expect(applied).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "1" }));
     });
 
+    it("announces the first successful follower page of each epoch exactly once", async () => {
+      const original = "11111111-1111-4111-8111-111111111111";
+      const restored = "22222222-2222-4222-8222-222222222222";
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(syncStateResponse(8, original))
+        .mockResolvedValueOnce(new Response("", { headers }))
+        .mockResolvedValueOnce(new Response(null, { status: 409 }))
+        .mockResolvedValueOnce(syncStateResponse(0, restored))
+        .mockResolvedValueOnce(new Response(frame, { headers }))
+        .mockResolvedValueOnce(new Response("", { headers }));
+      vi.stubGlobal("fetch", fetch);
+      let epoch = "";
+      const opened: string[] = [];
+      const reconnect = vi.fn();
+      const terminal = vi.fn();
+      stop = subscribeToEvents(vi.fn(), reconnect, terminal, 8, vi.fn(), {
+        onEpoch: (next) => {
+          epoch = next;
+        },
+        onConnected: () => opened.push(epoch),
+      });
+
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(fetch.mock.calls[5]?.[0]).toContain(`event_epoch=${restored}&since=1`);
+      expect(terminal).not.toHaveBeenCalled();
+      expect(reconnect).not.toHaveBeenCalled();
+      expect(opened).toEqual([original, restored]);
+    });
+
     it("keeps following the resampled epoch after the next header wait times out", async () => {
       const epoch = "22222222-2222-4222-8222-222222222222";
       const fetch = vi

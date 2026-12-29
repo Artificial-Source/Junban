@@ -1,6 +1,6 @@
 //! Task create/patch/status/delete/move/reorder/bulk operations.
 
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use junban_app::{
@@ -21,11 +21,9 @@ use crate::helpers::{
     apply_patch, diff_task_fields, map_transition, validate_task_refs, validation,
 };
 use crate::ops_types::{
-    Inverse, PostImage, TaskClosure, post_from_tasks, restore_tasks_inverse, status_name, undo_pair,
+    Inverse, PostImage, TaskClosure, restore_tasks_inverse, status_name, undo_pair,
 };
-use crate::reminder_ops::{
-    load_reminder_snapshot, post_with_reminders, reminders_into_post, sync_task_reminder_intent,
-};
+use crate::reminder_ops::{load_reminder_snapshot, post_with_reminders, sync_task_reminder_intent};
 use crate::rows::{
     collect_descendants, delete_task_row, ensure_tags_exist, field_activity, insert_new_task,
     load_comments_for_tasks, load_relations_touching, load_task, load_task_activity_for_tasks,
@@ -34,7 +32,7 @@ use crate::rows::{
 };
 use crate::timeblock_ops::{detach_planning_links_for_tasks, load_planning_links_for_tasks};
 use crate::tx::{MutationEffect, canonical_json, mutate};
-use crate::undo_ops::{apply_inverse, validate_inverse_post_image};
+use crate::undo_ops::{apply_inverse, capture_task_post, validate_inverse_post_image};
 
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -593,23 +591,39 @@ fn expand_complete_targets(
 
 fn load_completion_material(
     tx: &Connection,
-    completion_operation_id: OperationId,
+    source: &Task,
 ) -> Result<Option<(Inverse, PostImage)>, RepositoryError> {
+    let Some(completion_op) = source.completion_operation_id else {
+        return Ok(None);
+    };
+    // An expired ID can name a new operation, even an Undo that restored
+    // this same source and now has its own ReverseCompletion inverse.
     let row = tx
-        .query_row(
+        .prepare_cached(
             "SELECT u.inverse_json, u.post_image_json
              FROM operation_undo u
              JOIN operation_receipts r ON r.operation_id = u.source_operation_id
-             WHERE u.source_operation_id = ?1",
-            [completion_operation_id.to_string()],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+             WHERE u.source_operation_id = ?1
+               AND (json_extract(r.request_json, '$.op') = 'complete_task'
+                    OR (json_extract(r.request_json, '$.op') = 'bulk_tasks'
+                        AND json_extract(r.request_json, '$.action.action') = 'complete'))",
         )
+        .and_then(|mut statement| {
+            statement.query_row([completion_op.to_string()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+        })
         .optional()
         .map_err(storage_error)?;
     let Some((inverse_json, post_json)) = row else {
         return Ok(None);
     };
     let inverse: Inverse = serde_json::from_str(&inverse_json).map_err(storage_error)?;
+    if !matches!(&inverse, Inverse::ReverseCompletion { sources, .. }
+        if sources.iter().any(|task| task.id == source.id))
+    {
+        return Ok(None);
+    }
     let post: PostImage = serde_json::from_str(&post_json).map_err(storage_error)?;
     Ok(Some((inverse, post)))
 }
@@ -751,35 +765,14 @@ pub(crate) fn uncomplete_task(
         }
 
         // Prefer exact receipt-backed reversal of the owning completion operation.
-        if let Some(completion_op) = source.completion_operation_id
-            && let Some((inverse, post)) = load_completion_material(tx, completion_op)?
-        {
+        if let Some((inverse, post)) = load_completion_material(tx, &source)? {
             match validate_inverse_post_image(tx, &inverse, &post) {
                 Ok(()) => {
                     let applied = apply_inverse(tx, &inverse, now, revision, op)?;
                     // Capture redo material: completed post-image must be restorable.
-                    let redo_tasks: Vec<Task> = post.tasks.values().cloned().collect();
-                    let redo_reminders: Vec<_> = post.reminders.values().cloned().collect();
-                    let mut uncomplete_post = PostImage {
-                        absent_task_ids: match &inverse {
-                            Inverse::ReverseCompletion { generated_ids, .. } => {
-                                generated_ids.clone()
-                            }
-                            _ => Vec::new(),
-                        },
-                        ..PostImage::default()
-                    };
-                    for task_id in &applied.affected.task_ids {
-                        if let Ok(task) = load_task(tx, *task_id) {
-                            uncomplete_post
-                                .orders
-                                .insert(task.id.to_string(), task.sort_order.get());
-                            uncomplete_post.tasks.insert(task.id.to_string(), task);
-                        }
-                    }
-                    let current_reminders =
-                        load_reminder_snapshot(tx, &applied.affected.task_ids, now)?;
-                    reminders_into_post(&mut uncomplete_post, current_reminders);
+                    let redo_tasks = post.tasks.into_values().collect();
+                    let redo_reminders = post.reminders.into_values().collect();
+                    let uncomplete_post = capture_task_post(tx, &applied.affected.task_ids, now)?;
                     let undo = undo_pair(
                         &restore_tasks_inverse(redo_tasks, redo_reminders),
                         &uncomplete_post,
@@ -1598,54 +1591,48 @@ pub(crate) fn bulk_tasks(
         }
 
         if matches!(action, BulkAction::Uncomplete) {
-            // Exact reversals are grouped by completion operation; expired operations
-            // no longer own a group reversal, so reopen every selected source separately.
-            let mut seen_ops: HashMap<OperationId, bool> = HashMap::new();
-            let mut source_only_ids = Vec::new();
+            // Group by the sources a verified receipt owns. A reused operation
+            // ID alone cannot group a current completion with an expired one.
+            let mut grouped = HashSet::new();
+            let mut source_only = Vec::new();
+            let mut expanded = task_ids.iter().copied().collect::<HashSet<_>>();
             let mut materials = Vec::new();
             for task_id in &task_ids {
+                if grouped.contains(task_id) {
+                    continue;
+                }
                 let task = load_task(tx, *task_id)?;
                 if task.status != TaskStatus::Completed {
                     return Err(RepositoryError::Conflict);
                 }
-                let Some(completion_op) = task.completion_operation_id else {
-                    source_only_ids.push(*task_id);
+                let Some((inverse, post)) = load_completion_material(tx, &task)? else {
+                    source_only.push(task);
                     continue;
                 };
-                match seen_ops.entry(completion_op) {
-                    Entry::Occupied(entry) => {
-                        if !*entry.get() {
-                            source_only_ids.push(*task_id);
-                        }
-                    }
-                    Entry::Vacant(entry) => {
-                        let material = load_completion_material(tx, completion_op)?;
-                        entry.insert(material.is_some());
-                        if let Some((inverse, post)) = material {
-                            validate_inverse_post_image(tx, &inverse, &post)?;
-                            materials.push((inverse, post));
-                        } else {
-                            source_only_ids.push(*task_id);
-                        }
-                    }
+                // Count the entire group, including successors, before writing.
+                expanded.extend(post.tasks.values().map(|task| task.id));
+                if expanded.len() > MAX_BULK_IDS {
+                    return Err(RepositoryError::OperationTooLarge);
                 }
+                validate_inverse_post_image(tx, &inverse, &post)?;
+                grouped.extend(
+                    post.tasks
+                        .values()
+                        .filter(|task| task.status == TaskStatus::Completed)
+                        .map(|task| task.id),
+                );
+                materials.push((inverse, post));
             }
 
-            let mut before_tasks = Vec::new();
-            let mut after_tasks = Vec::new();
             let mut activity = Vec::new();
             let mut affected = Vec::new();
             let mut seq = 0u32;
             let mut redo_tasks = Vec::new();
             let mut redo_reminders = Vec::new();
-            let mut absent_generated = Vec::new();
 
             for (inverse, post) in materials {
-                redo_tasks.extend(post.tasks.values().cloned());
-                redo_reminders.extend(post.reminders.values().cloned());
-                if let Inverse::ReverseCompletion { generated_ids, .. } = &inverse {
-                    absent_generated.extend(generated_ids.iter().copied());
-                }
+                redo_tasks.extend(post.tasks.into_values());
+                redo_reminders.extend(post.reminders.into_values());
                 let applied = apply_inverse(tx, &inverse, now, revision, op)?;
                 // Re-sequence activity entries into this bulk operation.
                 for mut entry in applied.activity {
@@ -1658,8 +1645,7 @@ pub(crate) fn bulk_tasks(
                 affected.extend(applied.affected.task_ids);
             }
 
-            for task_id in source_only_ids {
-                let before = load_task(tx, task_id)?;
+            for before in source_only {
                 let mut after = before.clone();
                 after.try_uncomplete(now).map_err(map_transition)?;
                 after.completion_operation_id = None;
@@ -1669,23 +1655,15 @@ pub(crate) fn bulk_tasks(
                 let diffs = diff_task_fields(&before, &after, revision, op, now, seq);
                 seq = seq.saturating_add(u32::try_from(diffs.len()).unwrap_or(0));
                 activity.extend(diffs);
-                before_tasks.push(before);
-                after_tasks.push(after);
-                affected.push(task_id);
+                affected.push(before.id);
+                redo_reminders.extend(load_reminder_snapshot(tx, &[before.id], now)?);
+                redo_tasks.push(before);
             }
 
-            // Undo restores exact completed post-images plus source-only befores.
-            redo_tasks.extend(before_tasks.iter().cloned());
-            for task in &before_tasks {
-                redo_reminders.extend(load_reminder_snapshot(tx, &[task.id], now)?);
-            }
-            let mut post = post_from_tasks(after_tasks);
-            post.absent_task_ids = absent_generated;
-            let current_reminders = load_reminder_snapshot(tx, &affected, now)?;
-            reminders_into_post(&mut post, current_reminders);
-            let undo = undo_pair(&restore_tasks_inverse(redo_tasks, redo_reminders), &post)?;
             affected.sort_by_key(|id| id.as_uuid());
             affected.dedup();
+            let post = capture_task_post(tx, &affected, now)?;
+            let undo = undo_pair(&restore_tasks_inverse(redo_tasks, redo_reminders), &post)?;
             return Ok(MutationEffect {
                 event_type: EventType::new(EventType::TASK_BULK),
                 primary: None,

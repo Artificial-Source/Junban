@@ -225,6 +225,25 @@ pub(crate) fn validate_inverse_post_image(
     inverse: &Inverse,
     post: &PostImage,
 ) -> Result<(), RepositoryError> {
+    // Older uncompletions could omit sources from the post-image or
+    // leave a redo inverse covering only one side of a recurring change.
+    match inverse {
+        Inverse::RestoreTasks { tasks, .. }
+            if tasks.len() != post.tasks.len() + post.absent_task_ids.len()
+                || tasks.iter().any(|task| {
+                    !post.tasks.contains_key(&task.id.to_string())
+                        && !post.absent_task_ids.contains(&task.id)
+                }) =>
+        {
+            return Err(RepositoryError::Conflict);
+        }
+        Inverse::DeleteTasks { task_ids }
+            if task_ids.len() != post.tasks.len() || !post.absent_task_ids.is_empty() =>
+        {
+            return Err(RepositoryError::Conflict);
+        }
+        _ => {}
+    }
     for id in &post.absent_task_ids {
         if task_exists(tx, *id)? {
             return Err(RepositoryError::Conflict);
@@ -1012,23 +1031,34 @@ pub(crate) fn apply_inverse(
     }
 }
 
+/// Capture all rows touched by a reversal, including deleted successors.
+pub(crate) fn capture_task_post(
+    tx: &Connection,
+    task_ids: &[TaskId],
+    now: Timestamp,
+) -> Result<PostImage, RepositoryError> {
+    let mut post = PostImage::default();
+    for id in task_ids {
+        match load_task(tx, *id) {
+            Ok(task) => {
+                post.orders.insert(id.to_string(), task.sort_order.get());
+                post.tasks.insert(id.to_string(), task);
+            }
+            Err(RepositoryError::NotFound) => post.absent_task_ids.push(*id),
+            Err(error) => return Err(error),
+        }
+    }
+    reminders_into_post(&mut post, load_reminder_snapshot(tx, task_ids, now)?);
+    Ok(post)
+}
+
 fn capture_redo_post(
     tx: &rusqlite::Connection,
     affected: &AffectedIds,
     inverse: &Inverse,
     now: Timestamp,
 ) -> Result<PostImage, RepositoryError> {
-    let mut redo_post = PostImage::default();
-    for id in &affected.task_ids {
-        if let Ok(task) = load_task(tx, *id) {
-            redo_post
-                .orders
-                .insert(task.id.to_string(), task.sort_order.get());
-            redo_post.tasks.insert(task.id.to_string(), task);
-        } else {
-            redo_post.absent_task_ids.push(*id);
-        }
-    }
+    let mut redo_post = capture_task_post(tx, &affected.task_ids, now)?;
     for id in &affected.project_ids {
         if let Ok(project) = load_project(tx, *id) {
             redo_post.projects.insert(project.id.to_string(), project);
@@ -1050,8 +1080,6 @@ fn capture_redo_post(
             redo_post.absent_comment_ids.push(*id);
         }
     }
-    let reminders = load_reminder_snapshot(tx, &affected.task_ids, now)?;
-    reminders_into_post(&mut redo_post, reminders);
     for id in &affected.time_slot_ids {
         if let Ok(slot) = load_time_slot(tx, *id) {
             redo_post.time_slots.insert(
@@ -1145,28 +1173,26 @@ fn redo_inverse_for(
         Inverse::RestoreClosure { .. } => Inverse::DeleteTasks {
             task_ids: affected.task_ids.clone(),
         },
-        Inverse::RestoreTasks { .. } => {
-            // Undoing a delete-redo restore must re-delete; post holds absent tasks.
-            if post.tasks.is_empty() && !post.absent_task_ids.is_empty() {
+        Inverse::RestoreTasks { .. } if !post.absent_task_ids.is_empty() => {
+            if post.tasks.is_empty() {
+                // Redo a deletion.
                 Inverse::DeleteTasks {
                     task_ids: post.absent_task_ids.clone(),
                 }
             } else {
-                restore_tasks_inverse(
-                    post.tasks.values().cloned().collect(),
-                    post.reminders.values().cloned().collect(),
-                )
+                // Redo an uncompletion: reopen the sources and remove only the
+                // successors restored by Undo, with the usual reference checks.
+                Inverse::ReverseCompletion {
+                    sources: post.tasks.values().cloned().collect(),
+                    generated_ids: post.absent_task_ids.clone(),
+                    source_reminders: post.reminders.values().cloned().collect(),
+                }
             }
         }
-        Inverse::ReverseCompletion { generated_ids, .. } => {
-            // Undo of reverse-completion re-applies the completed post-image (sources +
-            // generated children). Generated IDs that are absent are reinserted from post.
-            let _ = generated_ids;
-            restore_tasks_inverse(
-                post.tasks.values().cloned().collect(),
-                post.reminders.values().cloned().collect(),
-            )
-        }
+        Inverse::RestoreTasks { .. } | Inverse::ReverseCompletion { .. } => restore_tasks_inverse(
+            post.tasks.values().cloned().collect(),
+            post.reminders.values().cloned().collect(),
+        ),
         Inverse::RestoreOrders { .. } => Inverse::RestoreOrders {
             orders: post
                 .orders

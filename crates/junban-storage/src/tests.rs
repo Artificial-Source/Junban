@@ -4727,6 +4727,377 @@ async fn p3_final_013_uncomplete_rejects_generated_slot_membership_atomically() 
 }
 
 #[tokio::test]
+async fn bulk_uncomplete_bounds_the_expanded_groups_before_changing_any_task() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let mut group = Vec::new();
+    for index in 0..MAX_BULK_IDS {
+        group.push(
+            create_simple(&repo, &format!("member {index}"))
+                .await
+                .task()
+                .unwrap()
+                .id,
+        );
+    }
+    let other = create_simple(&repo, "separate").await.task().unwrap().id;
+    repo.bulk_tasks(
+        operation(),
+        group.clone(),
+        BulkAction::Complete,
+        now(),
+        temporal(),
+    )
+    .await
+    .unwrap();
+    repo.complete_task(operation(), other, now(), temporal())
+        .await
+        .unwrap();
+
+    let before = repo.diagnostics().await.unwrap().revision;
+    let result = repo
+        .bulk_tasks(
+            operation(),
+            vec![other, group[0]],
+            BulkAction::Uncomplete,
+            now(),
+            temporal(),
+        )
+        .await;
+    assert!(matches!(result, Err(RepositoryError::OperationTooLarge)));
+    assert_eq!(repo.diagnostics().await.unwrap().revision, before);
+    for id in [other, group[0]] {
+        assert_eq!(
+            repo.get_task(id).await.unwrap().status,
+            TaskStatus::Completed
+        );
+    }
+
+    // Two selected members still reverse their group only once, exactly at the cap.
+    let reopened = repo
+        .bulk_tasks(
+            operation(),
+            vec![group[0], group[1]],
+            BulkAction::Uncomplete,
+            now(),
+            temporal(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reopened.event.affected.task_ids.len(), MAX_BULK_IDS);
+    assert_eq!(
+        repo.get_task(other).await.unwrap().status,
+        TaskStatus::Completed
+    );
+}
+
+#[tokio::test]
+async fn bulk_uncomplete_undo_protects_edits_and_deletions_across_the_completion_group() {
+    let directory = TestDir::new();
+    let uncomplete = operation();
+    let (selected, other) = {
+        let owner = ProfileOwner::open(&directory.0).unwrap();
+        let repo = owner.repository();
+        let selected = create_draft(&repo, draft("Selected")).await;
+        let other = create_draft(&repo, draft("Also completed")).await;
+        repo.bulk_tasks(
+            operation(),
+            vec![selected, other],
+            BulkAction::Complete,
+            now(),
+            temporal(),
+        )
+        .await
+        .unwrap();
+        // Selecting one member reverses the entire original completion.
+        repo.bulk_tasks(
+            uncomplete,
+            vec![selected],
+            BulkAction::Uncomplete,
+            now(),
+            temporal(),
+        )
+        .await
+        .unwrap();
+        (selected, other)
+    };
+
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let writer = owner.repository();
+    let pending = repo.get_task(selected).await.unwrap();
+    assert_eq!(pending.status, TaskStatus::Pending);
+    assert_eq!(
+        repo.get_task(other).await.unwrap().status,
+        TaskStatus::Pending
+    );
+    writer
+        .patch_task(
+            operation(),
+            other,
+            TaskPatch {
+                title: Some(TaskTitle::new("Newer edit").unwrap()),
+                ..TaskPatch::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    let edited = repo.get_task(other).await.unwrap();
+    assert_eq!(
+        repo.undo(uncomplete, operation(), now()).await,
+        Err(RepositoryError::Conflict)
+    );
+    assert_eq!(repo.get_task(other).await.unwrap(), edited);
+    assert_eq!(repo.get_task(selected).await.unwrap(), pending);
+
+    writer.delete_task(operation(), other, now()).await.unwrap();
+    let revision = repo.diagnostics().await.unwrap().revision;
+    assert_eq!(
+        repo.undo(uncomplete, operation(), now()).await,
+        Err(RepositoryError::Conflict)
+    );
+    assert_eq!(repo.diagnostics().await.unwrap().revision, revision);
+    assert_eq!(repo.get_task(other).await, Err(RepositoryError::NotFound));
+    assert_eq!(repo.get_task(selected).await.unwrap(), pending);
+}
+
+#[tokio::test]
+async fn bulk_uncomplete_undo_fails_closed_on_legacy_missing_source_images() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let id = create_draft(&repo, draft("Older receipt")).await;
+    repo.complete_task(operation(), id, now(), temporal())
+        .await
+        .unwrap();
+    let uncomplete = operation();
+    repo.bulk_tasks(
+        uncomplete,
+        vec![id],
+        BulkAction::Uncomplete,
+        now(),
+        temporal(),
+    )
+    .await
+    .unwrap();
+    let pending = repo.get_task(id).await.unwrap();
+    // Older bulk receipts omitted all exact sources from both maps.
+    repo.execute_batch(format!(
+        "UPDATE operation_undo SET post_image_json = json_remove(post_image_json, '$.tasks', '$.orders')
+         WHERE source_operation_id = '{uncomplete}'"
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        repo.undo(uncomplete, operation(), now()).await,
+        Err(RepositoryError::Conflict)
+    );
+    assert_eq!(repo.get_task(id).await.unwrap(), pending);
+}
+
+#[tokio::test]
+async fn bulk_uncomplete_undo_redo_restores_sources_and_removes_the_same_successor() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let (_, source, generated) = completed_recurrence(&repo, "Daily").await;
+    let uncomplete = operation();
+    repo.bulk_tasks(
+        uncomplete,
+        vec![source],
+        BulkAction::Uncomplete,
+        now(),
+        temporal(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        repo.get_task(generated).await,
+        Err(RepositoryError::NotFound)
+    );
+    let undo = operation();
+    repo.undo(uncomplete, undo, now()).await.unwrap();
+    assert_eq!(
+        repo.get_task(source).await.unwrap().status,
+        TaskStatus::Completed
+    );
+    assert_eq!(find_generated(&repo, source).await.unwrap().id, generated);
+
+    repo.undo(undo, operation(), now()).await.unwrap();
+    assert_eq!(
+        repo.get_task(source).await.unwrap().status,
+        TaskStatus::Pending
+    );
+    assert_eq!(
+        repo.get_task(generated).await,
+        Err(RepositoryError::NotFound)
+    );
+}
+
+#[tokio::test]
+async fn bulk_uncomplete_redo_rejects_legacy_partial_inverses() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let (_, source, generated) = completed_recurrence(&repo, "Daily").await;
+    let uncomplete = operation();
+    repo.bulk_tasks(
+        uncomplete,
+        vec![source],
+        BulkAction::Uncomplete,
+        now(),
+        temporal(),
+    )
+    .await
+    .unwrap();
+    let pending = repo.get_task(source).await.unwrap();
+    let undo = operation();
+    repo.undo(uncomplete, undo, now()).await.unwrap();
+    let completed = repo.get_task(source).await.unwrap();
+    let successor = repo.get_task(generated).await.unwrap();
+
+    // An old redo could delete just the successor, or reopen just the source.
+    for partial in [
+        serde_json::json!({"kind":"delete_tasks","task_ids":[generated]}),
+        serde_json::json!({"kind":"restore_tasks","tasks":[pending]}),
+    ] {
+        repo.execute_batch(format!(
+            "UPDATE operation_undo SET inverse_json = '{partial}' WHERE source_operation_id = '{undo}'"
+        ))
+        .await
+        .unwrap();
+        assert_eq!(
+            repo.undo(undo, operation(), now()).await,
+            Err(RepositoryError::Conflict)
+        );
+        assert_eq!(repo.get_task(source).await.unwrap(), completed);
+        assert_eq!(repo.get_task(generated).await.unwrap(), successor);
+    }
+}
+
+#[tokio::test]
+async fn uncomplete_does_not_undo_an_unrelated_create_with_a_reused_id() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let (expired, source, generated) = completed_recurrence(&repo, "Old").await;
+    let later = now().checked_add((31 * 24).hours()).unwrap();
+    let other = TaskId::new();
+    repo.create_task(expired, other, draft("Unrelated"), later)
+        .await
+        .unwrap();
+    let created = repo.get_task(other).await.unwrap();
+    let result = repo
+        .uncomplete_task(operation(), source, later, temporal())
+        .await
+        .unwrap();
+    assert_eq!(
+        result.uncomplete_outcome,
+        Some(UncompleteOutcome::SourceOnly)
+    );
+    assert_eq!(
+        repo.get_task(source).await.unwrap().status,
+        TaskStatus::Pending
+    );
+    assert_eq!(repo.get_task(other).await.unwrap(), created);
+    assert_eq!(find_generated(&repo, source).await.unwrap().id, generated);
+}
+
+#[tokio::test]
+async fn bulk_uncomplete_distinguishes_expired_and_current_groups_sharing_an_id() {
+    for old_first in [false, true] {
+        let directory = TestDir::new();
+        let owner = ProfileOwner::open(&directory.0).unwrap();
+        let repo = owner.repository();
+        let (shared, old, old_child) = completed_recurrence(&repo, "Old").await;
+        let current = create_draft(
+            &repo,
+            recurring_draft("Current", "daily", Some("2026-08-28")),
+        )
+        .await;
+        let later = now().checked_add((31 * 24).hours()).unwrap();
+        let clock = || TemporalContext::new("2026-08-28".parse().unwrap(), TimeZone::UTC);
+        repo.complete_task(shared, current, later, clock())
+            .await
+            .unwrap();
+        let current_child = find_generated(&repo, current).await.unwrap().id;
+        let selected = if old_first {
+            vec![old, current]
+        } else {
+            vec![current, old]
+        };
+        repo.bulk_tasks(
+            operation(),
+            selected,
+            BulkAction::Uncomplete,
+            later,
+            clock(),
+        )
+        .await
+        .unwrap();
+        for id in [old, current] {
+            assert_eq!(repo.get_task(id).await.unwrap().status, TaskStatus::Pending);
+        }
+        assert_eq!(find_generated(&repo, old).await.unwrap().id, old_child);
+        assert_eq!(
+            repo.get_task(current_child).await,
+            Err(RepositoryError::NotFound)
+        );
+    }
+}
+
+#[tokio::test]
+async fn uncomplete_does_not_treat_a_reused_id_on_undo_as_a_completion() {
+    let directory = TestDir::new();
+    let owner = ProfileOwner::open(&directory.0).unwrap();
+    let repo = owner.repository();
+    let (expired, old, _) = completed_recurrence(&repo, "Old").await;
+    let current = create_draft(
+        &repo,
+        recurring_draft("Current", "daily", Some("2026-08-28")),
+    )
+    .await;
+    let later = now().checked_add((31 * 24).hours()).unwrap();
+    let clock = || TemporalContext::new("2026-08-28".parse().unwrap(), TimeZone::UTC);
+    repo.complete_task(operation(), current, later, clock())
+        .await
+        .unwrap();
+    let current_child = find_generated(&repo, current).await.unwrap().id;
+    let uncomplete = operation();
+    repo.bulk_tasks(
+        uncomplete,
+        vec![old, current],
+        BulkAction::Uncomplete,
+        later,
+        clock(),
+    )
+    .await
+    .unwrap();
+    // Undo has a ReverseCompletion inverse too, but never owns the old completion.
+    repo.undo(uncomplete, expired, later).await.unwrap();
+    let before = repo.get_task(current).await.unwrap();
+    let result = repo
+        .uncomplete_task(operation(), old, later, clock())
+        .await
+        .unwrap();
+    assert_eq!(
+        result.uncomplete_outcome,
+        Some(UncompleteOutcome::SourceOnly)
+    );
+    assert_eq!(
+        repo.get_task(old).await.unwrap().status,
+        TaskStatus::Pending
+    );
+    assert_eq!(repo.get_task(current).await.unwrap(), before);
+    assert_eq!(
+        find_generated(&repo, current).await.unwrap().id,
+        current_child
+    );
+}
+
+#[tokio::test]
 async fn p3_final_013_bulk_uncomplete_conflict_leaves_all_recurrences_unchanged() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();

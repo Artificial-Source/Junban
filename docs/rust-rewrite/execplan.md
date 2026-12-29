@@ -8,6 +8,17 @@ This ExecPlan is the live authority for rebuilding Junban around a Rust applicat
 
 Two review corrections sit above the measured candidate: [slow-link followers](evidence/optimization/event-stream/review.md#verified-browser-outcomes) retry an interrupted read without discarding a successful reset, and [Voice settings](../../docs/ai-and-voice.md#local-speech-models-browser) reclaim retired offline downloads. Neither changes a release gate or the measured candidate's identity.
 
+### Reliability and measurement follow-up on `864593b`
+
+The starting revision is `864593b9cb5b6b01b3e611a6b0686f5ecd4dc583`. This work belongs to the active measurement campaign. Phases 8–10, the physical-session evidence, the existing performance holds and release approval remain open. PRs #57, #62, #92, #95, #128 and #130 are independent.
+
+- [x] Pin the owner, renderer and tools together. Use separate worktrees for each change, and keep one untouched checkout for baseline tests, release builds and stopped synthetic profiles.
+- [ ] Reproduce and challenge bulk reversal, empty receipt and stream reset failures. Require failing regression tests before correction. Keep the same authority, public contracts, UI and release graph.
+- [ ] Profile the SQLite operations that dominate everyday workflows. Compare clean optimized builds on identical light, heavy and extreme inputs with five alternating pairs. Report failures separately. Only the original systemd protocol can clear the 24/32 MiB hosted gate.
+- [ ] Validate the combined revision against CI, browser, recovery and cross-surface checks. Record independent review, sanitized observations and remaining gaps before deciding which changes to retain.
+
+Revert each independent change on its own branch if its tests or measurements fail. Do not migrate a profile, change a threshold, or replace an approved screenshot for this work.
+
 ## Purpose and user-visible outcome
 
 Junban will remain the same local-first task manager visually and functionally, but its shipped runtime will no longer depend on Node.js. The primary result is a small, fast native Rust server for Tailnet/web use. The same Rust domain and storage authority will also power the Tauri desktop app, native CLI, MCP server, AI orchestration, reminders, backup/restore, and portable plugin host.

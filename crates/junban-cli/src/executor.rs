@@ -18,8 +18,8 @@ use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::catalog::{
-    BodyMode, ExecutionMapping, ResponseMode, WrapperKind, empty_success_value, named_execution,
-    wrappers,
+    BodyMode, ExecutionMapping, ResponseMode, ToolKind, WrapperKind, empty_success_value,
+    named_execution, wrappers,
 };
 use crate::error::CliError;
 use crate::session::Session;
@@ -27,6 +27,7 @@ use crate::session::Session;
 /// Planned HTTP exchange produced from a catalog tool + JSON input.
 #[derive(Debug, Clone)]
 pub struct RequestPlan {
+    pub kind: ToolKind,
     pub method: Method,
     pub path: String,
     pub query: Vec<(String, String)>,
@@ -264,6 +265,13 @@ fn regular_output(metadata: &cap_std::fs::Metadata) -> bool {
 }
 
 impl RequestPlan {
+    // A replacement PUT can overwrite an intervening edit even when the same
+    // request is idempotent. Parse and preview POSTs are read-only, while
+    // downloads classified as mutations only write on the local machine.
+    fn can_reconcile(&self) -> bool {
+        self.operation_id.is_some() || self.method.is_safe() || self.kind == ToolKind::Read
+    }
+
     /// Replace ambient CLI output authority with a directory capability before dispatch.
     pub fn confine_download(
         &mut self,
@@ -485,6 +493,7 @@ pub fn plan_tool_call(execution: &ExecutionMapping, input: Value) -> Result<Requ
     })?;
 
     Ok(RequestPlan {
+        kind: execution.kind,
         method,
         path,
         query,
@@ -585,6 +594,9 @@ impl Session {
                 Err(PlanFailure::Ambiguous(error)) => {
                     if plan.never_retry {
                         return Err(restore_outcome_unknown());
+                    }
+                    if !plan.can_reconcile() {
+                        return Err(error);
                     }
                     if first_ambiguous.is_some() {
                         if plan.post_success.is_some() {
@@ -724,7 +736,7 @@ impl Session {
                         .ok_or_else(|| PlanFailure::Ambiguous(token_rotation_outcome_unknown()))?;
                     finalize_token_rotation(path, token).map_err(PlanFailure::Local)?;
                     json!({"token_path": path.display().to_string()})
-                } else if empty || bytes.is_empty() {
+                } else if empty {
                     empty_success_value()
                 } else {
                     decode_response_json(&bytes)?
@@ -1336,6 +1348,16 @@ mod tests {
         assert!(plan.query.iter().any(|(k, v)| k == "limit" && v == "10"));
         assert!(matches!(plan.body, RequestBody::None));
         assert!(plan.operation_id.is_none());
+    }
+
+    #[test]
+    fn unkeyed_post_reads_can_reconcile_but_policy_writes_cannot() {
+        for (name, expected) in [("parse_quick_entry", true), ("put_allowed_hosts", false)] {
+            let plan = plan_tool_call(&named_execution(name).unwrap(), json!({})).unwrap();
+            assert!(plan.operation_id.is_none());
+            assert!(!plan.method.is_safe());
+            assert_eq!(plan.can_reconcile(), expected, "{name}");
+        }
     }
 
     #[test]

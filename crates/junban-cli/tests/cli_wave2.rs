@@ -100,6 +100,17 @@ async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Vec<u8> {
     request
 }
 
+fn idempotency_key(request: &[u8]) -> String {
+    String::from_utf8_lossy(request)
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("idempotency-key"))
+        .expect("a mutation must carry its operation ID")
+        .1
+        .trim()
+        .to_owned()
+}
+
 async fn write_json_response(socket: &mut tokio::net::TcpStream, body: &str) {
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -354,6 +365,116 @@ fn replan_delete_requires_confirmation_but_move_does_not() {
 }
 
 #[tokio::test]
+async fn empty_created_response_reconciles_once_with_the_original_operation() {
+    let root = unique_temp("empty-created");
+    let credential = root.join("agent.token");
+    fs::write(&credential, "fixture-bearer\n").unwrap();
+    let (listener, url) = fake_listener();
+    let server = tokio::spawn(async move {
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        accept_health(&listener).await;
+        for replay_succeeds in [true, false] {
+            let mut keys = Vec::new();
+            for attempt in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read_http_request(&mut socket).await;
+                assert!(request.starts_with(b"POST /api/v1/tasks "));
+                keys.push(idempotency_key(&request));
+                // EOF immediately after the headers of a close-delimited response
+                // is a clean HTTP end, but it does not supply the promised receipt.
+                let body = if attempt == 1 && replay_succeeds {
+                    json!({"event": {"operation_id": keys[0], "revision": 1}}).to_string()
+                } else {
+                    String::new()
+                };
+                let response = format!(
+                    "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}"
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            assert_eq!(keys[0], keys[1], "retry must reuse the operation ID");
+        }
+    });
+    let mut session = junban_cli::Session::connect(junban_cli::TargetOptions {
+        server: Some(url),
+        credential_file: Some(credential),
+        profile_dir: root.join("unused-profile"),
+    })
+    .await
+    .unwrap();
+    let result = session
+        .call_tool("create_task", json!({"title": "Pick up bread"}))
+        .await
+        .unwrap();
+    assert_eq!(result.value["event"]["revision"], 1);
+    assert_eq!(
+        result.value["event"]["operation_id"],
+        result.operation_id.unwrap()
+    );
+    let error = session
+        .call_tool("create_task", json!({"title": "Get milk"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "http_decode_failed");
+    server.await.unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn lost_host_policy_response_does_not_replay_an_unkeyed_replacement() {
+    let root = unique_temp("host-policy-reply");
+    let credential = root.join("agent.token");
+    fs::write(&credential, "fixture-bearer\n").unwrap();
+    let (listener, url) = fake_listener();
+    let server = tokio::spawn(async move {
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        accept_health(&listener).await;
+        for body in ["", "{"] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_http_request(&mut socket).await;
+            assert!(request.starts_with(b"PUT "));
+            assert!(
+                !String::from_utf8_lossy(&request)
+                    .to_ascii_lowercase()
+                    .contains("idempotency-key:")
+            );
+            // The owner committed, then a second operator disabled hosting.
+            // Only the explicit read should follow the lost or malformed reply.
+            write_json_response(&mut socket, body).await;
+            drop(socket);
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let next = read_http_request(&mut socket).await;
+            write_json_response(&mut socket, r#"{"hosts":[],"enabled":false}"#).await;
+            assert!(next.starts_with(b"GET "), "replayed unkeyed host policy");
+        }
+    });
+    let mut session = junban_cli::Session::connect(junban_cli::TargetOptions {
+        server: Some(url),
+        credential_file: Some(credential),
+        profile_dir: root.join("unused-profile"),
+    })
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        let error = session
+            .call_tool(
+                "put_allowed_hosts",
+                json!({"hosts":["temp.invalid"],"enabled":true}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "http_decode_failed");
+        let current = session
+            .call_tool("get_allowed_hosts", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(current.value["enabled"], false);
+    }
+    server.await.unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn busy_refusal_only_describes_the_attempt_that_was_refused() {
     let root = unique_temp("busy-replay");
     let credential = root.join("agent.token");
@@ -366,15 +487,7 @@ async fn busy_refusal_only_describes_the_attempt_that_was_refused() {
         for code in ["storage_unavailable", "storage_busy", "storage_busy"] {
             let (mut socket, _) = listener.accept().await.unwrap();
             let request = read_http_request(&mut socket).await;
-            let key = String::from_utf8_lossy(&request)
-                .lines()
-                .filter_map(|line| line.split_once(':'))
-                .find(|(name, _)| name.eq_ignore_ascii_case("idempotency-key"))
-                .expect("a mutation must carry its operation ID")
-                .1
-                .trim()
-                .to_owned();
-            keys.push(key);
+            keys.push(idempotency_key(&request));
             let body =
                 json!({"error": {"code": code, "message": code, "retryable": true}}).to_string();
             write_chunked_json(
@@ -954,15 +1067,7 @@ fn rotation_commit_drop_then_separate_process_resumes_exact_receipt() {
                     text.to_ascii_lowercase()
                         .contains("authorization: bearer previous-bearer")
                 );
-                let key = text
-                    .lines()
-                    .find_map(|line| {
-                        let (name, value) = line.split_once(':')?;
-                        name.eq_ignore_ascii_case("idempotency-key")
-                            .then(|| value.trim().to_owned())
-                    })
-                    .unwrap();
-                keys.push(key);
+                keys.push(idempotency_key(&request));
                 // Commit is modeled by remembering the receipt, then dropping both
                 // response attempts from the first CLI process.
                 drop(socket);
@@ -970,15 +1075,7 @@ fn rotation_commit_drop_then_separate_process_resumes_exact_receipt() {
             accept_health(&listener).await;
             let (mut socket, _) = listener.accept().await.unwrap();
             let request = read_http_request(&mut socket).await;
-            let text = String::from_utf8_lossy(&request);
-            let key = text
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("idempotency-key")
-                        .then(|| value.trim().to_owned())
-                })
-                .unwrap();
+            let key = idempotency_key(&request);
             assert_eq!(keys, vec![key.clone(), key]);
             write_json_response(&mut socket, r#"{"token":"exact-receipt-token"}"#).await;
         });

@@ -227,20 +227,22 @@ fn weekdays_matrix() {
 
 #[test]
 fn monthly_end_of_month_anchor_chain() {
-    let mut due = date(2026, 1, 31);
-    let mut anchor = Some(31u8);
-    let expected = [
-        date(2026, 2, 28),
-        date(2026, 3, 31),
-        date(2026, 4, 30),
-        date(2026, 5, 31),
-    ];
-    for want in expected {
-        let next = next_occurrence(&req("monthly", Some(due), None, anchor, due)).unwrap();
-        assert_eq!(next.due_date, want);
-        assert_eq!(next.monthly_anchor.map(MonthlyAnchorDay::get), Some(31));
-        due = next.due_date;
-        anchor = next.monthly_anchor.map(MonthlyAnchorDay::get);
+    for (year, february_end) in [(2026, 28), (2028, 29)] {
+        let mut due = date(year, 1, 31);
+        let mut anchor = Some(31u8);
+        let expected = [
+            date(year, 2, february_end),
+            date(year, 3, 31),
+            date(year, 4, 30),
+            date(year, 5, 31),
+        ];
+        for want in expected {
+            let next = next_occurrence(&req("monthly", Some(due), None, anchor, due)).unwrap();
+            assert_eq!(next.due_date, want);
+            assert_eq!(next.monthly_anchor.map(MonthlyAnchorDay::get), Some(31));
+            due = next.due_date;
+            anchor = next.monthly_anchor.map(MonthlyAnchorDay::get);
+        }
     }
 }
 
@@ -622,5 +624,9 @@ proptest! {
         let expect_month = start_first.checked_add(1.month()).unwrap();
         prop_assert_eq!(next.due_date.year(), expect_month.year());
         prop_assert_eq!(next.due_date.month(), expect_month.month());
+        prop_assert_eq!(
+            next.due_date.day(),
+            i8::try_from(anchor).unwrap().min(expect_month.days_in_month())
+        );
     }
 }

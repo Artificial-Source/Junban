@@ -3408,10 +3408,6 @@ impl Drop for RuntimeMetadataFile {
     }
 }
 
-// Keep HeaderMap available for security_guard signature stability across refactors.
-#[allow(dead_code)]
-fn _touch_headers(_: &HeaderMap) {}
-
 /// Return freeable heap pages to the OS at an explicitly quiescent lifecycle boundary.
 ///
 /// First reqwest/rustls/TTS use and normal startup composition can leave free glibc

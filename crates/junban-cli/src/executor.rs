@@ -724,7 +724,7 @@ impl Session {
                         .ok_or_else(|| PlanFailure::Ambiguous(token_rotation_outcome_unknown()))?;
                     finalize_token_rotation(path, token).map_err(PlanFailure::Local)?;
                     json!({"token_path": path.display().to_string()})
-                } else if empty || bytes.is_empty() {
+                } else if empty {
                     empty_success_value()
                 } else {
                     decode_response_json(&bytes)?

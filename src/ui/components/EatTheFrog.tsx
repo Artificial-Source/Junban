@@ -1,3 +1,4 @@
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { getTemporalSettings, type EatTheFrogResponse } from "../api/client";
@@ -5,7 +6,7 @@ import { useWorkspace } from "../context/WorkspaceContext";
 
 type TaskActions = {
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
 };
 
 type FrogProps = TaskActions & { loadTask: () => Promise<EatTheFrogResponse> };
@@ -50,7 +51,7 @@ export function FrogCard({ loadTask, onSelectTask, onToggleTask }: FrogProps) {
     setPending(true);
     setFailedId(null);
     try {
-      if (await onToggleTask(id)) setEaten(true);
+      if (await onToggleTask(id, "pending")) setEaten(true);
       else setFailedId(id);
     } catch {
       setFailedId(id);

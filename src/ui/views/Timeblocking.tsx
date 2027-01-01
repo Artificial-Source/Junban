@@ -41,7 +41,7 @@ import {
 import { ViewSkeleton } from "../components/Skeleton";
 import { TaskPagination } from "../components/TaskList";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useTaskMutations, type ToggleTask } from "../hooks/useTaskMutations";
 import { useViewTasks } from "../hooks/useViewTasks";
 import { todayKey } from "../lib/dates";
 import { isVisualFixture } from "../lib/visualFixture";
@@ -74,7 +74,7 @@ import {
 
 interface TimeblockingProps {
   onSelectTask?: (id: string) => void;
-  onToggleTask?: (id: string) => Promise<boolean>;
+  onToggleTask?: ToggleTask;
 }
 
 const emptyRange = { from: "", to: "", blocks: [] as TimeBlockDto[], slots: [] as TimeSlotDto[] };
@@ -502,12 +502,12 @@ export function Timeblocking({ onSelectTask, onToggleTask }: TimeblockingProps) 
 
   const handleToggleTask = useCallback(
     async (taskId: string) => {
-      if (onToggleTask) {
-        await onToggleTask(taskId);
-        return;
-      }
       const task = tasksById.get(taskId);
       if (!task) return;
+      if (onToggleTask) {
+        await onToggleTask(taskId, task.status);
+        return;
+      }
       if (task.status === "completed") await uncompleteTask(taskId);
       else await completeTask(taskId);
       taskQuery.reload();

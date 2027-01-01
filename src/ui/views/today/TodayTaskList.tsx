@@ -1,3 +1,4 @@
+import type { ToggleTask } from "../../hooks/useTaskMutations";
 import { TaskList } from "../../components/TaskList";
 import type { TaskDto } from "../../api/client";
 
@@ -10,7 +11,7 @@ interface TodayTaskListProps {
   completedToday: number;
   partial?: boolean;
   firstRun?: boolean;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;

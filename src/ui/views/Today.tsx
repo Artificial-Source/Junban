@@ -4,6 +4,7 @@
  * Plan My Day / End of Day / Weekly Review openers are large-desktop only.
  * Create defaults to today when the Rust parser gives no date.
  */
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useMemo } from "react";
 import { getEatTheFrog } from "../api/client";
 import { TodayFrog } from "../components/EatTheFrog";
@@ -21,7 +22,7 @@ const getTodayFrog = () => getEatTheFrog({ scope: "today" });
 
 interface TodayProps {
   onOpenAiSettings: () => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;

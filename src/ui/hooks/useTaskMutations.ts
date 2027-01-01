@@ -37,6 +37,9 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { appHref } from "../lib/routeLocation";
 import { routeToPath, type AppRoute } from "./useRouting";
 
+/** Pick the action offered by the rendered control, even if a newer task exists. */
+export type ToggleTask = (id: string, displayedStatus: TaskDto["status"]) => Promise<boolean>;
+
 export type CaptureResult =
   | { status: "confirmed" }
   | { status: "unconfirmed"; operationId: string }

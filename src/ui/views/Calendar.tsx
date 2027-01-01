@@ -139,7 +139,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
         setMutationPending(false);
       }
     },
-    [tasks, patchTask],
+    [tasks, patchTask, setTasks],
   );
 
   const handleDropTaskOnDay = useCallback(

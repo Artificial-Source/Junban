@@ -29,7 +29,7 @@ jobs:
           test "$(git rev-parse 6401108b31e7768048d154c8b14662bb3a2e9bb1^{tree})" = \
             "13edb8869d2a01a3b8a33dc0f57a97bb64cdf94f"
 
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: "1.100.0"
           targets: wasm32-wasip2

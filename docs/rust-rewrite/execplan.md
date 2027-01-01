@@ -16,7 +16,8 @@ Two review corrections sit above the measured candidate: [slow-link followers](e
 - [x] Reproduce stream interruption and desktop QA cleanup failures with deterministic tests. Correct the response in #146 and limit QA fallback cleanup to verified children in #144.
 - [x] Complete the matched release cohorts on 864593b and 95ac2ce. See [medians, ranges and holds](evidence/optimization/reliability/measurements.md). Keep #145 in draft.
 - [x] Integrate #147, #148 and #149 with the earlier fixes on the dedicated verification branch at `d5e76b8`. The independent review found two stream failure paths, retested and corrected at `3582f6d`.
-- [ ] Recheck new CI failures in the Linux D-Bus dependencies and guest-only TypeScript toolchains. Keep plugin signing and retained reference bytes separate.
+- [x] Resolve the new Linux D-Bus audit failures in #150 and standalone TypeScript guest tool failures in #151. Keep plugin signing and retained reference bytes separate.
+- [x] Record the independent [combined source review](evidence/optimization/reliability/resume.md#final-integration) for `32df656`. A separate verification branch preserves the focused PRs.
 - [ ] Verify the updated builds, complete browser coverage, review the integrated changes and document gaps.
 
 ### Reliability and measurement follow-up on `864593b`

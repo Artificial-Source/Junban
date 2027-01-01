@@ -18,6 +18,7 @@ Two review corrections sit above the measured candidate: [slow-link followers](e
 - [x] Integrate #147, #148 and #149 with the earlier fixes on the dedicated verification branch at `d5e76b8`. The independent review found two stream failure paths, retested and corrected at `3582f6d`.
 - [x] Resolve the new Linux D-Bus audit failures in #150 and standalone TypeScript guest tool failures in #151. Keep plugin signing and retained reference bytes separate.
 - [x] Record the independent [combined source review](evidence/optimization/reliability/resume.md#final-integration) for `32df656`. A separate verification branch preserves the focused PRs.
+- [x] Resolve the first run’s local font mismatch, correct the tracked screenshot write in #152 and verify the 12 unchanged visual comparisons. See the [round 30 findings](evidence/optimization/reliability/resume.md#validation-findings-in-round-30).
 - [ ] Verify the updated builds, complete browser coverage, review the integrated changes and document gaps.
 
 ### Reliability and measurement follow-up on `864593b`

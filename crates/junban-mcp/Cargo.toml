@@ -17,7 +17,7 @@ clap = { workspace = true }
 junban-cli = { path = "../junban-cli", version = "0.1.0" }
 junban-domain = { path = "../junban-domain", version = "0.1.0" }
 junban-server = { path = "../junban-server", version = "0.1.0" }
-rmcp = { version = "=3.12.1", default-features = false, features = [
+rmcp = { version = "=3.17.1", default-features = false, features = [
   "server",
   "macros",
   "transport-io",

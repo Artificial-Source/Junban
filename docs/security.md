@@ -85,7 +85,7 @@ Signing proves artifact integrity, not safety. `junban-plugin-artifact` accepts 
 
 ## TypeScript plugin build tools
 
-Use the current package-local `package-lock.json` and run `npm audit` for each TypeScript build. The SDK consumer and signed import reference use a pinned `@bytecodealliance/weval` 0.5.1 with `tar` 8.0.3; neither lock installs `decompress`. These packages run on the build host, not when Junban inspects, installs or runs a plugin.
+Use the current package-local `package-lock.json` and run `npm audit` for each TypeScript build. The SDK consumer, signed import reference and starter template pin `@bytecodealliance/weval` 0.5.2. It uses `@napi-rs/tar` to read archives. All three locks exclude `tar` and `decompress`. These packages run only on the build host.
 
 The retained components were built with [the original locks](https://github.com/Artificial-Source/Junban/tree/b19608248ac82334f470f114e44ccb2ed490234c): SHA-256 `12a5185df8d2d60bbc5508645feb3bf6f0c09bd0b212a64efbe4b5c03ebf1a55` (SDK) and `2f18437728947a6069517ec61492a5587bcb6b82ca6d62c704fa3a4cab13ddcc` (import reference). Those locks pulled `decompress@4.2.1` through weval 0.4.1, including the [critical archive extraction advisory](https://github.com/advisories/GHSA-mp2f-45pm-3cg9). Do not install them to build new plugins. The current build checks compare the WIT interfaces of fresh and retained components; they do not promise byte reproducibility. The signed package continues to verify against its original component hash.
 

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { GripVertical } from "lucide-react";
 import type { TaskDto } from "../api/client";
 import { useViewTasks } from "../hooks/useViewTasks";
-import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useTaskMutations, type ToggleTask } from "../hooks/useTaskMutations";
 import { useMenuMoveFocus } from "../hooks/useMenuMoveFocus";
 import { ViewSkeleton } from "../components/Skeleton";
 import { TaskPagination } from "../components/TaskList";
@@ -23,7 +23,7 @@ import { VIEW_HEADING_ID } from "../lib/pageTitle";
 import { prioritySuffix } from "../lib/priorityLabel";
 
 interface MatrixProps {
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
 }
@@ -174,7 +174,7 @@ function MatrixQuadrantPanel({
 }: {
   config: QuadrantConfig;
   tasks: TaskDto[];
-  onToggle: (id: string) => Promise<boolean>;
+  onToggle: ToggleTask;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
   onDragStart: (id: string) => void;
@@ -250,7 +250,7 @@ function MatrixTaskCard({
   allQuadrants,
 }: {
   task: TaskDto;
-  onToggle: (id: string) => Promise<boolean>;
+  onToggle: ToggleTask;
   onSelect: (id: string) => void;
   isSelected: boolean;
   onDragStart: (id: string) => void;
@@ -389,7 +389,7 @@ function MatrixTaskCard({
         onClick={() => {
           if (togglePending) return;
           setTogglePending(true);
-          void onToggle(task.id)
+          void onToggle(task.id, task.status)
             .catch(() => false)
             .finally(() => setTogglePending(false));
         }}

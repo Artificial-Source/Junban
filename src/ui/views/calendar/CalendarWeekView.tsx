@@ -1,3 +1,4 @@
+import type { ToggleTask } from "../../hooks/useTaskMutations";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectDto, TaskDto } from "../../api/client";
 import { CalendarTaskCard } from "./CalendarTaskCard";
@@ -20,7 +21,7 @@ interface CalendarWeekViewProps {
   tasks: TaskDto[];
   projects: ProjectDto[];
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onDayClick: (date: Date) => void;
   onDropTaskOnDay: (taskId: string, dueDate: string) => Promise<boolean>;
   onDragStart?: (taskId: string) => void;

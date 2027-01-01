@@ -1,4 +1,5 @@
 /** Motivation / Quick Wins view. */
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useCallback, useEffect, useState } from "react";
 import { Zap } from "lucide-react";
 import { ApiError, getDopamineMenu, getEatTheFrog, type TaskDto } from "../api/client";
@@ -11,7 +12,7 @@ import { useToday } from "../hooks/useToday";
 import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface DopamineMenuProps {
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
@@ -110,18 +111,17 @@ export function DopamineMenu({
   }, [load, today]);
 
   const handleToggle = useCallback(
-    async (id: string, fromFrog = false): Promise<boolean> => {
+    async (id: string, status: TaskDto["status"], fromFrog = false): Promise<boolean> => {
       if (pendingId) return false;
-      const task = quickWins.find((t) => t.id === id);
       setPendingId(id);
       setActionError(null);
       try {
-        const ok = await onToggleTask(id);
+        const ok = await onToggleTask(id, status);
         if (!ok) {
           if (!fromFrog) setActionError("The task could not be updated.");
           return false;
         }
-        if (fromFrog || task?.status === "pending") {
+        if (status === "pending") {
           setShowConfetti(true);
         }
         void load();
@@ -133,7 +133,7 @@ export function DopamineMenu({
         setPendingId(null);
       }
     },
-    [pendingId, quickWins, onToggleTask, load],
+    [pendingId, onToggleTask, load],
   );
 
   if (loading) {
@@ -177,7 +177,7 @@ export function DopamineMenu({
           key={today}
           loadTask={getEatTheFrog}
           onSelectTask={onSelectTask}
-          onToggleTask={(id) => handleToggle(id, true)}
+          onToggleTask={(id, status) => handleToggle(id, status, true)}
         />
       )}
 
@@ -192,7 +192,7 @@ export function DopamineMenu({
       ) : (
         <TaskList
           tasks={quickWins}
-          onToggle={(id) => handleToggle(id)}
+          onToggle={handleToggle}
           onSelect={onSelectTask}
           selectedTaskId={selectedTaskId}
           emptyMessage="No quick wins right now. You're tackling the hard stuff!"

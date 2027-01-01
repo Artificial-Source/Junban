@@ -8,7 +8,7 @@ import { ApiError, listCalendarTasks, type ProjectDto, type TaskDto } from "../a
 import { taskFromCommittedEvent } from "../api/events";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { RefreshCoalescer } from "../hooks/liveQuery";
-import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useTaskMutations, type ToggleTask } from "../hooks/useTaskMutations";
 import { isVisualFixture } from "../lib/visualFixture";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { ViewSkeleton } from "../components/Skeleton";
@@ -28,7 +28,7 @@ import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface CalendarProps {
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   /** Optional project filter — project calendar route reuses this view. */
   projectId?: string | null;
   project?: ProjectDto | null;

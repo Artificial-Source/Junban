@@ -2,6 +2,7 @@
  * Filters & Labels view: query bar, tags management, saved filters CRUD.
  * Preserves the legacy layout with query input, tag list, and saved filter list.
  */
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useState, useMemo, useRef } from "react";
 import { SlidersHorizontal, Hash, Plus, Trash2, Save, Pencil, ArrowLeft } from "lucide-react";
 import type {
@@ -32,7 +33,7 @@ interface FiltersLabelsProps {
     orderedIds: string[],
   ) => void;
   onNavigate: (target: AppRoute) => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
 }
 
 export function FiltersLabels(props: FiltersLabelsProps) {

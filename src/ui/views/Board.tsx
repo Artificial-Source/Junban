@@ -3,6 +3,7 @@
  * Preserves the legacy board presentation with draggable cards and droppable columns.
  * Uses native HTML5 drag-and-drop plus keyboard-operable move controls.
  */
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Calendar, GripVertical } from "lucide-react";
 import type { TaskDto, ProjectDto, SectionDto, TagDto } from "../api/client";
@@ -19,7 +20,7 @@ interface BoardProps {
   sectionActions?: (section: SectionDto) => ReactNode;
   partial?: boolean;
   onMoveTask: (taskId: string, sectionId: string | null) => Promise<boolean>;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   tagMap?: Map<string, TagDto>;
@@ -143,7 +144,7 @@ interface BoardColumnProps {
   actions?: ReactNode;
   partial: boolean;
   columns: BoardColumnOption[];
-  onToggle: (id: string) => Promise<boolean>;
+  onToggle: ToggleTask;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
   onDragStart: (id: string) => void;
@@ -237,7 +238,7 @@ function BoardCard({
 }: {
   task: TaskDto;
   columns: BoardColumnOption[];
-  onToggle: (id: string) => Promise<boolean>;
+  onToggle: ToggleTask;
   onSelect: (id: string) => void;
   isSelected: boolean;
   onDragStart: (id: string) => void;
@@ -362,7 +363,7 @@ function BoardCard({
           onClick={() => {
             if (pending) return;
             setPending(true);
-            void onToggle(task.id)
+            void onToggle(task.id, task.status)
               .catch(() => false)
               .finally(() => setPending(false));
           }}

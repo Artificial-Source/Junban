@@ -2,6 +2,7 @@
  * Upcoming view: overdue section + future date-grouped tasks.
  * Preserves the legacy Clock header, month label, and date group headers.
  */
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useMemo } from "react";
 import { Clock } from "lucide-react";
 import { TaskInput } from "../components/TaskInput";
@@ -25,7 +26,7 @@ interface UpcomingProps {
     orderedIds: string[],
   ) => void;
   autoFocusTrigger?: number;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
 }
 
 function formatDateGroupHeader(dateStr: string, todayStr: string): string {

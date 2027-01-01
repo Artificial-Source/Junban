@@ -1,3 +1,4 @@
+import type { ToggleTask } from "../../hooks/useTaskMutations";
 import { useId, useState } from "react";
 import { Circle, CheckCircle2, XCircle } from "lucide-react";
 import type { ProjectDto, TagDto, TaskDto } from "../../api/client";
@@ -9,7 +10,7 @@ interface CalendarTaskCardProps {
   project: ProjectDto | null;
   tags?: TagDto[];
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onDragStart?: (taskId: string) => void;
   size?: "week" | "day";
   timeLabel?: string | null;
@@ -73,7 +74,7 @@ export function CalendarTaskCard({
     setPending(true);
     setError(null);
     try {
-      const ok = await onToggleTask(task.id);
+      const ok = await onToggleTask(task.id, task.status);
       if (!ok) setError("The task could not be updated.");
     } catch {
       setError("The task could not be updated.");

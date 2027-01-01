@@ -14,7 +14,7 @@ import {
   type ShortcutCommand,
 } from "../hooks/useChord";
 import { useMultiSelect } from "../hooks/useMultiSelect";
-import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useTaskMutations, type ToggleTask } from "../hooks/useTaskMutations";
 import { useTaskRecord } from "../hooks/useTaskDetail";
 import { useSmartNudges } from "../hooks/useSmartNudges";
 import { useReminderDelivery } from "../hooks/useReminderDelivery";
@@ -44,7 +44,7 @@ import { AddProjectModal } from "../components/AddProjectModal";
 import { ExtractTasksModal } from "../components/ExtractTasksModal";
 import { TaskMenuContext, TaskMenuOpenerContext, type TaskMenuTarget } from "../hooks/useTaskMenu";
 import { OPTIONAL_VIEWS } from "../lib/workspacePresets";
-import type { ProjectDto, TaskDto } from "../api/client";
+import type { ProjectDto } from "../api/client";
 import { DailyPlanningModal } from "../components/DailyPlanningModal";
 import { DailyReviewModal } from "../components/DailyReviewModal";
 import { WeeklyReviewModal } from "../components/WeeklyReviewModal";
@@ -65,7 +65,7 @@ import { Stats } from "../views/Stats";
 import { DopamineMenu } from "../views/DopamineMenu";
 import { Timeblocking } from "../views/Timeblocking";
 import { SettingsDialog } from "../views/settings/SettingsDialog";
-import { getTask, hasStoredToken } from "../api/client";
+import { hasStoredToken } from "../api/client";
 import { isShellBlocking, isTaskDetailLayerActive, isolateShellSiblings } from "./shellIsolation";
 import { shouldEnableAppShortcuts } from "./shortcutGate";
 import { isVisualFixture } from "../lib/visualFixture";
@@ -571,11 +571,9 @@ function WorkspaceLayout({ workspace }: { workspace: WorkspaceContextValue }) {
     [navigate],
   );
 
-  // Toggle task (complete/uncomplete based on current status)
-  const handleToggleTask = useCallback(
-    async (id: string, knownStatus?: TaskDto["status"]): Promise<boolean> => {
+  const handleToggleTask = useCallback<ToggleTask>(
+    async (id, status) => {
       try {
-        const status = knownStatus ?? (await getTask(id)).status;
         const result = status === "completed" ? await uncompleteTask(id) : await completeTask(id);
         return result !== null;
       } catch {

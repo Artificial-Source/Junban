@@ -2198,6 +2198,14 @@ async fn maintenance_guard(
         }
         return response;
     }
+    let request_id = request
+        .extensions()
+        .get::<RequestId>()
+        .expect("security guard");
+    maintenance_error(gate, request_id).into_response()
+}
+
+fn maintenance_error(gate: &MaintenanceGate, request_id: &RequestId) -> ApiError {
     let (code, message, retryable) = if gate.recovery_mode() {
         (
             "recovery_mode",
@@ -2217,10 +2225,6 @@ async fn maintenance_guard(
             true,
         )
     };
-    let request_id = request
-        .extensions()
-        .get::<RequestId>()
-        .expect("security guard");
     ApiError::new(
         StatusCode::SERVICE_UNAVAILABLE,
         code,
@@ -2228,7 +2232,6 @@ async fn maintenance_guard(
         retryable,
         request_id,
     )
-    .into_response()
 }
 
 async fn security_guard(

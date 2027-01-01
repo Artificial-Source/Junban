@@ -562,3 +562,40 @@ async fn browser_snapshot_replays_contiguous_revisions_across_finite_pages() {
     }
     assert!(revisions.into_iter().eq(1..=count as u64));
 }
+
+async fn interrupted_snapshot(restore: bool) -> Response {
+    let context = TestContext::new();
+    let uri = format!("{}&browser=snapshot", context.event_uri(0).await);
+    let (pending, resume) = pause_after_auth(
+        &context.state,
+        Router::new().route("/api/v1/events", get(routes::events)),
+        authenticated(Method::GET, &uri)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+
+    if restore {
+        assert!(context.state.maintenance().enter_maintenance());
+        context.state.maintenance().mark_restart_required();
+        assert!(context.state.quiesce_streams(Duration::from_secs(1)).await);
+    } else {
+        context.state.shutdown_token().cancel();
+    }
+    resume.notify_one();
+    pending.await.unwrap()
+}
+
+#[tokio::test]
+async fn interrupted_snapshot_during_restore_keeps_the_observer_signed_in() {
+    let response = interrupted_snapshot(true).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json(response).await["error"]["code"], "restart_required");
+}
+
+#[tokio::test]
+async fn interrupted_snapshot_during_shutdown_is_retryable() {
+    let response = interrupted_snapshot(false).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json(response).await["error"]["retryable"], true);
+}

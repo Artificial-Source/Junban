@@ -8,7 +8,7 @@ use junban_domain::{
     MAX_ANALYSIS_TASK_READ, MAX_QUERY_PAGE_LIMIT, MAX_TASK_TITLE_CHARS, Priority, ProjectId, TagId,
     Task, TaskCursor, TaskQuery, TaskSort, TaskViewPreset, ValidationError,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, params, types::Value};
 
 use crate::helpers::validation;
 use crate::ops_types::status_name;
@@ -196,18 +196,18 @@ fn analysis_text_column<'a>(
         .map_err(storage_error)
 }
 
-fn validate_cursor(sort: TaskSort, cursor: &TaskCursor) -> Result<(), ValidationError> {
+fn cursor_rank(sort: TaskSort, value: String) -> Result<Value, ValidationError> {
     match sort {
         TaskSort::SortOrderAsc => {
-            if cursor.sort_value.parse::<i64>().is_err() {
-                return Err(ValidationError::InvalidFormat {
+            return value.parse::<i64>().map(Value::Integer).map_err(|_| {
+                ValidationError::InvalidFormat {
                     field: "cursor",
                     expected: "integer sort_order",
-                });
-            }
+                }
+            });
         }
         TaskSort::CreatedAsc | TaskSort::CreatedDesc | TaskSort::UpdatedDesc => {
-            if cursor.sort_value.parse::<Timestamp>().is_err() {
+            if value.parse::<Timestamp>().is_err() {
                 return Err(ValidationError::InvalidFormat {
                     field: "cursor",
                     expected: "RFC3339 timestamp",
@@ -216,7 +216,7 @@ fn validate_cursor(sort: TaskSort, cursor: &TaskCursor) -> Result<(), Validation
         }
         TaskSort::DueAsc => {
             // Null due dates use the documented high sentinel.
-            if cursor.sort_value != "9999-99-99" && cursor.sort_value.parse::<Date>().is_err() {
+            if value != "9999-99-99" && value.parse::<Date>().is_err() {
                 return Err(ValidationError::InvalidFormat {
                     field: "cursor",
                     expected: "YYYY-MM-DD or 9999-99-99",
@@ -225,7 +225,7 @@ fn validate_cursor(sort: TaskSort, cursor: &TaskCursor) -> Result<(), Validation
         }
         TaskSort::DueDesc => {
             // Null due dates use the empty-string sentinel.
-            if !cursor.sort_value.is_empty() && cursor.sort_value.parse::<Date>().is_err() {
+            if !value.is_empty() && value.parse::<Date>().is_err() {
                 return Err(ValidationError::InvalidFormat {
                     field: "cursor",
                     expected: "YYYY-MM-DD or empty null sentinel",
@@ -233,25 +233,22 @@ fn validate_cursor(sort: TaskSort, cursor: &TaskCursor) -> Result<(), Validation
             }
         }
         TaskSort::PriorityAsc => {
-            if cursor.sort_value == "99" {
-                // Documented null-priority sentinel.
-            } else {
-                let value = cursor.sort_value.parse::<u8>().map_err(|_| {
-                    ValidationError::InvalidFormat {
-                        field: "cursor",
-                        expected: "priority 1-4 or 99",
-                    }
+            let priority = value
+                .parse::<u8>()
+                .map_err(|_| ValidationError::InvalidFormat {
+                    field: "cursor",
+                    expected: "priority 1-4 or 99",
                 })?;
-                Priority::new(value).map_err(|_| ValidationError::InvalidFormat {
+            if value != "99" {
+                Priority::new(priority).map_err(|_| ValidationError::InvalidFormat {
                     field: "cursor",
                     expected: "priority 1-4 or 99",
                 })?;
             }
+            return Ok(Value::Integer(i64::from(priority)));
         }
         TaskSort::TitleAsc => {
-            if cursor.sort_value.is_empty()
-                || cursor.sort_value.chars().count() > MAX_TASK_TITLE_CHARS
-            {
+            if value.is_empty() || value.chars().count() > MAX_TASK_TITLE_CHARS {
                 return Err(ValidationError::InvalidFormat {
                     field: "cursor",
                     expected: "non-empty title within task title limits",
@@ -259,7 +256,7 @@ fn validate_cursor(sort: TaskSort, cursor: &TaskCursor) -> Result<(), Validation
             }
         }
     }
-    Ok(())
+    Ok(Value::Text(value))
 }
 
 pub(crate) fn list_tasks(
@@ -268,9 +265,12 @@ pub(crate) fn list_tasks(
     as_of: TaskListAsOf,
 ) -> Result<TaskListPage, RepositoryError> {
     query.validate().map_err(validation)?;
-    if let Some(cursor) = &query.cursor {
-        validate_cursor(query.sort, cursor).map_err(validation)?;
-    }
+    let cursor = query
+        .cursor
+        .take()
+        .map(|cursor| cursor_rank(query.sort, cursor.sort_value).map(|rank| (rank, cursor.task_id)))
+        .transpose()
+        .map_err(validation)?;
     let limit = query
         .limit
         .unwrap_or(MAX_QUERY_PAGE_LIMIT)
@@ -293,7 +293,7 @@ pub(crate) fn list_tasks(
     let mut sql = format!(
         "SELECT {TASK_COLUMNS} FROM (SELECT t.rowid AS rid, {sort_key} AS rank, t.id FROM tasks t"
     );
-    let mut binds: Vec<rusqlite::types::Value> = Vec::new();
+    let mut binds: Vec<Value> = Vec::new();
     let mut tags = query.filter.tag_ids.iter();
     if let Some(first) = tags.next() {
         // Let the planner start with the tag index rather than probing once per workspace task.
@@ -304,13 +304,13 @@ pub(crate) fn list_tasks(
 
     macro_rules! bind_text {
         ($v:expr) => {{
-            binds.push(rusqlite::types::Value::Text($v));
+            binds.push(Value::Text($v));
             sql.push('?');
         }};
     }
     macro_rules! bind_i64 {
         ($v:expr) => {{
-            binds.push(rusqlite::types::Value::Integer($v));
+            binds.push(Value::Integer($v));
             sql.push('?');
         }};
     }
@@ -421,89 +421,21 @@ pub(crate) fn list_tasks(
         sql.push_str(" ESCAPE '\\')");
     }
 
-    if let Some(cursor) = &query.cursor {
-        match query.sort {
-            TaskSort::SortOrderAsc => {
-                let order: i64 = cursor
-                    .sort_value
-                    .parse()
-                    .expect("cursor validated as integer sort_order");
-                sql.push_str(" AND (t.sort_order > ");
-                bind_i64!(order);
-                sql.push_str(" OR (t.sort_order = ");
-                bind_i64!(order);
-                sql.push_str(" AND t.id > ");
-                bind_text!(cursor.task_id.to_string());
-                sql.push_str("))");
-            }
-            TaskSort::CreatedAsc => {
-                sql.push_str(" AND (t.created_at > ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" OR (t.created_at = ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" AND t.id > ");
-                bind_text!(cursor.task_id.to_string());
-                sql.push_str("))");
-            }
-            TaskSort::CreatedDesc => {
-                sql.push_str(" AND (t.created_at < ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" OR (t.created_at = ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" AND t.id > ");
-                bind_text!(cursor.task_id.to_string());
-                sql.push_str("))");
-            }
-            TaskSort::UpdatedDesc => {
-                sql.push_str(" AND (t.updated_at < ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" OR (t.updated_at = ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" AND t.id > ");
-                bind_text!(cursor.task_id.to_string());
-                sql.push_str("))");
-            }
-            TaskSort::DueAsc => {
-                sql.push_str(" AND (ifnull(t.due_date, '9999-99-99') > ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" OR (ifnull(t.due_date, '9999-99-99') = ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" AND t.id > ");
-                bind_text!(cursor.task_id.to_string());
-                sql.push_str("))");
-            }
-            TaskSort::DueDesc => {
-                sql.push_str(" AND (ifnull(t.due_date, '') < ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" OR (ifnull(t.due_date, '') = ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" AND t.id > ");
-                bind_text!(cursor.task_id.to_string());
-                sql.push_str("))");
-            }
-            TaskSort::PriorityAsc => {
-                let p: i64 = cursor
-                    .sort_value
-                    .parse()
-                    .expect("cursor validated as priority integer");
-                sql.push_str(" AND (ifnull(t.priority, 99) > ");
-                bind_i64!(p);
-                sql.push_str(" OR (ifnull(t.priority, 99) = ");
-                bind_i64!(p);
-                sql.push_str(" AND t.id > ");
-                bind_text!(cursor.task_id.to_string());
-                sql.push_str("))");
-            }
-            TaskSort::TitleAsc => {
-                sql.push_str(" AND (t.title > ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" OR (t.title = ");
-                bind_text!(cursor.sort_value.clone());
-                sql.push_str(" AND t.id > ");
-                bind_text!(cursor.task_id.to_string());
-                sql.push_str("))");
-            }
+    if let Some((rank, id)) = cursor {
+        // IDs always ascend. Equal directions let SQLite seek into a composite
+        // index, while descending ranks need an explicit ascending tie break.
+        if direction == "ASC" {
+            write!(sql, " AND ({sort_key}, t.id) > (?, ?)")
+        } else {
+            let param = binds.len() + 1;
+            write!(
+                sql,
+                " AND ({sort_key} < ?{param} OR ({sort_key} = ?{param} AND t.id > ?))"
+            )
         }
+        .expect("writing to a String cannot fail");
+        binds.push(rank);
+        binds.push(id.to_string().into());
     }
 
     write!(

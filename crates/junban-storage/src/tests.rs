@@ -1806,7 +1806,7 @@ async fn query_and_combines_two_tags_with_status_list_and_project() {
 }
 
 #[tokio::test]
-async fn query_pages_keep_tag_order_and_break_due_date_ties_by_id() {
+async fn query_pages_keep_tag_order_and_break_rank_ties_by_id() {
     let directory = TestDir::new();
     let owner = ProfileOwner::open(&directory.0).unwrap();
     let repo = owner.repository();
@@ -1840,6 +1840,12 @@ async fn query_pages_keep_tag_order_and_break_due_date_ties_by_id() {
             .unwrap();
     }
     for (sort, order) in [
+        (TaskSort::SortOrderAsc, [3, 2, 1, 0]),
+        (TaskSort::CreatedAsc, [0, 1, 2, 3]),
+        (TaskSort::CreatedDesc, [0, 1, 2, 3]),
+        (TaskSort::UpdatedDesc, [0, 1, 2, 3]),
+        (TaskSort::PriorityAsc, [0, 1, 2, 3]),
+        (TaskSort::TitleAsc, [0, 1, 2, 3]),
         (TaskSort::DueAsc, [0, 1, 2, 3]),
         (TaskSort::DueDesc, [1, 2, 0, 3]),
     ] {

@@ -45,6 +45,16 @@ export function useTaskSnapshot(
       } catch (caught) {
         if (!active || resync) return;
         setError(caught instanceof ApiError ? caught.message : fallbackError);
+        // The server cannot return this range. A larger workspace must still
+        // receive changes that can bring the view back below the limit.
+        if (
+          caught instanceof ApiError &&
+          caught.status === 422 &&
+          caught.code === "result_limit_exceeded"
+        ) {
+          setTasks([]);
+          return;
+        }
         if (!loaded) setTasks([]);
         throw caught;
       } finally {
@@ -52,7 +62,7 @@ export function useTaskSnapshot(
       }
     };
 
-    // Local errors are presented by the view. A workspace resync must reject
+    // Local errors are presented by the view. Stream events and resyncs must reject
     // on failure so the stream cannot advance past a missing snapshot.
     const reload = () => void reads.run(load).catch(() => undefined);
     retry.current = () => {
@@ -60,12 +70,13 @@ export function useTaskSnapshot(
       reload();
     };
     reload();
-    const unsubscribe = registerTaskEventHandler((event) => {
+    const unsubscribe = registerTaskEventHandler((event, provisional) => {
       if (event.revision <= applied) return;
       if (!event.resync.tasks && !event.affected.task_ids?.length && !taskFromCommittedEvent(event))
         return;
       requested = Math.max(requested, event.revision);
-      reload();
+      if (provisional) return reload();
+      return reads.run(load);
     });
     const unsubscribeResync = registerTaskResyncHandler((resetEpoch) => {
       if (resetEpoch) {

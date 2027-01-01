@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { listCalendarTasks, type CommittedEventDto, type TaskDto } from "../api/client";
+import { ApiError, listCalendarTasks, type CommittedEventDto, type TaskDto } from "../api/client";
 import type { WorkspaceContextValue } from "../context/WorkspaceContext";
 import { Calendar } from "./Calendar";
 
@@ -100,6 +100,26 @@ it("keeps the project filter when a remote edit refreshes the visible week", asy
     to: "2026-07-25",
     project_id: "project",
   });
+});
+
+it("ignores a late calendar read from another project at the same revision", async () => {
+  let finish!: (value: Awaited<ReturnType<typeof listCalendarTasks>>) => void;
+  list.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const actions = { onSelectTask: vi.fn(), onToggleTask: vi.fn() };
+  const { rerender } = render(<Calendar {...actions} projectId="other" />);
+  expect(list).toHaveBeenCalledWith(expect.objectContaining({ project_id: "other" }));
+  rerender(<Calendar {...actions} projectId="project" />);
+  await screen.findByRole("button", { name: "Open task: Prepare notes" });
+
+  const other = { ...task, id: "other-task", project_id: "other", title: "Send notes" };
+  await act(async () => finish({ revision: 1, tasks: [other] }));
+  expect(screen.queryByRole("button", { name: "Open task: Send notes" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open task: Prepare notes" })).toBeTruthy();
 });
 
 it("ignores unrelated settings events and clears removed tasks on resync", async () => {
@@ -222,4 +242,72 @@ it("keeps the focused calendar task mounted while a reconnect refreshes it", asy
   });
   expect(retainedFocus).toBe(true);
   expect(document.activeElement).toBe(open);
+});
+
+it("replays a committed edit after its calendar read fails", async () => {
+  await showCalendar();
+  list.mockRejectedValueOnce(new Error("connection interrupted"));
+  await act(async () => {
+    await expect(Promise.resolve(onEvent?.(change))).rejects.toThrow("connection interrupted");
+  });
+
+  list.mockResolvedValueOnce({ revision: change.revision, tasks: [] });
+  await act(async () => {
+    await onEvent?.(change);
+  });
+  expect(screen.queryByRole("button", { name: "Open task: Prepare notes" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps a calendar result limit local during resync and recovers on a later edit", async () => {
+  await showCalendar();
+  const overLimit = new ApiError("Too many tasks", {
+    status: 422,
+    code: "result_limit_exceeded",
+    retryable: false,
+    requestId: "limit",
+  });
+  list.mockRejectedValueOnce(overLimit);
+  await act(async () => {
+    await onResync?.(true);
+  });
+  expect(screen.getByText("Too many tasks")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open task: Prepare notes" })).toBeNull();
+
+  list.mockRejectedValueOnce(overLimit);
+  await act(async () => {
+    await onEvent?.(change);
+  });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  list.mockResolvedValueOnce({ revision: 3, tasks: [task] });
+  await act(async () => {
+    await onEvent?.({ ...change, revision: 3 });
+  });
+  expect(screen.getByRole("button", { name: "Open task: Prepare notes" })).toBeTruthy();
+  expect(screen.queryByText("Too many tasks")).toBeNull();
+});
+
+it("waits for an overlapping receipt read before acknowledging its stream event", async () => {
+  await showCalendar();
+  let finish!: (value: Awaited<ReturnType<typeof listCalendarTasks>>) => void;
+  list.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const acknowledged = vi.fn();
+  let confirmation!: Promise<void>;
+  await act(async () => {
+    onEvent?.(change, true);
+    confirmation = Promise.resolve(onEvent?.(change)).then(acknowledged);
+  });
+  expect(acknowledged).not.toHaveBeenCalled();
+  await act(async () => {
+    finish({ revision: change.revision, tasks: [] });
+    await confirmation;
+  });
+  expect(acknowledged).toHaveBeenCalledOnce();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", { name: "Open task: Prepare notes" })).toBeNull();
 });

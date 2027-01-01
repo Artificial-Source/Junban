@@ -58,6 +58,7 @@ export default defineConfig({
     },
     {
       name: "visual-phase-3",
+      expect: { toHaveScreenshot: { pathTemplate: immutableScreenshotPath } },
       testMatch: /visual-phase-3\.spec\.ts/,
       use: {
         ...devices["Desktop Chrome"],

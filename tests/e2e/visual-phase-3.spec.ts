@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import { startServer, appUrlWithToken, type ServerContext } from "./fixtures";
 import {
   seedPhase3Workspace,
@@ -18,104 +18,39 @@ const BASELINE_DIR = join(
   "phase-3-visual-baseline",
 );
 
-// Normal test commands must NOT regenerate the fixed baseline directory.
-const SNAPSHOT_DIR = join(import.meta.dirname, "visual-phase-3.spec.ts-snapshots");
-const PLATFORM =
-  process.platform === "darwin" ? "darwin" : process.platform === "win32" ? "win32" : "linux";
-
 let server: ServerContext;
 let seed: SeededPhase3Workspace;
 
 type Theme = "light" | "dark" | "nord";
 
-interface Scene {
-  name: string;
-  baselineFile: string;
-  viewport: { width: number; height: number };
-  theme: Theme;
-}
-
 const DESKTOP = { width: 1440, height: 900 };
 const MOBILE = { width: 390, height: 844 };
-
-const SCENES: Scene[] = [
-  {
-    name: "calendar-day-desktop-light",
-    baselineFile: "calendar-day-desktop-light.png",
-    viewport: DESKTOP,
-    theme: "light",
-  },
-  {
-    name: "calendar-week-desktop-dark",
-    baselineFile: "calendar-week-desktop-dark.png",
-    viewport: DESKTOP,
-    theme: "dark",
-  },
-  {
-    name: "calendar-month-mobile-light",
-    baselineFile: "calendar-month-mobile-light.png",
-    viewport: MOBILE,
-    theme: "light",
-  },
-  {
-    name: "matrix-desktop-nord",
-    baselineFile: "matrix-desktop-nord.png",
-    viewport: DESKTOP,
-    theme: "nord",
-  },
-  {
-    name: "plan-my-day-desktop-light",
-    baselineFile: "plan-my-day-desktop-light.png",
-    viewport: DESKTOP,
-    theme: "light",
-  },
-  {
-    name: "end-of-day-desktop-dark",
-    baselineFile: "end-of-day-desktop-dark.png",
-    viewport: DESKTOP,
-    theme: "dark",
-  },
-  {
-    name: "weekly-review-desktop-light",
-    baselineFile: "weekly-review-desktop-light.png",
-    viewport: DESKTOP,
-    theme: "light",
-  },
-  {
-    name: "focus-mobile-light",
-    baselineFile: "focus-mobile-light.png",
-    viewport: MOBILE,
-    theme: "light",
-  },
-  {
-    name: "task-reminder-recurrence-desktop-light",
-    baselineFile: "task-reminder-recurrence-desktop-light.png",
-    viewport: DESKTOP,
-    theme: "light",
-  },
-  {
-    name: "stats-smart-nudge-desktop-light",
-    baselineFile: "stats-smart-nudge-desktop-light.png",
-    viewport: DESKTOP,
-    theme: "light",
-  },
-  {
-    name: "timeblocking-day-slots-desktop-light",
-    baselineFile: "timeblocking-day-slots-desktop-light.png",
-    viewport: DESKTOP,
-    theme: "light",
-  },
-  {
-    name: "timeblocking-week-desktop-dark",
-    baselineFile: "timeblocking-week-desktop-dark.png",
-    viewport: DESKTOP,
-    theme: "dark",
-  },
-];
 
 // Keep the strict 1% scene budget while tolerating cross-run text antialiasing
 // differences between otherwise identical pinned Linux browser/font environments.
 const SCREENSHOT_OPTS = { maxDiffPixelRatio: 0.01, threshold: 0.35 };
+
+// The original scenes use the frozen captures. Later approved comparisons
+// live under their own names alongside the spec. Both sources are read-only.
+async function expectScene(page: Page, name: string | ["wave-4" | "release-candidate", string]) {
+  const info = test.info();
+  const parts = typeof name === "string" ? [name] : name;
+  const destination = info.snapshotPath(...parts, { kind: "screenshot" });
+  const stagingRoot = join(process.cwd(), "target", "playwright-snapshots");
+  expect(destination.startsWith(stagingRoot + sep), "stage outside the source tree").toBe(true);
+  const source =
+    typeof name === "string"
+      ? join(BASELINE_DIR, name)
+      : join(
+          import.meta.dirname,
+          "visual-phase-3.spec.ts-snapshots",
+          name[0],
+          name[1].replace(/\.png$/, `-${info.project.name}-${process.platform}.png`),
+        );
+  mkdirSync(dirname(destination), { recursive: true });
+  copyFileSync(source, destination);
+  await expect(page).toHaveScreenshot(parts, SCREENSHOT_OPTS);
+}
 
 function isPhase3VisualFixtureRoute(page: Page): boolean {
   return new URL(page.url()).searchParams.get("visual-fixture") === "phase-3";
@@ -196,17 +131,6 @@ function visualFixture(pathname: string): Record<string, unknown> | null {
 }
 
 test.beforeAll(async () => {
-  mkdirSync(SNAPSHOT_DIR, { recursive: true });
-  for (const scene of SCENES) {
-    const src = join(BASELINE_DIR, scene.baselineFile);
-    const dest = join(
-      SNAPSHOT_DIR,
-      `${scene.baselineFile.replace(".png", "")}-visual-phase-3-${PLATFORM}.png`,
-    );
-    if (existsSync(src)) {
-      copyFileSync(src, dest);
-    }
-  }
   server = await startServer({ artifact: "qa", seed: false });
   seed = await seedPhase3Workspace(server.baseUrl, server.token);
   const [year, month, day] = seed.realServerToday.split("-").map(Number);
@@ -631,7 +555,7 @@ test("visual phase-3: calendar-day-desktop-light", async ({ page }) => {
   ).toBeVisible();
   await dismissNudges(page);
   await settle(page);
-  await expect(page).toHaveScreenshot("calendar-day-desktop-light.png", SCREENSHOT_OPTS);
+  await expectScene(page, "calendar-day-desktop-light.png");
 });
 
 // ── Scene 2: Calendar Week — desktop dark ───────────────────────────────────
@@ -644,7 +568,7 @@ test("visual phase-3: calendar-week-desktop-dark", async ({ page }) => {
   await expect(page.getByRole("radio", { name: "Week", exact: true })).toBeChecked();
   await dismissNudges(page);
   await settle(page);
-  await expect(page).toHaveScreenshot("calendar-week-desktop-dark.png", SCREENSHOT_OPTS);
+  await expectScene(page, "calendar-week-desktop-dark.png");
 });
 
 // ── Scene 3: Calendar Month — mobile light ──────────────────────────────────
@@ -660,10 +584,7 @@ test("visual phase-3: calendar-month-mobile-light", async ({ page }) => {
   ).toBeVisible();
   await dismissNudges(page);
   await settle(page);
-  await expect(page).toHaveScreenshot(
-    ["wave-4", "calendar-month-mobile-light.png"],
-    SCREENSHOT_OPTS,
-  );
+  await expectScene(page, ["wave-4", "calendar-month-mobile-light.png"]);
 });
 
 // ── Scene 4: Matrix — desktop Nord ──────────────────────────────────────────
@@ -678,7 +599,7 @@ test("visual phase-3: matrix-desktop-nord", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Eliminate", exact: true })).toBeVisible();
   await dismissNudges(page);
   await settle(page);
-  await expect(page).toHaveScreenshot("matrix-desktop-nord.png", SCREENSHOT_OPTS);
+  await expectScene(page, "matrix-desktop-nord.png");
 });
 
 // ── Scene 5: Plan My Day — desktop light ────────────────────────────────────
@@ -691,7 +612,7 @@ test("visual phase-3: plan-my-day-desktop-light", async ({ page }) => {
   await expect(dialog).toBeVisible({ timeout: 10_000 });
   await expect(dialog.getByText("Review Overdue")).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("plan-my-day-desktop-light.png", SCREENSHOT_OPTS);
+  await expectScene(page, "plan-my-day-desktop-light.png");
 });
 
 // ── Scene 6: End of Day — desktop dark ──────────────────────────────────────
@@ -704,7 +625,7 @@ test("visual phase-3: end-of-day-desktop-dark", async ({ page }) => {
   await expect(dialog).toBeVisible({ timeout: 10_000 });
   await expect(dialog.getByText("Today's Wins")).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("end-of-day-desktop-dark.png", SCREENSHOT_OPTS);
+  await expectScene(page, "end-of-day-desktop-dark.png");
 });
 
 // ── Scene 7: Weekly Review — desktop light ──────────────────────────────────
@@ -716,7 +637,7 @@ test("visual phase-3: weekly-review-desktop-light", async ({ page }) => {
   await expect(page.getByText("Weekly Review").first()).toBeVisible({ timeout: 10_000 });
   await expect(page.locator('[data-testid="summary-stats"]')).toBeVisible();
   await settle(page);
-  await expect(page).toHaveScreenshot("weekly-review-desktop-light.png", SCREENSHOT_OPTS);
+  await expectScene(page, "weekly-review-desktop-light.png");
 });
 
 // ── Scene 8: Focus Mode — mobile light ──────────────────────────────────────
@@ -728,7 +649,7 @@ test("visual phase-3: focus-mobile-light", async ({ page }) => {
   await expect(page.getByText("Focus Mode", { exact: true })).toBeVisible();
   // Focus mode turns Smart Nudges off, so there is nothing to dismiss.
   await settle(page);
-  await expect(page).toHaveScreenshot("focus-mobile-light.png", SCREENSHOT_OPTS);
+  await expectScene(page, "focus-mobile-light.png");
 });
 
 // ── Scene 9: Task reminder + recurrence detail — desktop light ──────────────
@@ -752,10 +673,7 @@ test("visual phase-3: task-reminder-recurrence-desktop-light", async ({ page }) 
     element.scrollTop = 130;
   });
   await settle(page);
-  await expect(page).toHaveScreenshot(
-    "task-reminder-recurrence-desktop-light.png",
-    SCREENSHOT_OPTS,
-  );
+  await expectScene(page, "task-reminder-recurrence-desktop-light.png");
 });
 
 // ── Scene 10: Stats + Smart Nudge — desktop light ───────────────────────────
@@ -770,10 +688,7 @@ test("visual phase-3: stats-smart-nudge-desktop-light", async ({ page }) => {
     timeout: 10_000,
   });
   await settle(page);
-  await expect(page).toHaveScreenshot(
-    ["wave-4", "stats-smart-nudge-desktop-light.png"],
-    SCREENSHOT_OPTS,
-  );
+  await expectScene(page, ["wave-4", "stats-smart-nudge-desktop-light.png"]);
 });
 
 // ── Scene 11: Timeblocking Day with slots — desktop light ───────────────────
@@ -787,7 +702,7 @@ test("visual phase-3: timeblocking-day-slots-desktop-light", async ({ page }) =>
   await expect(page.getByText("Collaboration block").first()).toBeVisible();
   await dismissNudges(page);
   await settle(page);
-  await expect(page).toHaveScreenshot("timeblocking-day-slots-desktop-light.png", SCREENSHOT_OPTS);
+  await expectScene(page, "timeblocking-day-slots-desktop-light.png");
 });
 
 // ── Scene 12: Timeblocking Week — desktop dark ──────────────────────────────
@@ -800,8 +715,5 @@ test("visual phase-3: timeblocking-week-desktop-dark", async ({ page }) => {
   });
   await dismissNudges(page);
   await settle(page);
-  await expect(page).toHaveScreenshot(
-    ["release-candidate", "timeblocking-week-desktop-dark.png"],
-    SCREENSHOT_OPTS,
-  );
+  await expectScene(page, ["release-candidate", "timeblocking-week-desktop-dark.png"]);
 });

@@ -102,7 +102,7 @@ impl AiStreamPermit {
         let serial = authority
             .until_cancelled(Arc::clone(&state.ai_reconfigure).lock_owned())
             .await
-            .ok_or_else(|| crate::routes::stream_ended(request_id))?;
+            .ok_or_else(|| crate::routes::stream_ended(state, request_id))?;
         Ok((
             Self {
                 connection,

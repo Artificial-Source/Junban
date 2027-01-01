@@ -1955,7 +1955,7 @@ pub async fn events(
     let sync = authority
         .until_cancelled(state.service.get_sync_state())
         .await
-        .ok_or_else(|| stream_ended(&request_id))?
+        .ok_or_else(|| stream_ended(&state, &request_id))?
         .map_err(|error| ApiError::from_app(error, &request_id))?;
     if client_epoch != sync.event_epoch || since > sync.revision {
         return Err(event_reset_required(&request_id));
@@ -1978,7 +1978,7 @@ pub async fn events(
         authority
             .until_cancelled(state.service.list_events(since))
             .await
-            .ok_or_else(|| stream_ended(&request_id))?
+            .ok_or_else(|| stream_ended(&state, &request_id))?
             .map_err(|error| ApiError::from_app(error, &request_id))?
     };
     if matches!(catch_up, junban_app::EventCatchUp::ResyncRequired { .. }) {
@@ -2038,7 +2038,13 @@ pub(crate) fn stream_permit(
     })
 }
 
-pub(crate) fn stream_ended(request_id: &RequestId) -> ApiError {
+pub(crate) fn stream_ended(state: &ServerState, request_id: &RequestId) -> ApiError {
+    // Restore and shutdown also cancel admitted streams. A 401 here would
+    // make the observer discard a valid connection before the owner restarts.
+    if !state.maintenance().is_normal() || state.shutdown.is_cancelled() {
+        return crate::maintenance_error(state.maintenance(), request_id);
+    }
+
     ApiError::new(
         StatusCode::UNAUTHORIZED,
         "authentication_required",

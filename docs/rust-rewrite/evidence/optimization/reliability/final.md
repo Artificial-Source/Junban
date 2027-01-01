@@ -266,7 +266,7 @@ The 20 original heavy Chromium observations each contain one successful 43,329-b
 
 Run the unchanged Chromium journey on the same heavy input with five new alternating pairs for each diagnostic. The control uses 864593b binaries and assets. In the first table only dist comes from ca2cdf0. In the second only the release binaries come from ca2cdf0. These mixtures are diagnostic only. All 20 launches completed. Neither change alone reproduced the consistent shift. The paired medians were +1.64 ms [−13.93, +107.36] and −18.09 ms [−103.61, +326.14]. Keep the integrated signal open. A trace should separate click dispatch, the first task response, the heading and the first visible row.
 
-| Persona | Surface  | Metric                     | main-both-                    | web-only-c                    | Paired change               |
+| Persona | Surface  | Metric                     | Main                          | Candidate assets only         | Paired change               |
 | ------- | -------- | -------------------------- | ----------------------------- | ----------------------------- | --------------------------- |
 | heavy   | chromium | back_to_today (ms)         | 152.59 [96.67, 222.90]        | 182.15 [156.19, 234.31]       | 29.56 [-27.25, 76.03]       |
 | heavy   | chromium | board (ms)                 | 246.51 [140.12, 398.50]       | 149.45 [111.06, 157.84]       | -96.37 [-249.05, 17.72]     |
@@ -280,7 +280,7 @@ Run the unchanged Chromium journey on the same heavy input with five new alterna
 | heavy   | chromium | today (ms)                 | 852.34 [645.88, 1169.51]      | 743.77 [649.95, 813.06]       | -39.28 [-501.15, 97.89]     |
 | heavy   | chromium | upcoming (ms)              | 208.39 [184.03, 232.22]       | 210.04 [183.98, 330.21]       | 1.64 [-13.93, 107.36]       |
 
-| Persona | Surface  | Metric                     | main-both-                    | owner-only                    | Paired change             |
+| Persona | Surface  | Metric                     | Main                          | Candidate binaries only       | Paired change             |
 | ------- | -------- | -------------------------- | ----------------------------- | ----------------------------- | ------------------------- |
 | heavy   | chromium | back_to_today (ms)         | 172.64 [150.09, 351.54]       | 193.55 [129.70, 316.10]       | 4.83 [-62.07, 143.46]     |
 | heavy   | chromium | board (ms)                 | 136.14 [126.66, 181.49]       | 137.35 [115.17, 161.56]       | -10.78 [-23.61, 13.63]    |

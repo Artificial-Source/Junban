@@ -2,12 +2,12 @@
  * First-party Calendar: Day/Week/Month with civil-date range reads.
  * Optional project filter reuses this implementation for /projects/:id/calendar.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
-import { ApiError, listCalendarTasks, type ProjectDto, type TaskDto } from "../api/client";
+import { listCalendarTasks, type ProjectDto } from "../api/client";
 import { taskFromCommittedEvent } from "../api/events";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { RefreshCoalescer } from "../hooks/liveQuery";
+import { useTaskSnapshot } from "../hooks/useTaskSnapshot";
 import { useTaskMutations, type ToggleTask } from "../hooks/useTaskMutations";
 import { isVisualFixture } from "../lib/visualFixture";
 import { SegmentedControl } from "../components/SegmentedControl";
@@ -35,7 +35,7 @@ interface CalendarProps {
 }
 
 export function Calendar({ onSelectTask, onToggleTask, projectId = null }: CalendarProps) {
-  const { catalog, settings, registerTaskEventHandler, registerTaskResyncHandler } = useWorkspace();
+  const { catalog, settings } = useWorkspace();
   const { patchTask } = useTaskMutations();
   const preservePhase3Calendar =
     __JUNBAN_QA__ && isVisualFixture(window.location.search, "phase-3");
@@ -50,15 +50,11 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
     weekStartDay,
     authoritativeMode,
   });
-  const [tasks, setTasks] = useState<TaskDto[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [mutationPending, setMutationPending] = useState(false);
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const liveRegionId = useId();
   const [liveMessage, setLiveMessage] = useState("");
-  const retryLoad = useRef<() => Promise<void>>(null);
 
   const range = useMemo(
     () => calendarRequestRange(nav.selectedDate, nav.mode, nav.weekStartDay),
@@ -68,76 +64,26 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
   const projects = catalog?.projects ?? [];
   const tags = catalog?.tags ?? [];
 
-  useEffect(() => {
-    // Keep reads and their revision bounds local to the visible range and project.
-    const reads = new RefreshCoalescer();
-    let active = true;
-    let applied = -1;
-    let requested = 0;
-    let resync = false;
-
-    const load = async () => {
-      if (!active || (!resync && applied >= requested)) return;
-      resync = false;
-      if (applied < 0) setLoading(true);
-      setError(null);
-      try {
-        const response = await listCalendarTasks({
-          from: range.from,
-          to: range.to,
-          ...(projectId ? { project_id: projectId } : {}),
-        });
-        if (!active || resync || response.revision < Math.max(requested, applied)) return;
-        applied = response.revision;
-        setTasks(
-          [...response.tasks].sort(
-            (left, right) =>
-              (left.priority ?? 5) - (right.priority ?? 5) ||
-              left.sort_order - right.sort_order ||
-              left.id.localeCompare(right.id),
-          ),
-        );
-      } catch (caught) {
-        if (!active || resync) return;
-        if (caught instanceof ApiError) {
-          setError(caught.message);
-        } else {
-          setError("Could not load calendar tasks.");
-        }
-        if (applied < 0) setTasks([]);
-        throw caught;
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    const refresh = (resetEpoch = false) => {
-      if (resetEpoch) {
-        applied = -1;
-        requested = 0;
-      }
-      resync = true;
-      return reads.run(load);
-    };
-    // Local failures are visible here. A workspace resync must reject so the
-    // stream cannot acknowledge a checkpoint the calendar has not loaded.
-    retryLoad.current = () => refresh().catch(() => undefined);
-    void reads.run(load).catch(() => undefined);
-    const unsubscribe = registerTaskEventHandler((event) => {
-      if (event.revision <= applied) return;
-      if (!event.resync.tasks && !event.affected.task_ids?.length && !taskFromCommittedEvent(event))
-        return;
-      // A receipt and its stream echo may race the same range read.
-      requested = Math.max(requested, event.revision);
-      void reads.run(load).catch(() => undefined);
+  const readCalendar = useCallback(async () => {
+    const { revision, tasks } = await listCalendarTasks({
+      from: range.from,
+      to: range.to,
+      ...(projectId ? { project_id: projectId } : {}),
     });
-    const unsubscribeResync = registerTaskResyncHandler(refresh);
-    return () => {
-      active = false;
-      unsubscribe();
-      unsubscribeResync();
+    return {
+      revision,
+      tasks: [...tasks].sort(
+        (left, right) =>
+          (left.priority ?? 5) - (right.priority ?? 5) ||
+          left.sort_order - right.sort_order ||
+          left.id.localeCompare(right.id),
+      ),
     };
-  }, [range.from, range.to, projectId, registerTaskEventHandler, registerTaskResyncHandler]);
+  }, [range.from, range.to, projectId]);
+  const { tasks, setTasks, loading, error, retry } = useTaskSnapshot(
+    readCalendar,
+    "Could not load calendar tasks.",
+  );
 
   const taskCount = useMemo(() => {
     if (nav.mode === "day") {
@@ -291,11 +237,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
         >
           {mutationError ?? error}
           {error && (
-            <button
-              type="button"
-              onClick={() => void retryLoad.current?.()}
-              className="ml-2 underline"
-            >
+            <button type="button" onClick={retry} className="ml-2 underline">
               Retry
             </button>
           )}

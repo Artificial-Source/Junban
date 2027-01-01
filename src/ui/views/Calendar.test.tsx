@@ -200,3 +200,26 @@ it("rejects an incomplete stream resync and lets the user retry the current rang
   expect(screen.queryByRole("button", { name: "Open task: Prepare notes" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
+
+it("keeps the focused calendar task mounted while a reconnect refreshes it", async () => {
+  const open = await showCalendar();
+  let finish!: (value: Awaited<ReturnType<typeof listCalendarTasks>>) => void;
+  list.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  open.focus();
+  let refresh: void | Promise<void> = undefined;
+  await act(async () => {
+    refresh = onResync?.(true);
+  });
+  const retainedFocus = document.activeElement === open;
+  await act(async () => {
+    finish({ revision: 1, tasks: [task] });
+    await refresh;
+  });
+  expect(retainedFocus).toBe(true);
+  expect(document.activeElement).toBe(open);
+});

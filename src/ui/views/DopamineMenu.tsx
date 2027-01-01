@@ -2,12 +2,13 @@
 import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useCallback, useEffect, useState } from "react";
 import { Zap } from "lucide-react";
-import { ApiError, getDopamineMenu, getEatTheFrog, type TaskDto } from "../api/client";
+import { getDopamineMenu, getEatTheFrog, type TaskDto } from "../api/client";
 import { TaskList } from "../components/TaskList";
 import { ViewSkeleton } from "../components/Skeleton";
 import { TaskJar } from "../components/TaskJar";
 import { FrogCard } from "../components/EatTheFrog";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { useTaskSnapshot } from "../hooks/useTaskSnapshot";
 import { useToday } from "../hooks/useToday";
 import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
@@ -70,6 +71,16 @@ function ConfettiOverlay({ onDone }: { onDone: () => void }) {
   );
 }
 
+async function readQuickWins() {
+  const { revision, task_ids, tasks } = await getDopamineMenu();
+  if (!task_ids.length) return { revision, tasks };
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  return {
+    revision,
+    tasks: task_ids.map((id) => byId.get(id)).filter((task): task is TaskDto => !!task),
+  };
+}
+
 export function DopamineMenu({
   onToggleTask,
   onSelectTask,
@@ -78,37 +89,16 @@ export function DopamineMenu({
   onMultiSelect,
 }: DopamineMenuProps) {
   const today = useToday();
-  const [quickWins, setQuickWins] = useState<TaskDto[]>([]);
   const { settings } = useWorkspace();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    tasks: quickWins,
+    loading,
+    error,
+    retry,
+  } = useTaskSnapshot(readQuickWins, "Could not load motivation tools.", today);
   const [showConfetti, setShowConfetti] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const menu = await getDopamineMenu();
-      // Prefer server task order (task_ids) when provided.
-      const byId = new Map(menu.tasks.map((t) => [t.id, t]));
-      const ordered =
-        menu.task_ids.length > 0
-          ? menu.task_ids.map((id) => byId.get(id)).filter((t): t is TaskDto => !!t)
-          : menu.tasks;
-      setQuickWins(ordered);
-      setError(null);
-    } catch (caught) {
-      if (caught instanceof ApiError) setError(caught.message);
-      else setError("Could not load motivation tools.");
-      setQuickWins([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load, today]);
 
   const handleToggle = useCallback(
     async (id: string, status: TaskDto["status"], fromFrog = false): Promise<boolean> => {
@@ -124,7 +114,6 @@ export function DopamineMenu({
         if (status === "pending") {
           setShowConfetti(true);
         }
-        void load();
         return true;
       } catch {
         if (!fromFrog) setActionError("The task could not be updated.");
@@ -133,7 +122,7 @@ export function DopamineMenu({
         setPendingId(null);
       }
     },
-    [pendingId, onToggleTask, load],
+    [pendingId, onToggleTask],
   );
 
   if (loading) {
@@ -158,7 +147,7 @@ export function DopamineMenu({
           className="mb-3 rounded-md border border-error/30 bg-error/5 p-2 text-sm text-error"
         >
           {error}{" "}
-          <button type="button" onClick={() => void load()} className="underline">
+          <button type="button" onClick={retry} className="underline">
             Retry
           </button>
         </div>

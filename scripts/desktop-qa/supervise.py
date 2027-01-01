@@ -9,10 +9,22 @@ import time
 from pathlib import Path
 
 
+def session_children():
+    parent = os.getpid()
+    if os.readlink('/proc/self') != str(parent):
+        raise RuntimeError('procfs reports a different PID namespace')
+    try:
+        return {int(pid) for pid in Path('/proc/thread-self/children').read_text().split()}
+    except FileNotFoundError:
+        # Some kernels omit the per-thread children file. This single-threaded
+        # supervisor can signal only direct children, including adopted orphans.
+        import accounting
+        return {pid for pid, (ppid, _, _) in accounting.process_table().items() if ppid == parent}
+
+
 def finish_session():
     # The private bus and Xvfb wrapper have exited. Only orphans from that
     # session can become our children; never discover daemons by name or UID.
-    children = Path('/proc/thread-self/children')
     for sig, seconds in ((signal.SIGTERM, 2), (signal.SIGKILL, 2)):
         deadline = time.monotonic() + seconds
         attempted = set()
@@ -24,10 +36,15 @@ def finish_session():
                     denied.discard(pid)
             except ChildProcessError:
                 return
-            # No other thread calls waitpid: each PID stays ours (possibly a
-            # zombie) until the next reap, including children adopted mid-drain.
-            for pid in map(int, children.read_text().split()):
+            for pid in session_children():
                 if pid not in attempted:
+                    # Procfs may use another PID namespace. Confirm parentage
+                    # locally without reaping, so the PID cannot be reused.
+                    try:
+                        if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                            continue
+                    except ChildProcessError as exc:
+                        raise RuntimeError(f'procfs PID {pid} is not a child') from exc
                     try:
                         os.kill(pid, sig)
                     except PermissionError:
@@ -41,7 +58,7 @@ def finish_session():
             pass
     except ChildProcessError:
         return
-    remaining = {int(pid) for pid in children.read_text().split()}
+    remaining = session_children()
     raise RuntimeError(f'private session children survived teardown: {sorted(remaining)}; '
                        f'SIGKILL denied for {sorted(remaining & denied)}')
 

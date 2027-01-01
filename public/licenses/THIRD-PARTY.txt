@@ -1,5 +1,5 @@
 Junban third-party attribution
-Dependency locks SHA-256: c01a0f87a860aea5bc84060022bf467935dbe673dbf57b810b0e3302fd6859f6
+Dependency locks SHA-256: 570c96fc9745988baface87d6c7f6f3c433af01ab629fa7d48541c758cd93634
 
 Generate: python3 scripts/desktop-package/third_party_notices.py
 Native: normal, non-proc-macro dependencies of server, CLI, MCP, plugin host and desktop
@@ -4453,27 +4453,27 @@ cargo yoke-derive@0.8.4 [other locked]
   Authors: Manish Goregaokar <manishsmail@gmail.com>
   [cde87abe221f413f] LICENSE
 
-cargo zbus@5.19.1 [native]
+cargo zbus@5.19.3 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zbus/5.19.1/download
+  Package: https://crates.io/api/v1/crates/zbus/5.19.3/download
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
-cargo zbus@6.9.0 [native]
+cargo zbus@6.12.0 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zbus/6.9.0/download
+  Package: https://crates.io/api/v1/crates/zbus/6.12.0/download
   Authors: Zeeshan Ali Khan <zeenix@z-gala.xyz>
   [a0e7d0739e030804] LICENSE
 
-cargo zbus_macros@5.19.1 [other locked]
+cargo zbus_macros@5.19.3 [other locked]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zbus_macros/5.19.1/download
+  Package: https://crates.io/api/v1/crates/zbus_macros/5.19.3/download
   Authors: Marc-André Lureau <marcandre.lureau@redhat.com>, Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
-cargo zbus_macros@6.9.0 [other locked]
+cargo zbus_macros@6.12.0 [other locked]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zbus_macros/6.9.0/download
+  Package: https://crates.io/api/v1/crates/zbus_macros/6.12.0/download
   Authors: Marc-André Lureau <marcandre.lureau@redhat.com>, Zeeshan Ali Khan <zeenix@z-gala.xyz>
   [a0e7d0739e030804] LICENSE
 
@@ -4483,10 +4483,10 @@ cargo zbus_names@4.3.5 [native]
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
-cargo zbus_utils@6.2.0 [native]
+cargo zbus_utils@6.3.0 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zbus_utils/6.2.0/download
-  Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja>
+  Package: https://crates.io/api/v1/crates/zbus_utils/6.3.0/download
+  Authors: Zeeshan Ali Khan <zeenix@z-gala.xyz>, turbocooler <turbocooler@cocaine.ninja>
   [a0e7d0739e030804] LICENSE
 
 cargo zcheapstr@1.4.0 [native]
@@ -4570,21 +4570,21 @@ cargo zmij@1.0.23 [native]
   Authors: David Tolnay <dtolnay@gmail.com>
   [30fefc3a7d6a0041] LICENSE-MIT
 
-cargo zocket@0.2.3 [native]
+cargo zocket@0.3.0 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zocket/0.2.3/download
+  Package: https://crates.io/api/v1/crates/zocket/0.3.0/download
   Authors: Zeeshan Ali Khan <zeenix@gmail.com>
   [8e502282f5cc64c7] LICENSE
 
-cargo zruntime@0.2.5 [native]
+cargo zruntime@0.3.1 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zruntime/0.2.5/download
-  Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
-  [23671245a8530ffd] LICENSE
+  Package: https://crates.io/api/v1/crates/zruntime/0.3.1/download
+  Authors: Zeeshan Ali Khan <zeenix@z-gala.xyz>
+  [df1c0d0eeb096725] LICENSE
 
-cargo zvariant@5.15.1 [native]
+cargo zvariant@5.15.3 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zvariant/5.15.1/download
+  Package: https://crates.io/api/v1/crates/zvariant/5.15.3/download
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
@@ -4594,9 +4594,9 @@ cargo zvariant_derive@5.15.1 [other locked]
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
   [a0e7d0739e030804] LICENSE
 
-cargo zvariant_utils@4.2.0 [native]
+cargo zvariant_utils@4.2.2 [native]
   Declared license: MIT
-  Package: https://crates.io/api/v1/crates/zvariant_utils/4.2.0/download
+  Package: https://crates.io/api/v1/crates/zvariant_utils/4.2.2/download
   Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja>
   [30fefc3a7d6a0041] LICENSE
 
@@ -7824,39 +7824,6 @@ INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
 LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
 OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
-
-[23671245a8530ffd]
-Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-The broadcast channel (`src/broadcast.rs`), its tests (`src/tests/broadcast.rs`) and its
-benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
-(https://github.com/smol-rs/async-broadcast), under the license above and this notice:
-
-Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 
 [23c3dce12b908f6f]
 Copyright (c) 2019 Eliza Weisman
@@ -23368,6 +23335,40 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+[df1c0d0eeb096725]
+Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+The broadcast channel (`src/broadcast/` and `src/sync/broadcast.rs`), its tests
+(`src/tests/broadcast.rs`) and its benchmark (`benches/broadcast.rs`) come from the
+async-broadcast crate (https://github.com/smol-rs/async-broadcast), under the license above and
+this notice:
+
+Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 
 [dfa7fbad0178fda1]
 Copyright (c) 2015 Keegan McAllister

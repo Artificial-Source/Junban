@@ -8,6 +8,14 @@ This ExecPlan is the live authority for rebuilding Junban around a Rust applicat
 
 Two review corrections sit above the measured candidate: [slow-link followers](evidence/optimization/event-stream/review.md#verified-browser-outcomes) retry an interrupted read without discarding a successful reset, and [Voice settings](../../docs/ai-and-voice.md#local-speech-models-browser) reclaim retired offline downloads. Neither changes a release gate or the measured candidate's identity.
 
+### Resumed investigation on `864593b`
+
+[Thirty focused rounds](evidence/optimization/reliability/resume.md) revisit issues #137–143. Keep the original candidate `95ac2ce` intact for matched measurements. Isolate fixes on independent branches from the same main commit. Omit any change that fails its correctness or release checks. The phase boundaries and release holds remain in effect.
+
+- [x] Reproduce the narrow-screen failures on main. All three passed on both builds with the reference text rendering.
+- [ ] Verify recovery when streams are interrupted and safe desktop QA cleanup.
+- [ ] Measure the pinned builds, complete browser coverage, review the integrated changes and document gaps.
+
 ### Reliability and measurement follow-up on `864593b`
 
 The starting revision is `864593b9cb5b6b01b3e611a6b0686f5ecd4dc583`. This work belongs to the active measurement campaign. Phases 8–10, the physical-session evidence, the existing performance holds and release approval remain open. PRs #57, #62, #92, #95, #128 and #130 are independent.
@@ -28,7 +36,7 @@ The [investigation ledger](evidence/optimization/reliability/README.md) tracks e
 - [x] Start combined verification at [346e3da](https://github.com/Artificial-Source/Junban/commit/346e3dabbe0471e42686b930e56c46686b01e306). Include [Rust maintenance #134](https://github.com/Artificial-Source/Junban/pull/134) and the two candidate SQLite changes. Keep security pins and evidence independent. A workspace interruption after the 896-test frontend run required resuming locked builds and repeating the complete check.
 - [x] Correct two integration findings. Keep focus in the discussion after remote removal at `5b4d5f7`. Prevent an unkeyed ambiguous host policy update from overwriting a later operator change at `ad088be`. Target [95ac2ce](https://github.com/Artificial-Source/Junban/commit/95ac2cee8c89f3d9b2e0c4bf4c4cdf454eeb95eb) for all paired comparisons. Start a fresh optimized build for the changed Rust code.
 - [x] Build the server, host, CLI and MCP with the unchanged locked release profile. Publish the stopped 240, 25,000 and 100,000 task profiles once. At `95ac2ce` the final frontend check passed 898 tests and all repository checks. QA build, Rust format, plugin code generation, Clippy and 1,678 applicable locked tests passed. The isolated retry test also passed. Clean conformance matched all four surfaces, then owner recovery and the five browser witnesses passed.
-- [ ] Campaign paused at the user's request. The full Playwright run stopped after case 153 of 288 with four observed failures. See the [checkpoint](evidence/optimization/reliability/README.md#pause-checkpoint). The paired release comparisons remain outstanding. Keep SQLite candidate `ac798b9` experimental and retain the hosted memory hold.
+- [x] Saved the requested pause checkpoint. The full Playwright run stopped after case 153 of 288 with four observed failures. See the [checkpoint](evidence/optimization/reliability/README.md#pause-checkpoint). The paired release comparisons remain outstanding. Keep SQLite candidate `ac798b9` experimental and retain the hosted memory hold.
 - [ ] Keep the exact-reference check open. It also failed on starting main. Standalone guest locks and reference signing are owned by #128. Preserve retained artifacts.
 
 Revert each independent change on its own branch if its tests or measurements fail. Do not migrate a profile, change a threshold, or replace an approved screenshot for this work.

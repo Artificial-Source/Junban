@@ -113,7 +113,9 @@ describe("Today frog", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not be completed");
     expect(host.textContent).not.toContain("Frog eaten!");
     await act(async () => done.click());
-    expect(onToggleTask).toHaveBeenCalledWith("today");
+    expect(onToggleTask).toHaveBeenCalledTimes(2);
+    expect(onToggleTask).toHaveBeenNthCalledWith(1, "today", "pending");
+    expect(onToggleTask).toHaveBeenNthCalledWith(2, "today", "pending");
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Frog eaten!");
   });
 

@@ -5,7 +5,7 @@ import {
   addCivilDays,
   calendarRequestRange,
   groupTasksByDueDate,
-  inclusiveDayCount,
+  getMonthGrid,
   splitDayTasks,
   toCivilDateKey,
   weekStartToDayNumber,
@@ -60,11 +60,17 @@ describe("calendar civil-date grouping", () => {
     expect(timedTasks.map((t) => t.id)).toEqual(["timed", "later"]);
   });
 
-  it("keeps month request ranges within the 42-day bound", () => {
-    const selected = new Date(2026, 6, 15); // July 15, 2026
+  it.each([
+    [2, "2026-02-01", "2026-03-14"],
+    [7, "2026-06-28", "2026-08-08"],
+    [10, "2026-09-27", "2026-11-07"],
+  ] as const)("requests all 42 civil days for month %i", (month, from, to) => {
+    const selected = new Date(2026, month - 1, 15);
     const range = calendarRequestRange(selected, "month", 0);
-    expect(inclusiveDayCount(range.from, range.to)).toBe(CALENDAR_MAX_RANGE_DAYS);
-    expect(inclusiveDayCount(range.from, range.to)).toBeLessThanOrEqual(42);
+    expect(range).toEqual({ from, to });
+    const grid = getMonthGrid(2026, month - 1, 0);
+    expect(grid).toHaveLength(42);
+    expect(new Set(grid.map(toCivilDateKey)).size).toBe(CALENDAR_MAX_RANGE_DAYS);
   });
 
   it("builds single-day and week ranges from local civil dates", () => {

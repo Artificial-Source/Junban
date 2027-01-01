@@ -2,11 +2,13 @@
  * First-party Calendar: Day/Week/Month with civil-date range reads.
  * Optional project filter reuses this implementation for /projects/:id/calendar.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
-import { ApiError, listCalendarTasks, type ProjectDto, type TaskDto } from "../api/client";
+import { listCalendarTasks, type ProjectDto } from "../api/client";
+import { taskFromCommittedEvent } from "../api/events";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useTaskSnapshot } from "../hooks/useTaskSnapshot";
+import { useTaskMutations, type ToggleTask } from "../hooks/useTaskMutations";
 import { isVisualFixture } from "../lib/visualFixture";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { ViewSkeleton } from "../components/Skeleton";
@@ -26,7 +28,7 @@ import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface CalendarProps {
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   /** Optional project filter — project calendar route reuses this view. */
   projectId?: string | null;
   project?: ProjectDto | null;
@@ -48,16 +50,11 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
     weekStartDay,
     authoritativeMode,
   });
-  const [tasks, setTasks] = useState<TaskDto[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [mutationPending, setMutationPending] = useState(false);
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const liveRegionId = useId();
   const [liveMessage, setLiveMessage] = useState("");
-  const requestSeq = useRef(0);
 
   const range = useMemo(
     () => calendarRequestRange(nav.selectedDate, nav.mode, nav.weekStartDay),
@@ -67,49 +64,26 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
   const projects = catalog?.projects ?? [];
   const tags = catalog?.tags ?? [];
 
-  const load = useCallback(
-    async (background = false) => {
-      const seq = ++requestSeq.current;
-      if (!background) setLoading(true);
-      setError(null);
-      try {
-        const response = await listCalendarTasks({
-          from: range.from,
-          to: range.to,
-          ...(projectId ? { project_id: projectId } : {}),
-        });
-        if (seq !== requestSeq.current) return;
-        setHasLoaded(true);
-        setTasks(
-          [...response.tasks].sort(
-            (left, right) =>
-              (left.priority ?? 5) - (right.priority ?? 5) ||
-              left.sort_order - right.sort_order ||
-              left.id.localeCompare(right.id),
-          ),
-        );
-      } catch (caught) {
-        if (seq !== requestSeq.current) return;
-        if (caught instanceof ApiError) {
-          setError(caught.message);
-        } else {
-          setError("Could not load calendar tasks.");
-        }
-        if (!background) setTasks([]);
-      } finally {
-        if (seq === requestSeq.current) setLoading(false);
-      }
-    },
-    [range.from, range.to, projectId],
-  );
-
-  useEffect(() => {
-    setHasLoaded(false);
-    void load();
-    return () => {
-      requestSeq.current++;
+  const readCalendar = useCallback(async () => {
+    const { revision, tasks } = await listCalendarTasks({
+      from: range.from,
+      to: range.to,
+      ...(projectId ? { project_id: projectId } : {}),
+    });
+    return {
+      revision,
+      tasks: [...tasks].sort(
+        (left, right) =>
+          (left.priority ?? 5) - (right.priority ?? 5) ||
+          left.sort_order - right.sort_order ||
+          left.id.localeCompare(right.id),
+      ),
     };
-  }, [load]);
+  }, [range.from, range.to, projectId]);
+  const { tasks, setTasks, loading, error, retry } = useTaskSnapshot(
+    readCalendar,
+    "Could not load calendar tasks.",
+  );
 
   const taskCount = useMemo(() => {
     if (nav.mode === "day") {
@@ -143,13 +117,19 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
           setLiveMessage("Reschedule failed.");
           return false;
         }
-        setTasks((current) =>
-          current.map((t) => (t.id === taskId ? { ...t, due_date: dueDate } : t)),
-        );
+        // Consecutive keyboard moves use the confirmed date even while
+        // the range refresh is pending. Never replace a newer task.
+        const moved = taskFromCommittedEvent(result.event);
+        if (moved) {
+          setTasks((current) =>
+            current.map((row) =>
+              row.id === moved.id && row.revision < moved.revision ? moved : row,
+            ),
+          );
+        }
         setLiveMessage(
           dueDate ? `Moved ${task.title} to ${dueDate}.` : `Cleared due date for ${task.title}.`,
         );
-        void load(true);
         return true;
       } catch {
         setMutationError("The task could not be rescheduled.");
@@ -159,7 +139,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
         setMutationPending(false);
       }
     },
-    [tasks, patchTask, load],
+    [tasks, patchTask, setTasks],
   );
 
   const handleDropTaskOnDay = useCallback(
@@ -257,7 +237,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
         >
           {mutationError ?? error}
           {error && (
-            <button type="button" onClick={() => void load(hasLoaded)} className="ml-2 underline">
+            <button type="button" onClick={retry} className="ml-2 underline">
               Retry
             </button>
           )}
@@ -299,7 +279,7 @@ export function Calendar({ onSelectTask, onToggleTask, projectId = null }: Calen
       )}
 
       <div key={nav.mode} className="flex min-h-0 flex-1 flex-col animate-fade-in">
-        {loading && !hasLoaded ? (
+        {loading ? (
           <ViewSkeleton />
         ) : (
           <>

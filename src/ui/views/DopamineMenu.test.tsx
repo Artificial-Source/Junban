@@ -4,7 +4,8 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TaskDto } from "../api/client";
+import type { CommittedEventDto, TaskDto } from "../api/client";
+import type { WorkspaceContextValue } from "../context/WorkspaceContext";
 import { DopamineMenu } from "./DopamineMenu";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -13,8 +14,24 @@ const getDopamineMenu = vi.fn();
 const getEatTheFrog = vi.fn();
 const getTaskJar = vi.fn();
 let features = { eat_the_frog_enabled: true, task_jar_enabled: true };
+let onEvent: Parameters<WorkspaceContextValue["registerTaskEventHandler"]>[0] | undefined;
+let onResync: Parameters<WorkspaceContextValue["registerTaskResyncHandler"]>[0] | undefined;
+const listeners = {
+  registerTaskEventHandler(handler) {
+    onEvent = handler;
+    return () => {
+      onEvent = undefined;
+    };
+  },
+  registerTaskResyncHandler(handler) {
+    onResync = handler;
+    return () => {
+      onResync = undefined;
+    };
+  },
+} satisfies Pick<WorkspaceContextValue, "registerTaskEventHandler" | "registerTaskResyncHandler">;
 vi.mock("../context/WorkspaceContext", () => ({
-  useWorkspace: () => ({ revision: 1, settings: { features } }),
+  useWorkspace: () => ({ ...listeners, revision: 1, settings: { features } }),
 }));
 
 vi.mock("../api/client", async () => {
@@ -157,5 +174,59 @@ describe("DopamineMenu motivation", () => {
     expect(container.textContent).toContain("Two minute win");
     expect(container.textContent).not.toContain("Hardest task");
     expect(container.querySelector('[aria-label="Pick a random task"]')).toBeNull();
+  });
+});
+
+describe("Quick Wins live changes", () => {
+  afterEach(() => {
+    getDopamineMenu.mockReset();
+  });
+
+  beforeEach(async () => {
+    features = { eat_the_frog_enabled: false, task_jar_enabled: false };
+    await act(async () => {
+      render(<DopamineMenu onToggleTask={vi.fn()} onSelectTask={vi.fn()} selectedTaskId={null} />);
+    });
+    expect(container.textContent).toContain(quick.title);
+  });
+
+  it("shows remote edits in server order and coalesces overlapping notifications", async () => {
+    const edited = { ...quick, title: "Send the note", revision: 2 };
+    const first = { ...quick, id: "first", title: "Check the address" };
+    const change: CommittedEventDto = {
+      event_type: "task.updated",
+      revision: 2,
+      operation_id: "edit",
+      occurred_at: "2026-07-23T10:00:00Z",
+      affected: { task_ids: [quick.id] },
+      resync: { tasks: false, settings: false, catalog: false },
+    };
+    const menu = { revision: 2, task_ids: [first.id, edited.id], tasks: [edited, first] };
+    let release!: (value: typeof menu) => void;
+    const pending = new Promise<typeof menu>((resolve) => {
+      release = resolve;
+    });
+    getDopamineMenu.mockReturnValueOnce(pending);
+    await act(async () => {
+      const receipt = onEvent?.(change, true);
+      const echo = onEvent?.(change);
+      release(menu);
+      await Promise.all([receipt, echo]);
+    });
+
+    expect(Array.from(container.querySelectorAll("li"), (row) => row.textContent)).toEqual([
+      first.title,
+      edited.title,
+    ]);
+    expect(getDopamineMenu).toHaveBeenCalledTimes(2);
+  });
+
+  it("removes a task that left Quick Wins while the stream was disconnected", async () => {
+    getDopamineMenu.mockResolvedValueOnce({ revision: 3, task_ids: [], tasks: [] });
+    await act(async () => {
+      await onResync?.();
+    });
+    expect(container.textContent).not.toContain(quick.title);
+    expect(container.textContent).toContain("No quick wins right now.");
   });
 });

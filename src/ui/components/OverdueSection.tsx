@@ -3,13 +3,13 @@ import { useRef, useState } from "react";
 import type { TaskDto } from "../api/client";
 import { formatDate } from "../lib/dates";
 import { useTaskMenu } from "../hooks/useTaskMenu";
-import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useTaskMutations, type ToggleTask } from "../hooks/useTaskMutations";
 import { completionOrigin, playCompletionBurst } from "./CompletionBurst";
 import { TaskMoreButton } from "./TaskMoreButton";
 
 interface OverdueSectionProps {
   tasks: TaskDto[];
-  onToggleTask: (id: string, status?: TaskDto["status"]) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onSelectTask: (id: string) => void;
   /** The list's calendar day; "Move all to today" schedules every task onto it. */
   today: string;

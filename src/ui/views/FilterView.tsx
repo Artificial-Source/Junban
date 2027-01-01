@@ -1,6 +1,7 @@
 /**
  * Saved filter result view: evaluates a saved filter query and shows results.
  */
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useState, useMemo, useEffect } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import type { ParsedFilterResponse, TaskListParams } from "../api/client";
@@ -22,7 +23,7 @@ interface FilterViewProps {
     event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
     orderedIds: string[],
   ) => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
 }
 
 export function FilterView(props: FilterViewProps) {

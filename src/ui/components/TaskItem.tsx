@@ -2,6 +2,7 @@
  * TaskItem with priority indicator, tags, project badge, multiselect, and drag handle.
  * Preserves the legacy row layout, checkbox pattern, and hover actions.
  */
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useState } from "react";
 import { Calendar, Pencil, GripVertical } from "lucide-react";
 import type { TaskDto, TagDto } from "../api/client";
@@ -13,7 +14,7 @@ import { prioritySuffix } from "../lib/priorityLabel";
 
 interface TaskItemProps {
   task: TaskDto;
-  onToggle: (id: string, status?: TaskDto["status"]) => Promise<boolean>;
+  onToggle: ToggleTask;
   onSelect: (id: string) => void;
   isSelected: boolean;
   isMultiSelected?: boolean;

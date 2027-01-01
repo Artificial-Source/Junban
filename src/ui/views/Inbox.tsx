@@ -3,6 +3,7 @@
  * Uses server view preset "inbox" which returns pending first plus
  * recently completed from the last 14 calendar days.
  */
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useMemo } from "react";
 import { Inbox as InboxIcon } from "lucide-react";
 import type { TagDto } from "../api/client";
@@ -16,7 +17,7 @@ import { VIEW_HEADING_ID } from "../lib/pageTitle";
 
 interface InboxProps {
   onOpenAiSettings: () => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onSelectTask: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;

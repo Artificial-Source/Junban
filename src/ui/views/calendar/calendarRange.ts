@@ -68,15 +68,6 @@ export function addCivilDays(key: string, days: number): string {
   return toCivilDateKey(date);
 }
 
-/** Inclusive day count between two civil keys (from/to). */
-export function inclusiveDayCount(from: string, to: string): number {
-  const start = parseCivilDate(from);
-  const end = parseCivilDate(to);
-  if (!start || !end) return 0;
-  const ms = end.getTime() - start.getTime();
-  return Math.floor(ms / 86_400_000) + 1;
-}
-
 export function getWeekStart(date: Date, weekStartDay: number): Date {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   const diff = (d.getDay() - weekStartDay + 7) % 7;
@@ -101,7 +92,7 @@ export function getMonthGrid(year: number, month: number, weekStartDay: number):
   const startOffset = (firstOfMonth.getDay() - weekStartDay + 7) % 7;
   const gridStart = new Date(year, month, 1 - startOffset);
   const cells: Date[] = [];
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < CALENDAR_MAX_RANGE_DAYS; i++) {
     const d = new Date(gridStart);
     d.setDate(gridStart.getDate() + i);
     cells.push(d);
@@ -127,7 +118,7 @@ export function calendarRequestRange(
     return { from: toCivilDateKey(days[0]!), to: toCivilDateKey(days[6]!) };
   }
   const grid = getMonthGrid(selectedDate.getFullYear(), selectedDate.getMonth(), weekStartDay);
-  return { from: toCivilDateKey(grid[0]!), to: toCivilDateKey(grid[41]!) };
+  return { from: toCivilDateKey(grid[0]!), to: toCivilDateKey(grid[CALENDAR_MAX_RANGE_DAYS - 1]!) };
 }
 
 /**

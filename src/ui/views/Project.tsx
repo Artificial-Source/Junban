@@ -6,7 +6,7 @@ import { TaskInput } from "../components/TaskInput";
 import { TaskList, TaskViewResults } from "../components/TaskList";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useViewTasks } from "../hooks/useViewTasks";
-import { useTaskMutations } from "../hooks/useTaskMutations";
+import { useTaskMutations, type ToggleTask } from "../hooks/useTaskMutations";
 import { useCatalogMutations } from "../hooks/useCatalogMutations";
 import { useHierarchyActions } from "../hooks/useHierarchyActions";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -45,7 +45,7 @@ interface ProjectProps {
   selectedTaskIds?: Set<string>;
   onMultiSelect?: MultiSelectHandler;
   autoFocusTrigger?: number;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
 }
 
 export function Project(props: ProjectProps) {
@@ -432,7 +432,7 @@ function SectionTaskList({
   onReorder,
 }: {
   tasks: TaskDto[];
-  onToggle: (id: string) => Promise<boolean>;
+  onToggle: ToggleTask;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;
@@ -483,7 +483,7 @@ function SectionGroup({
   section: SectionDto;
   tasks: TaskDto[];
   partial: boolean;
-  onToggle: (id: string) => Promise<boolean>;
+  onToggle: ToggleTask;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;

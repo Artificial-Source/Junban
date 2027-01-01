@@ -1,6 +1,7 @@
 /**
  * TaskList with multiselect support and optional drag-and-drop reorder.
  */
+import type { ToggleTask } from "../hooks/useTaskMutations";
 import { useState, useRef, useCallback, useMemo, type ReactNode } from "react";
 import { ClipboardList } from "lucide-react";
 import type { TaskDto, TagDto } from "../api/client";
@@ -84,7 +85,7 @@ function siblingIds(tasks: TaskDto[], id: string): string[] {
 
 interface TaskListProps {
   tasks: TaskDto[];
-  onToggle: (id: string, status?: TaskDto["status"]) => Promise<boolean>;
+  onToggle: ToggleTask;
   onSelect: (id: string) => void;
   selectedTaskId: string | null;
   selectedTaskIds?: Set<string>;

@@ -1,3 +1,4 @@
+import type { ToggleTask } from "../../hooks/useTaskMutations";
 import { useMemo } from "react";
 import { CalendarOff } from "lucide-react";
 import type { ProjectDto, TagDto, TaskDto } from "../../api/client";
@@ -16,7 +17,7 @@ interface CalendarDayViewProps {
   projects: ProjectDto[];
   tags: TagDto[];
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => Promise<boolean>;
+  onToggleTask: ToggleTask;
   onDragStart?: (taskId: string) => void;
 }
 

@@ -13,8 +13,11 @@ Two review corrections sit above the measured candidate: [slow-link followers](e
 [Thirty focused rounds](evidence/optimization/reliability/resume.md) revisit issues #137–143. Keep the original candidate `95ac2ce` intact for matched measurements. Isolate fixes on independent branches from the same main commit. Omit any change that fails its correctness or release checks. The phase boundaries and release holds remain in effect.
 
 - [x] Reproduce the narrow-screen failures on main. All three passed on both builds with the reference text rendering.
-- [ ] Verify recovery when streams are interrupted and safe desktop QA cleanup.
-- [ ] Measure the pinned builds, complete browser coverage, review the integrated changes and document gaps.
+- [x] Reproduce stream interruption and desktop QA cleanup failures with deterministic tests. Correct the response in #146 and limit QA fallback cleanup to verified children in #144.
+- [x] Complete the matched release cohorts on 864593b and 95ac2ce. See [medians, ranges and holds](evidence/optimization/reliability/measurements.md). Keep #145 in draft.
+- [x] Integrate #147, #148 and #149 with the earlier fixes on the dedicated verification branch at `d5e76b8`. The independent review found two stream failure paths, retested and corrected at `3582f6d`.
+- [ ] Recheck new CI failures in the Linux D-Bus dependencies and guest-only TypeScript toolchains. Keep plugin signing and retained reference bytes separate.
+- [ ] Verify the updated builds, complete browser coverage, review the integrated changes and document gaps.
 
 ### Reliability and measurement follow-up on `864593b`
 

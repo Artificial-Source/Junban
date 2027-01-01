@@ -364,9 +364,67 @@ fn replan_delete_requires_confirmation_but_move_does_not() {
     fs::remove_dir_all(root).unwrap();
 }
 
+fn close_delimited_response(status: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}"
+    )
+}
+
 #[tokio::test]
 async fn empty_created_response_reconciles_once_with_the_original_operation() {
-    let root = unique_temp("empty-created");
+    // EOF after the headers is a clean HTTP end, but lacks the promised receipt.
+    assert_create_reconciles_once(|_| close_delimited_response("201 Created", "")).await;
+}
+
+#[tokio::test]
+async fn create_reconciles_unexpected_no_content() {
+    assert_create_reconciles_once(|_| close_delimited_response("204 No Content", "")).await;
+}
+
+#[tokio::test]
+async fn create_reconciles_missing_event() {
+    assert_create_reconciles_once(|_| close_delimited_response("201 Created", "{}")).await;
+}
+
+fn creation_receipt(key: &str) -> Value {
+    json!({"event": {
+        "operation_id": key, "revision": 1, "event_type": "task.created",
+        "occurred_at": "2026-07-23T10:00:00Z", "affected": {},
+        "resync": {"tasks": false, "catalog": false, "settings": false}
+    }})
+}
+
+#[tokio::test]
+async fn create_reconciles_incomplete_event_envelope() {
+    assert_create_reconciles_once(|key| {
+        let body = json!({"event": {"operation_id": key, "revision": 1}});
+        close_delimited_response("201 Created", &body.to_string())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn create_reconciles_receipt_for_another_operation() {
+    assert_create_reconciles_once(|_| {
+        let other = "11111111-1111-4111-8111-111111111111";
+        let body = creation_receipt(other);
+        close_delimited_response("201 Created", &body.to_string())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn create_reconciles_receipt_without_revision() {
+    assert_create_reconciles_once(|key| {
+        let mut body = creation_receipt(key);
+        body["event"].as_object_mut().unwrap().remove("revision");
+        close_delimited_response("201 Created", &body.to_string())
+    })
+    .await;
+}
+
+async fn assert_create_reconciles_once(invalid_reply: fn(&str) -> String) {
+    let root = unique_temp("unconfirmed-create");
     let credential = root.join("agent.token");
     fs::write(&credential, "fixture-bearer\n").unwrap();
     let (listener, url) = fake_listener();
@@ -380,16 +438,12 @@ async fn empty_created_response_reconciles_once_with_the_original_operation() {
                 let request = read_http_request(&mut socket).await;
                 assert!(request.starts_with(b"POST /api/v1/tasks "));
                 keys.push(idempotency_key(&request));
-                // EOF immediately after the headers of a close-delimited response
-                // is a clean HTTP end, but it does not supply the promised receipt.
-                let body = if attempt == 1 && replay_succeeds {
-                    json!({"event": {"operation_id": keys[0], "revision": 1}}).to_string()
+                let response = if attempt == 1 && replay_succeeds {
+                    let body = creation_receipt(&keys[0]);
+                    close_delimited_response("201 Created", &body.to_string())
                 } else {
-                    String::new()
+                    invalid_reply(&keys[0])
                 };
-                let response = format!(
-                    "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}"
-                );
                 socket.write_all(response.as_bytes()).await.unwrap();
             }
             assert_eq!(keys[0], keys[1], "retry must reuse the operation ID");
@@ -1131,6 +1185,28 @@ fn rotation_commit_drop_then_separate_process_resumes_exact_receipt() {
 
 #[test]
 fn restore_body_drop_is_one_request_and_reports_outcome_unknown() {
+    assert_unconfirmed_restore(None);
+}
+
+#[test]
+fn restore_without_content_is_not_confirmed() {
+    assert_unconfirmed_restore(Some(close_delimited_response("204 No Content", "")));
+}
+
+#[test]
+fn restore_without_restart_flag_is_not_confirmed() {
+    assert_unconfirmed_restore(Some(close_delimited_response("200 OK", "{}")));
+}
+
+#[test]
+fn restore_with_negative_restart_flag_is_not_confirmed() {
+    assert_unconfirmed_restore(Some(close_delimited_response(
+        "200 OK",
+        r#"{"restart_required":false}"#,
+    )));
+}
+
+fn assert_unconfirmed_restore(reply: Option<String>) {
     let root = unique_temp("restore-unknown");
     let credential = root.join("operator.token");
     fs::write(&credential, "operator-bearer\n").unwrap();
@@ -1146,6 +1222,9 @@ fn restore_body_drop_is_one_request_and_reports_outcome_unknown() {
             let text = String::from_utf8_lossy(&request);
             assert!(text.starts_with("POST /api/v1/backup/restore "));
             assert!(text.ends_with("fake-but-nonempty-upload"));
+            if let Some(response) = reply {
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
             drop(socket);
             assert!(
                 tokio::time::timeout(Duration::from_millis(300), listener.accept())

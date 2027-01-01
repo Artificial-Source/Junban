@@ -113,7 +113,7 @@ pub struct SafetyAnnotations {
 /// How the HTTP adapter interprets success bytes.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum ResponseMode {
-    /// Decode JSON (or empty object for 204).
+    /// Require a JSON response, including confirmation for writes.
     Json,
     /// Stream binary/text body to an output path from the tool input.
     Download,

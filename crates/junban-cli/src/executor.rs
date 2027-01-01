@@ -710,8 +710,7 @@ impl Session {
                 json!({"output_path": filename, "bytes_written": bytes})
             }
             PlannedResponse::Json | PlannedResponse::Empty => {
-                let empty = matches!(plan.response, PlannedResponse::Empty)
-                    || status == StatusCode::NO_CONTENT;
+                let empty = matches!(plan.response, PlannedResponse::Empty);
                 let limit = if empty || plan.post_success.is_some() {
                     SMALL_JSON_BODY_LIMIT
                 } else {
@@ -739,7 +738,7 @@ impl Session {
                 } else if empty {
                     empty_success_value()
                 } else {
-                    decode_response_json(&bytes)?
+                    decode_success(plan, &bytes)?
                 }
             }
         };
@@ -749,6 +748,38 @@ impl Session {
             operation_id: plan.operation_id.clone(),
         })
     }
+}
+
+fn decode_success(plan: &RequestPlan, bytes: &[u8]) -> Result<Value, PlanFailure> {
+    let value = decode_response_json(bytes)?;
+    // Token rotation is finalized separately. Other keyed writes must
+    // acknowledge this exact operation before a client can report success.
+    if let Some(key) = plan.operation_id.as_deref()
+        && !confirms_operation(&value["event"], key)
+    {
+        return Err(PlanFailure::Ambiguous(CliError::runtime(
+            "http_decode_failed",
+            "response did not confirm the requested operation",
+        )));
+    }
+    if plan.never_retry && value["restart_required"] != true {
+        return Err(PlanFailure::Ambiguous(restore_outcome_unknown()));
+    }
+    Ok(value)
+}
+
+// Check the committed envelope without constraining event types or
+// deserializing every optional snapshot. CLI and MCP share this path.
+fn confirms_operation(event: &Value, key: &str) -> bool {
+    let resync = &event["resync"];
+    event["operation_id"].as_str() == Some(key)
+        && event["revision"].is_u64()
+        && event["event_type"].is_string()
+        && event["occurred_at"].is_string()
+        && event["affected"].is_object()
+        && resync["tasks"].is_boolean()
+        && resync["catalog"].is_boolean()
+        && resync["settings"].is_boolean()
 }
 
 fn decode_response_json(bytes: &[u8]) -> Result<Value, PlanFailure> {
